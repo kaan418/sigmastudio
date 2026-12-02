@@ -1,0 +1,67 @@
+{
+  "analysis": "means",
+  "params": {
+    "val_col": "Hasar_Tutari",
+    "grp_col": "Bolge"
+  },
+  "result": {
+    "val_col": "Hasar_Tutari",
+    "grp_col": "Bolge",
+    "rows": [
+      {
+        "Bolge": "Ege",
+        "Ortalama": 22853.9333,
+        "N": 27,
+        "Std. Sapma": 3756.7858
+      },
+      {
+        "Bolge": "Marmara",
+        "Ortalama": 26227.1181,
+        "N": 31,
+        "Std. Sapma": 3539.7774
+      },
+      {
+        "Bolge": "İç Anadolu",
+        "Ortalama": 21952.7005,
+        "N": 22,
+        "Std. Sapma": 3196.4529
+      },
+      {
+        "Bolge": "Toplam (Total)",
+        "Ortalama": 23913.2034,
+        "N": 80,
+        "Std. Sapma": 3959.0434
+      }
+    ],
+    "eta_table": [
+      {
+        "İlişki": "Hasar_Tutari * Bolge",
+        "F": 11.293,
+        "p-Değeri": 0.0001,
+        "Eta (η)": 0.4762,
+        "Eta-Kare (η²)": 0.2268
+      }
+    ],
+    "show_chart": true,
+    "chart": {
+      "groups": [
+        {
+          "name": "Ege",
+          "mean": 22853.933333333334,
+          "sd": 3756.7857915940695
+        },
+        {
+          "name": "Marmara",
+          "mean": 26227.11806451613,
+          "sd": 3539.777416824792
+        },
+        {
+          "name": "İç Anadolu",
+          "mean": 21952.70045454545,
+          "sd": 3196.452894695078
+        }
+      ],
+      "title": "Hasar_Tutari — Bolge Grup Ortalamaları (±1 SD)"
+    }
+  }
+}

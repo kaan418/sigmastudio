@@ -1,0 +1,32 @@
+{
+  "analysis": "mcnemar",
+  "params": {
+    "col1": "Cinsiyet",
+    "col2": "Police_Turu"
+  },
+  "result": {
+    "reject_h0": false,
+    "decision": "Uyumsuz çiftler: 23 vs 24. McNemar Exact p = 1.0000 ≥ 0.05 → H₀ reddedilemez.",
+    "crosstab": [
+      {
+        "Cinsiyet": "Erkek",
+        "Kasko": 17,
+        "Trafik": 23
+      },
+      {
+        "Cinsiyet": "Kadın",
+        "Kasko": 24,
+        "Trafik": 16
+      }
+    ],
+    "test_table": [
+      {
+        "N (Toplam Çift)": 80,
+        "Uyumsuz (b, c)": "23, 24",
+        "McNemar χ² (Yates)": 0.0,
+        "χ² p-Değeri": 1.0,
+        "Exact p-Değeri": 1.0
+      }
+    ]
+  }
+}

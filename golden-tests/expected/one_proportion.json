@@ -1,0 +1,23 @@
+{
+  "analysis": "one_proportion",
+  "params": {
+    "column": "Police_Turu",
+    "success_val": "1",
+    "p0": 0.5
+  },
+  "result": {
+    "reject_h0": false,
+    "decision": "Gözlenen oran p̂ = 0.5125 (41/80), p = 0.9111 ≥ 0.05 → H₀ (p = 0.5) reddedilemez.",
+    "table": [
+      {
+        "Değişken": "Police_Turu = Kasko",
+        "Başarı (X)": 41,
+        "Toplam (N)": 80,
+        "Örneklem Oranı (p̂)": 0.5125,
+        "%95 Wilson GA": "[0.4049, 0.6189]",
+        "z": 0.2236,
+        "Exact p-Değeri": 0.9111
+      }
+    ]
+  }
+}

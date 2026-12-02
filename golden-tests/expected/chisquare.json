@@ -1,0 +1,59 @@
+{
+  "analysis": "chisquare",
+  "params": {
+    "row_col": "Cinsiyet",
+    "col_col": "Egitim",
+    "show_expected": true
+  },
+  "result": {
+    "row_col": "Cinsiyet",
+    "col_col": "Egitim",
+    "alpha": 0.05,
+    "reject_h0": false,
+    "decision": "χ²(3) = 0.5000, p = 0.9189 ≥ 0.05 → H₀ reddedilemez.",
+    "observed_table": [
+      {
+        "Cinsiyet": "Erkek",
+        "Lise": 16,
+        "Ortaöğretim": 7,
+        "Üniversite": 11,
+        "İlköğretim": 6,
+        "Toplam": 40
+      },
+      {
+        "Cinsiyet": "Kadın",
+        "Lise": 16,
+        "Ortaöğretim": 5,
+        "Üniversite": 13,
+        "İlköğretim": 6,
+        "Toplam": 40
+      }
+    ],
+    "expected_table": [
+      {
+        "Cinsiyet": "Erkek",
+        "Lise": 16.0,
+        "Ortaöğretim": 6.0,
+        "Üniversite": 12.0,
+        "İlköğretim": 6.0
+      },
+      {
+        "Cinsiyet": "Kadın",
+        "Lise": 16.0,
+        "Ortaöğretim": 6.0,
+        "Üniversite": 12.0,
+        "İlköğretim": 6.0
+      }
+    ],
+    "test_table": [
+      {
+        "Test": "Pearson Ki-Kare (χ²)",
+        "Değer": 0.5,
+        "df": 3,
+        "p-Değeri": 0.9189,
+        "Cramér's V": 0.0791,
+        "N": 80
+      }
+    ]
+  }
+}

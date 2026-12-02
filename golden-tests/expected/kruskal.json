@@ -1,0 +1,63 @@
+{
+  "analysis": "kruskal",
+  "params": {
+    "val_col": "Hasar_Tutari",
+    "grp_col": "Bolge",
+    "show_dunn": true
+  },
+  "result": {
+    "reject_h0": true,
+    "decision": "Kruskal-Wallis H = 17.4535, df = 2, p = 0.0002 < 0.05 → H₀ reddedilir.",
+    "group_stats": [
+      {
+        "Grup": "Ege",
+        "N": 27,
+        "Medyan": 23161.74
+      },
+      {
+        "Grup": "Marmara",
+        "N": 31,
+        "Medyan": 25759.67
+      },
+      {
+        "Grup": "İç Anadolu",
+        "N": 22,
+        "Medyan": 22148.22
+      }
+    ],
+    "test_table": [
+      {
+        "Test": "Kruskal-Wallis H",
+        "H İstatistiği": 17.4535,
+        "df": 2,
+        "p-Değeri": 0.0002
+      }
+    ],
+    "dunn_table": [
+      {
+        "Grup 1": "Ege",
+        "Grup 2": "Marmara",
+        "Ort. Sıra Farkı": -19.14,
+        "z": 3.1281,
+        "p-adj (Bonf.)": 0.0053,
+        "Anlamlı mı?": "Evet"
+      },
+      {
+        "Grup 1": "Ege",
+        "Grup 2": "İç Anadolu",
+        "Ort. Sıra Farkı": 5.89,
+        "z": 0.8818,
+        "p-adj (Bonf.)": 1.0,
+        "Anlamlı mı?": "Hayır"
+      },
+      {
+        "Grup 1": "Marmara",
+        "Grup 2": "İç Anadolu",
+        "Ort. Sıra Farkı": 25.02,
+        "z": 3.8624,
+        "p-adj (Bonf.)": 0.0003,
+        "Anlamlı mı?": "Evet"
+      }
+    ]
+  }
+}

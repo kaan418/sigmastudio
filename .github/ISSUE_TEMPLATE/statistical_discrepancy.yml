@@ -1,0 +1,41 @@
+name: Statistical Discrepancy
+description: Report a numerical difference between SigmaStudio and R, SPSS, Minitab, SciPy, or NIST StRD.
+title: "[Stats Discrepancy]: "
+labels: ["statistics", "needs-verification"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping keep SigmaStudio mathematically rigorous! Please check [METHODOLOGY.md](../../blob/main/METHODOLOGY.md) first to see if the difference is a documented convention (e.g., Type II vs Type III SS, R-7 quantiles, or Brown-Forsythe Levene).
+  - type: input
+    id: procedure
+    attributes:
+      label: Statistical Procedure
+      placeholder: e.g. One-Way ANOVA (Games-Howell), Linear Regression, I-MR Control Chart
+    validations:
+      required: true
+  - type: input
+    id: reference
+    attributes:
+      label: Reference Software & Version
+      placeholder: e.g. R 4.4.1, SciPy 1.14, SPSS 29, Minitab 21, NIST StRD
+    validations:
+      required: true
+  - type: textarea
+    id: values
+    attributes:
+      label: Observed vs. Expected Values
+      description: Paste exact numbers (include significance level alpha, alternative hypothesis, and missing codes if any).
+      placeholder: |
+        SigmaStudio v0.1.0: t = ..., p = ...
+        Reference (R/SciPy): t = ..., p = ...
+    validations:
+      required: true
+  - type: textarea
+    id: dataset
+    attributes:
+      label: Minimal Reproducible Dataset (CSV / TSV)
+      description: Paste a small dataset (5–30 rows) that reproduces the discrepancy.
+      render: csv
+    validations:
+      required: true

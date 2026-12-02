@@ -1,0 +1,108 @@
+{
+  "analysis": "frequencies",
+  "params": {
+    "columns": [
+      "Cinsiyet",
+      "Egitim"
+    ],
+    "stats": [
+      "mean",
+      "median",
+      "std"
+    ],
+    "chart_type": "none"
+  },
+  "result": {
+    "stats_rows": [
+      {
+        "Değişken": "Cinsiyet",
+        "Geçerli N": 80,
+        "Eksik": 0,
+        "Ortalama": 1.5,
+        "Medyan": 1.5,
+        "Std. Sapma": 0.5032
+      },
+      {
+        "Değişken": "Egitim",
+        "Geçerli N": 80,
+        "Eksik": 0,
+        "Ortalama": 2.85,
+        "Medyan": 3.0,
+        "Std. Sapma": 1.0201
+      }
+    ],
+    "tables": [
+      {
+        "column": "Cinsiyet",
+        "valid": 80,
+        "missing": 0,
+        "rows": [
+          {
+            "Değer": "Kadın",
+            "Frekans (N)": 40,
+            "Yüzde (%)": 50.0,
+            "Geçerli Yüzde (%)": 50.0,
+            "Kümülatif Yüzde (%)": 50.0
+          },
+          {
+            "Değer": "Erkek",
+            "Frekans (N)": 40,
+            "Yüzde (%)": 50.0,
+            "Geçerli Yüzde (%)": 50.0,
+            "Kümülatif Yüzde (%)": 100.0
+          },
+          {
+            "Değer": "Toplam (Geçerli)",
+            "Frekans (N)": 80,
+            "Yüzde (%)": 100.0,
+            "Geçerli Yüzde (%)": 100.0,
+            "Kümülatif Yüzde (%)": ""
+          }
+        ]
+      },
+      {
+        "column": "Egitim",
+        "valid": 80,
+        "missing": 0,
+        "rows": [
+          {
+            "Değer": "Lise",
+            "Frekans (N)": 32,
+            "Yüzde (%)": 40.0,
+            "Geçerli Yüzde (%)": 40.0,
+            "Kümülatif Yüzde (%)": 40.0
+          },
+          {
+            "Değer": "Üniversite",
+            "Frekans (N)": 24,
+            "Yüzde (%)": 30.0,
+            "Geçerli Yüzde (%)": 30.0,
+            "Kümülatif Yüzde (%)": 70.0
+          },
+          {
+            "Değer": "Ortaöğretim",
+            "Frekans (N)": 12,
+            "Yüzde (%)": 15.0,
+            "Geçerli Yüzde (%)": 15.0,
+            "Kümülatif Yüzde (%)": 85.0
+          },
+          {
+            "Değer": "İlköğretim",
+            "Frekans (N)": 12,
+            "Yüzde (%)": 15.0,
+            "Geçerli Yüzde (%)": 15.0,
+            "Kümülatif Yüzde (%)": 100.0
+          },
+          {
+            "Değer": "Toplam (Geçerli)",
+            "Frekans (N)": 80,
+            "Yüzde (%)": 100.0,
+            "Geçerli Yüzde (%)": 100.0,
+            "Kümülatif Yüzde (%)": ""
+          }
+        ]
+      }
+    ],
+    "charts": []
+  }
+}

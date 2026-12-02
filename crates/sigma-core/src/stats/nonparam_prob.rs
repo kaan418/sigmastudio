@@ -1,0 +1,547 @@
+use crate::dataset::Dataset;
+use crate::stats::{
+    median, quantile, rank_data, round4, AnalysisResult, ChartSpec, StatTable,
+};
+use statrs::distribution::{
+    Binomial, ChiSquared, Continuous, ContinuousCDF, Discrete, DiscreteCDF, FisherSnedecor, Normal,
+    Poisson, StudentsT,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn tie_correction_sum(sorted_vals: &[f64]) -> f64 {
+    let mut s = sorted_vals.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    let mut sum = 0.0;
+    let mut i = 0;
+    while i < s.len() {
+        let mut j = i;
+        while j + 1 < s.len() && (s[j + 1] - s[i]).abs() <= 1e-15 {
+            j += 1;
+        }
+        let t = (j - i + 1) as f64;
+        if t > 1.0 {
+            sum += t * t * t - t;
+        }
+        i = j + 1;
+    }
+    sum
+}
+
+pub fn mann_whitney_test(
+    ds: &Dataset,
+    val_col: &str,
+    grp_col: &str,
+    g1: &str,
+    g2: &str,
+    alpha: f64,
+) -> Result<AnalysisResult, String> {
+    let vi = ds.col_index(val_col).ok_or_else(|| format!("Column not found: {val_col}"))?;
+    let gi = ds.col_index(grp_col).ok_or_else(|| format!("Column not found: {grp_col}"))?;
+    let gm = &ds.variables[gi];
+    let mut s1 = Vec::new();
+    let mut s2 = Vec::new();
+    for r in 0..ds.n_rows {
+        let gr = ds.columns[gi].raw_string(r);
+        if gr.is_empty() || gm.is_missing_code(&gr) {
+            continue;
+        }
+        let gl = gm.format_label(&gr).unwrap_or(&gr);
+        if let Some(v) = ds.valid_numeric_at(vi, r) {
+            if gr == g1 || gl == g1 { s1.push(v); } else if gr == g2 || gl == g2 { s2.push(v); }
+        }
+    }
+    if s1.len() < 2 || s2.len() < 2 {
+        return Err("Both groups require at least 2 valid numeric observations.".into());
+    }
+    let n1 = s1.len() as f64;
+    let n2 = s2.len() as f64;
+    let mut combined = s1.clone();
+    combined.extend(&s2);
+    let ranks = rank_data(&combined);
+    let r1: f64 = ranks[..s1.len()].iter().sum();
+    let u1 = r1 - n1 * (n1 + 1.0) / 2.0;
+    let mu_u = n1 * n2 / 2.0;
+    let n = n1 + n2;
+    let tie = tie_correction_sum(&combined);
+    let sigma_u = ((n1 * n2 / 12.0) * ((n + 1.0) - tie / (n * (n - 1.0)))).max(1e-12).sqrt();
+    let z = ((u1 - mu_u).abs() - 0.5).max(0.0) / sigma_u;
+    let p_val = 2.0 * (1.0 - Normal::standard().cdf(z));
+    let reject = p_val < alpha;
+    let name1 = gm.format_label(g1).unwrap_or(g1).to_string();
+    let name2 = gm.format_label(g2).unwrap_or(g2).to_string();
+
+    let mut ss1 = s1.clone(); ss1.sort_by(|a, b| a.total_cmp(b));
+    let mut ss2 = s2.clone(); ss2.sort_by(|a, b| a.total_cmp(b));
+
+    Ok(AnalysisResult {
+        title: format!("Mann-Whitney U Test — {val_col} by {grp_col}"),
+        decision: format!("U = {u1:.2}, p = {p_val:.4} → {}.", if reject { "Reject H₀; groups differ significantly" } else { "Fail to reject H₀" }),
+        apa: Some(format!("Mann-Whitney U = {u1:.1}, p = {p_val:.4}.")),
+        reject_h0: Some(reject),
+        tables: vec![
+            StatTable {
+                caption: "Group Medians".into(),
+                headers: vec!["Group", "N", "Median", "IQR"].into_iter().map(String::from).collect(),
+                rows: vec![
+                    vec![serde_json::json!(name1), serde_json::json!(s1.len()), serde_json::json!(round4(quantile(&ss1, 0.5))), serde_json::json!(round4(quantile(&ss1, 0.75) - quantile(&ss1, 0.25)))],
+                    vec![serde_json::json!(name2), serde_json::json!(s2.len()), serde_json::json!(round4(quantile(&ss2, 0.5))), serde_json::json!(round4(quantile(&ss2, 0.75) - quantile(&ss2, 0.25)))],
+                ],
+            },
+            StatTable {
+                caption: "Test Statistics".into(),
+                headers: vec!["Test", "U Statistic", "z", "p-value"].into_iter().map(String::from).collect(),
+                rows: vec![vec![serde_json::json!("Mann-Whitney U"), serde_json::json!(round4(u1)), serde_json::json!(round4(z)), serde_json::json!(round4(p_val))]],
+            },
+        ],
+        charts: vec![],
+        r_code: format!("wilcox.test(`{val_col}` ~ `{grp_col}`, data = data)"),
+        spss_syntax: format!("NPAR TESTS /M-W= {val_col} BY {grp_col}('{g1}' '{g2}')."),
+        save_columns: None,
+    })
+}
+
+pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<AnalysisResult, String> {
+    let i1 = ds.col_index(col1).ok_or_else(|| format!("Column not found: {col1}"))?;
+    let i2 = ds.col_index(col2).ok_or_else(|| format!("Column not found: {col2}"))?;
+    let mut s1 = Vec::new();
+    let mut s2 = Vec::new();
+    for r in 0..ds.n_rows {
+        if let (Some(v1), Some(v2)) = (ds.valid_numeric_at(i1, r), ds.valid_numeric_at(i2, r)) {
+            s1.push(v1);
+            s2.push(v2);
+        }
+    }
+    let nz_diffs: Vec<f64> = s1.iter().zip(s2.iter()).map(|(a, b)| a - b).filter(|d| d.abs() > 1e-15).collect();
+    if nz_diffs.len() < 2 {
+        return Err("Wilcoxon test requires at least 2 non-zero paired differences.".into());
+    }
+    let abs_d: Vec<f64> = nz_diffs.iter().map(|d| d.abs()).collect();
+    let ranks = rank_data(&abs_d);
+    let mut r_plus = 0.0;
+    let mut r_minus = 0.0;
+    for (d, rk) in nz_diffs.iter().zip(ranks.iter()) {
+        if *d > 0.0 { r_plus += rk; } else { r_minus += rk; }
+    }
+    let w = r_plus.min(r_minus);
+    let nf = nz_diffs.len() as f64;
+    let mu = nf * (nf + 1.0) / 4.0;
+    let tie = tie_correction_sum(&abs_d);
+    let sd = ((nf * (nf + 1.0) * (2.0 * nf + 1.0) - 0.5 * tie) / 24.0).max(1e-12).sqrt();
+    let z = (w - mu).abs() / sd;
+    let p_val = 2.0 * (1.0 - Normal::standard().cdf(z));
+    let reject = p_val < alpha;
+
+    Ok(AnalysisResult {
+        title: format!("Wilcoxon Signed-Rank Test — {col1} vs {col2}"),
+        decision: format!("W = {w:.2}, p = {p_val:.4} → {}.", if reject { "Reject H₀; significant paired difference" } else { "Fail to reject H₀" }),
+        apa: Some(format!("Wilcoxon signed-rank test: W = {w:.1}, p = {p_val:.4}.")),
+        reject_h0: Some(reject),
+        tables: vec![
+            StatTable {
+                caption: "Paired Medians".into(),
+                headers: vec!["Measurement", "N", "Median"].into_iter().map(String::from).collect(),
+                rows: vec![
+                    vec![serde_json::json!(col1), serde_json::json!(s1.len()), serde_json::json!(round4(median(&s1)))],
+                    vec![serde_json::json!(col2), serde_json::json!(s2.len()), serde_json::json!(round4(median(&s2)))],
+                ],
+            },
+            StatTable {
+                caption: "Test Statistics".into(),
+                headers: vec!["Test", "W Statistic", "z", "p-value"].into_iter().map(String::from).collect(),
+                rows: vec![vec![serde_json::json!("Wilcoxon Signed-Rank"), serde_json::json!(round4(w)), serde_json::json!(round4(z)), serde_json::json!(round4(p_val))]],
+            },
+        ],
+        charts: vec![],
+        r_code: format!("wilcox.test(data[[\"{col1}\"]], data[[\"{col2}\"]], paired = TRUE)"),
+        spss_syntax: format!("NPAR TESTS /WILCOXON={col1} WITH {col2} (PAIRED)."),
+        save_columns: None,
+    })
+}
+
+pub fn kruskal_wallis_test(
+    ds: &Dataset,
+    val_col: &str,
+    grp_col: &str,
+    alpha: f64,
+    show_dunn: bool,
+) -> Result<AnalysisResult, String> {
+    let vi = ds.col_index(val_col).ok_or_else(|| format!("Column not found: {val_col}"))?;
+    let gi = ds.col_index(grp_col).ok_or_else(|| format!("Column not found: {grp_col}"))?;
+    let mut map: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let gm = &ds.variables[gi];
+    for r in 0..ds.n_rows {
+        let gr = ds.columns[gi].raw_string(r);
+        if gr.is_empty() || gm.is_missing_code(&gr) {
+            continue;
+        }
+        if let Some(v) = ds.valid_numeric_at(vi, r) {
+            let gl = gm.format_label(&gr).unwrap_or(&gr).to_string();
+            map.entry(gl).or_default().push(v);
+        }
+    }
+    let groups: Vec<(String, Vec<f64>)> = map.into_iter().filter(|(_, v)| v.len() >= 2).collect();
+    if groups.len() < 2 {
+        return Err("Kruskal-Wallis requires at least 2 groups.".into());
+    }
+    let k = groups.len();
+    let combined: Vec<f64> = groups.iter().flat_map(|(_, v)| v.iter().copied()).collect();
+    let n = combined.len() as f64;
+    let ranks = rank_data(&combined);
+    let mut offset = 0;
+    let mut sum_term = 0.0;
+    let mut mean_ranks = Vec::new();
+    for (_, g) in &groups {
+        let rk_sum: f64 = ranks[offset..offset + g.len()].iter().sum();
+        mean_ranks.push(rk_sum / g.len() as f64);
+        sum_term += rk_sum * rk_sum / g.len() as f64;
+        offset += g.len();
+    }
+    let tie = tie_correction_sum(&combined);
+    let h_raw = (12.0 / (n * (n + 1.0))) * sum_term - 3.0 * (n + 1.0);
+    let denom = 1.0 - tie / (n.powi(3) - n);
+    let h_stat = if denom > 0.0 { h_raw / denom } else { h_raw };
+    let p_val = 1.0 - ChiSquared::new((k - 1) as f64).map_err(|e| e.to_string())?.cdf(h_stat);
+    let reject = p_val < alpha;
+
+    let mut tables = vec![
+        StatTable {
+            caption: "Group Medians & Mean Ranks".into(),
+            headers: vec!["Group", "N", "Median", "Mean Rank"].into_iter().map(String::from).collect(),
+            rows: groups.iter().zip(mean_ranks.iter()).map(|((name, g), mr)| {
+                vec![serde_json::json!(name), serde_json::json!(g.len()), serde_json::json!(round4(median(g))), serde_json::json!(round4(*mr))]
+            }).collect(),
+        },
+        StatTable {
+            caption: "Kruskal-Wallis Test".into(),
+            headers: vec!["Test", "H Statistic", "df", "p-value"].into_iter().map(String::from).collect(),
+            rows: vec![vec![serde_json::json!("Kruskal-Wallis H"), serde_json::json!(round4(h_stat)), serde_json::json!(k - 1), serde_json::json!(round4(p_val))]],
+        },
+    ];
+
+    if show_dunn && k >= 3 {
+        let base_var = ((n * (n + 1.0) / 12.0) - tie / (12.0 * (n - 1.0))).max(1e-12);
+        let m_pairs = (k * (k - 1)) as f64 / 2.0;
+        let mut d_rows = Vec::new();
+        for i in 0..k {
+            for j in (i + 1)..k {
+                let se = (base_var * (1.0 / groups[i].1.len() as f64 + 1.0 / groups[j].1.len() as f64)).sqrt();
+                let z = (mean_ranks[i] - mean_ranks[j]).abs() / se;
+                let p_adj = (2.0 * (1.0 - Normal::standard().cdf(z)) * m_pairs).min(1.0);
+                d_rows.push(vec![
+                    serde_json::json!(groups[i].0), serde_json::json!(groups[j].0),
+                    serde_json::json!(round4(mean_ranks[i] - mean_ranks[j])),
+                    serde_json::json!(round4(z)), serde_json::json!(round4(p_adj)),
+                    serde_json::json!(if p_adj < alpha { "Yes" } else { "No" }),
+                ]);
+            }
+        }
+        tables.push(StatTable {
+            caption: "Dunn Post-Hoc (Bonferroni-Adjusted)".into(),
+            headers: vec!["Group 1", "Group 2", "Mean Rank Diff", "z", "p-adj", "Significant?"].into_iter().map(String::from).collect(),
+            rows: d_rows,
+        });
+    }
+
+    Ok(AnalysisResult {
+        title: format!("Kruskal-Wallis H Test — {val_col} by {grp_col}"),
+        decision: format!("H({}) = {h_stat:.4}, p = {p_val:.4} → {}.", k - 1, if reject { "Reject H₀; groups differ significantly" } else { "Fail to reject H₀" }),
+        apa: Some(format!("Kruskal-Wallis H({}) = {h_stat:.2}, p = {p_val:.4}.", k - 1)),
+        reject_h0: Some(reject),
+        tables,
+        charts: vec![],
+        r_code: format!("kruskal.test(`{val_col}` ~ as.factor(`{grp_col}`), data = data)"),
+        spss_syntax: format!("NPAR TESTS /K-W={val_col} BY {grp_col}(1 {k})."),
+        save_columns: None,
+    })
+}
+
+pub fn friedman_test(ds: &Dataset, cols: &[String], alpha: f64) -> Result<AnalysisResult, String> {
+    if cols.len() < 3 {
+        return Err("Friedman test requires at least 3 dependent numeric columns.".into());
+    }
+    let idxs: Vec<usize> = cols.iter().map(|c| ds.col_index(c).ok_or_else(|| format!("Column not found: {c}"))).collect::<Result<Vec<_>, _>>()?;
+    let mut rows_mat: Vec<Vec<f64>> = Vec::new();
+    for r in 0..ds.n_rows {
+        let vals: Option<Vec<f64>> = idxs.iter().map(|&i| ds.valid_numeric_at(i, r)).collect();
+        if let Some(v) = vals {
+            rows_mat.push(v);
+        }
+    }
+    let n = rows_mat.len();
+    let k = cols.len();
+    if n < 3 {
+        return Err("Friedman test requires at least 3 complete rows.".into());
+    }
+    let mut rank_sums = vec![0.0; k];
+    let mut tie_sum = 0.0;
+    for row in &rows_mat {
+        let rks = rank_data(row);
+        for (j, rk) in rks.into_iter().enumerate() {
+            rank_sums[j] += rk;
+        }
+        tie_sum += tie_correction_sum(row);
+    }
+    let nf = n as f64;
+    let kf = k as f64;
+    let q_num = (12.0 / (nf * kf * (kf + 1.0))) * rank_sums.iter().map(|r| r * r).sum::<f64>() - 3.0 * nf * (kf + 1.0);
+    let c_tie = 1.0 - tie_sum / (nf * kf * (kf * kf - 1.0));
+    let chi2 = if c_tie > 0.0 { q_num / c_tie } else { q_num };
+    let p_val = 1.0 - ChiSquared::new(kf - 1.0).map_err(|e| e.to_string())?.cdf(chi2);
+    let kendall_w = chi2 / (nf * (kf - 1.0));
+    let reject = p_val < alpha;
+
+    let mut group_rows = Vec::new();
+    for j in 0..k {
+        let col_vals: Vec<f64> = rows_mat.iter().map(|r| r[j]).collect();
+        group_rows.push(vec![serde_json::json!(cols[j]), serde_json::json!(n), serde_json::json!(round4(median(&col_vals))), serde_json::json!(round4(rank_sums[j] / nf))]);
+    }
+
+    Ok(AnalysisResult {
+        title: "Friedman Test (Repeated Measures)".into(),
+        decision: format!("χ²({}) = {chi2:.4}, p = {p_val:.4}, Kendall's W = {kendall_w:.3} → {}.", k - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
+        apa: Some(format!("Friedman χ²({}) = {chi2:.2}, p = {p_val:.4}, W = {kendall_w:.3}.", k - 1)),
+        reject_h0: Some(reject),
+        tables: vec![
+            StatTable { caption: "Ranks Summary".into(), headers: vec!["Measurement", "N", "Median", "Mean Rank"].into_iter().map(String::from).collect(), rows: group_rows },
+            StatTable { caption: "Friedman Test Statistics".into(), headers: vec!["N", "χ²", "df", "Kendall's W", "p-value"].into_iter().map(String::from).collect(), rows: vec![vec![serde_json::json!(n), serde_json::json!(round4(chi2)), serde_json::json!(k - 1), serde_json::json!(round4(kendall_w)), serde_json::json!(round4(p_val))]] },
+        ],
+        charts: vec![],
+        r_code: format!("friedman.test(as.matrix(na.omit(data[, c({})])))", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
+        spss_syntax: format!("NPAR TESTS /FRIEDMAN={}.", cols.join(" ")),
+        save_columns: None,
+    })
+}
+
+pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<AnalysisResult, String> {
+    let v1 = ds.labeled_values(col1)?;
+    let v2 = ds.labeled_values(col2)?;
+    let mut r_cats = BTreeSet::new();
+    let mut c_cats = BTreeSet::new();
+    let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (a, b) in v1.into_iter().zip(v2) {
+        if let (Some(x), Some(y)) = (a, b) {
+            r_cats.insert(x.clone());
+            c_cats.insert(y.clone());
+            *counts.entry((x, y)).or_insert(0) += 1;
+        }
+    }
+    let rl: Vec<String> = r_cats.into_iter().collect();
+    let cl: Vec<String> = c_cats.into_iter().collect();
+    if rl.len() != 2 || cl.len() != 2 {
+        return Err("McNemar test requires exactly 2 categories in both variables.".into());
+    }
+    let a = *counts.get(&(rl[0].clone(), cl[0].clone())).unwrap_or(&0);
+    let b = *counts.get(&(rl[0].clone(), cl[1].clone())).unwrap_or(&0);
+    let c = *counts.get(&(rl[1].clone(), cl[0].clone())).unwrap_or(&0);
+    let d = *counts.get(&(rl[1].clone(), cl[1].clone())).unwrap_or(&0);
+    let disc = b + c;
+    let exact_p = if disc > 0 {
+        let bin = Binomial::new(0.5, disc as u64).map_err(|e| e.to_string())?;
+        let m = b.min(c) as u64;
+        (2.0 * bin.cdf(m)).min(1.0)
+    } else {
+        1.0
+    };
+    let chi2_cc = if disc > 0 { (((b as f64 - c as f64).abs() - 1.0).max(0.0)).powi(2) / disc as f64 } else { 0.0 };
+    let chi2_p = 1.0 - ChiSquared::new(1.0).map_err(|e| e.to_string())?.cdf(chi2_cc);
+    let reject = exact_p < alpha;
+
+    Ok(AnalysisResult {
+        title: format!("McNemar Test — {col1} vs {col2}"),
+        decision: format!("Discordant pairs: {b} vs {c}. Exact p = {exact_p:.4} → {}.", if reject { "Reject H₀; significant change" } else { "Fail to reject H₀" }),
+        apa: Some(format!("McNemar's test exact p = {exact_p:.4} (χ² = {chi2_cc:.2}).")),
+        reject_h0: Some(reject),
+        tables: vec![
+            StatTable {
+                caption: "2×2 Paired Crosstabulation".into(),
+                headers: vec![col1.into(), cl[0].clone(), cl[1].clone()],
+                rows: vec![
+                    vec![serde_json::json!(rl[0]), serde_json::json!(a), serde_json::json!(b)],
+                    vec![serde_json::json!(rl[1]), serde_json::json!(c), serde_json::json!(d)],
+                ],
+            },
+            StatTable {
+                caption: "McNemar Test Statistics".into(),
+                headers: vec!["N Pairs", "Discordant (b, c)", "McNemar χ² (Yates)", "χ² p-value", "Exact p-value"].into_iter().map(String::from).collect(),
+                rows: vec![vec![serde_json::json!(a + b + c + d), serde_json::json!(format!("{b}, {c}")), serde_json::json!(round4(chi2_cc)), serde_json::json!(round4(chi2_p)), serde_json::json!(round4(exact_p))]],
+            },
+        ],
+        charts: vec![],
+        r_code: format!("mcnemar.test(table(data[[\"{col1}\"]], data[[\"{col2}\"]]))"),
+        spss_syntax: format!("NPAR TESTS /MCNEMAR={col1} WITH {col2} (PAIRED)."),
+        save_columns: None,
+    })
+}
+
+pub fn probability_calc(
+    dist_name: &str,
+    mode: &str,
+    value: f64,
+    p: &serde_json::Value,
+) -> Result<AnalysisResult, String> {
+    if !value.is_finite() {
+        return Err("Input value must be a finite number.".into());
+    }
+    if mode != "cdf" && !(0.0 < value && value < 1.0) {
+        return Err("Probability must be strictly between 0 and 1 (e.g., 0.05 or 0.95).".into());
+    }
+    let f = |k: &str, def: f64| p.get(k).and_then(|v| v.as_f64()).unwrap_or(def);
+    let mut rows = Vec::new();
+    let mut xs: Vec<f64> = Vec::new();
+    let mut ys: Vec<f64> = Vec::new();
+    let mut is_discrete = false;
+    let x_mark: f64;
+
+    match dist_name {
+        "normal" => {
+            let mu = f("mu", 0.0);
+            let sigma = f("sigma", 1.0);
+            if sigma <= 0.0 { return Err("σ must be > 0.".into()); }
+            let d = Normal::new(mu, sigma).map_err(|e| e.to_string())?;
+            if mode == "cdf" {
+                x_mark = value;
+                rows.push(vec![serde_json::json!(format!("P(X ≤ {value}) — CDF")), serde_json::json!(round4(d.cdf(value)))]);
+                rows.push(vec![serde_json::json!(format!("P(X > {value}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(value)))]);
+                rows.push(vec![serde_json::json!("f(x) — PDF"), serde_json::json!(round4(d.pdf(value)))]);
+            } else {
+                if !(0.0 < value && value < 1.0) { return Err("Probability must be between 0 and 1.".into()); }
+                let ql = d.inverse_cdf(value);
+                let qr = d.inverse_cdf(1.0 - value);
+                x_mark = ql;
+                rows.push(vec![serde_json::json!(format!("Left Tail Critical P(X ≤ x) = {value}")), serde_json::json!(round4(ql))]);
+                rows.push(vec![serde_json::json!(format!("Right Tail Critical P(X > x) = {value}")), serde_json::json!(round4(qr))]);
+            }
+            for i in 0..100 {
+                let x = (mu - 4.0 * sigma) + (8.0 * sigma) * (i as f64 / 99.0);
+                xs.push(round4(x));
+                ys.push(round4(d.pdf(x)));
+            }
+        }
+        "t" => {
+            let df = f("df", 10.0);
+            let d = StudentsT::new(0.0, 1.0, df).map_err(|e| e.to_string())?;
+            if mode == "cdf" {
+                x_mark = value;
+                rows.push(vec![serde_json::json!(format!("P(T ≤ {value}) — CDF")), serde_json::json!(round4(d.cdf(value)))]);
+                rows.push(vec![serde_json::json!(format!("P(T > {value}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(value)))]);
+            } else {
+                let ql = d.inverse_cdf(value);
+                let qr = d.inverse_cdf(1.0 - value);
+                x_mark = ql;
+                rows.push(vec![serde_json::json!(format!("Left Critical (p = {value})")), serde_json::json!(round4(ql))]);
+                rows.push(vec![serde_json::json!(format!("Right Critical (p = {value})")), serde_json::json!(round4(qr))]);
+            }
+            for i in 0..100 {
+                let x = -4.5 + 9.0 * (i as f64 / 99.0);
+                xs.push(round4(x));
+                ys.push(round4(d.pdf(x)));
+            }
+        }
+        "chi2" => {
+            let df = f("df", 5.0);
+            let d = ChiSquared::new(df).map_err(|e| e.to_string())?;
+            if mode == "cdf" {
+                x_mark = value;
+                rows.push(vec![serde_json::json!(format!("P(χ² ≤ {value}) — CDF")), serde_json::json!(round4(d.cdf(value)))]);
+                rows.push(vec![serde_json::json!(format!("P(χ² > {value}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(value)))]);
+            } else {
+                let ql = d.inverse_cdf(value);
+                let qr = d.inverse_cdf(1.0 - value);
+                x_mark = ql;
+                rows.push(vec![serde_json::json!(format!("Left Critical (p = {value})")), serde_json::json!(round4(ql))]);
+                rows.push(vec![serde_json::json!(format!("Right Critical (p = {value})")), serde_json::json!(round4(qr))]);
+            }
+            let hi = d.inverse_cdf(0.995).max(5.0);
+            for i in 1..=100 {
+                let x = hi * (i as f64 / 100.0);
+                xs.push(round4(x));
+                ys.push(round4(d.pdf(x)));
+            }
+        }
+        "f" => {
+            let df1 = f("df1", 3.0);
+            let df2 = f("df2", 20.0);
+            let d = FisherSnedecor::new(df1, df2).map_err(|e| e.to_string())?;
+            if mode == "cdf" {
+                x_mark = value;
+                rows.push(vec![serde_json::json!(format!("P(F ≤ {value}) — CDF")), serde_json::json!(round4(d.cdf(value)))]);
+                rows.push(vec![serde_json::json!(format!("P(F > {value}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(value)))]);
+            } else {
+                let ql = d.inverse_cdf(value);
+                let qr = d.inverse_cdf(1.0 - value);
+                x_mark = ql;
+                rows.push(vec![serde_json::json!(format!("Left Critical (p = {value})")), serde_json::json!(round4(ql))]);
+                rows.push(vec![serde_json::json!(format!("Right Critical (p = {value})")), serde_json::json!(round4(qr))]);
+            }
+            let hi = d.inverse_cdf(0.99).min(15.0);
+            for i in 1..=100 {
+                let x = hi * (i as f64 / 100.0);
+                xs.push(round4(x));
+                ys.push(round4(d.pdf(x)));
+            }
+        }
+        "binom" => {
+            is_discrete = true;
+            let n = f("n", 10.0) as u64;
+            let pr = f("p", 0.5);
+            let d = Binomial::new(pr, n).map_err(|e| e.to_string())?;
+            if mode == "cdf" {
+                let k = value.round().max(0.0) as u64;
+                x_mark = k as f64;
+                rows.push(vec![serde_json::json!(format!("P(X ≤ {k}) — CDF")), serde_json::json!(round4(d.cdf(k)))]);
+                rows.push(vec![serde_json::json!(format!("P(X > {k}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(k)))]);
+                rows.push(vec![serde_json::json!(format!("P(X = {k}) — PMF")), serde_json::json!(round4(d.pmf(k)))]);
+            } else {
+                let q = d.inverse_cdf(value);
+                x_mark = q as f64;
+                rows.push(vec![serde_json::json!(format!("Critical k (P(X ≤ k) ≥ {value})")), serde_json::json!(q)]);
+            }
+            for k in 0..=n {
+                xs.push(k as f64);
+                ys.push(round4(d.pmf(k)));
+            }
+        }
+        "poisson" => {
+            is_discrete = true;
+            let lam = f("lam", 4.0);
+            let d = Poisson::new(lam).map_err(|e| e.to_string())?;
+            if mode == "cdf" {
+                let k = value.round().max(0.0) as u64;
+                x_mark = k as f64;
+                rows.push(vec![serde_json::json!(format!("P(X ≤ {k}) — CDF")), serde_json::json!(round4(d.cdf(k)))]);
+                rows.push(vec![serde_json::json!(format!("P(X > {k}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(k)))]);
+                rows.push(vec![serde_json::json!(format!("P(X = {k}) — PMF")), serde_json::json!(round4(d.pmf(k)))]);
+            } else {
+                let q = d.inverse_cdf(value);
+                x_mark = q as f64;
+                rows.push(vec![serde_json::json!(format!("Critical k (P(X ≤ k) ≥ {value})")), serde_json::json!(q)]);
+            }
+            let hi = (lam + 4.0 * lam.sqrt()).max(15.0) as u64;
+            for k in 0..=hi {
+                xs.push(k as f64);
+                ys.push(round4(d.pmf(k)));
+            }
+        }
+        other => return Err(format!("Unsupported distribution: {other}")),
+    }
+
+    Ok(AnalysisResult {
+        title: format!("Probability Calculator ({})", dist_name.to_uppercase()),
+        decision: format!("Computed {} distribution ({mode}) at {value}.", dist_name.to_uppercase()),
+        apa: None,
+        reject_h0: None,
+        tables: vec![StatTable { caption: "Distribution Results".into(), headers: vec!["Calculation".into(), "Value".into()], rows }],
+        charts: vec![ChartSpec {
+            title: format!("{} Distribution", dist_name.to_uppercase()),
+            chart_type: if is_discrete { "bar".into() } else { "dist_curve".into() },
+            payload: if is_discrete {
+                serde_json::json!({ "labels": xs.iter().map(|v| format!("{}", *v as i64)).collect::<Vec<_>>(), "values": ys })
+            } else {
+                serde_json::json!({ "x": xs, "y": ys, "mark": x_mark })
+            },
+        }],
+        r_code: format!("# {dist_name} distribution ({mode}, value = {value})"),
+        spss_syntax: String::new(),
+        save_columns: None,
+    })
+}

@@ -1,0 +1,262 @@
+{
+  "analysis": "anova",
+  "params": {
+    "val_col": "Hasar_Tutari",
+    "grp_col": "Bolge",
+    "show_tukey": true,
+    "show_bonferroni": true,
+    "show_games_howell": true
+  },
+  "result": {
+    "val_col": "Hasar_Tutari",
+    "grp_col": "Bolge",
+    "alpha": 0.05,
+    "reject_h0": true,
+    "levene_f": 0.1387,
+    "levene_p": 0.8707,
+    "eta_squared": 0.2268,
+    "show_chart": true,
+    "decision": "F(2, 77) = 11.2930, p = 0.0001 < 0.05 → H₀ reddedilir. Gruplar arasında anlamlı ortalama farkı vardır.",
+    "group_stats": [
+      {
+        "Grup": "Ege",
+        "N": 27,
+        "Ortalama": 22853.9333,
+        "Std. Sapma": 3756.7858,
+        "SE Mean": 722.9938
+      },
+      {
+        "Grup": "Marmara",
+        "N": 31,
+        "Ortalama": 26227.1181,
+        "Std. Sapma": 3539.7774,
+        "SE Mean": 635.7628
+      },
+      {
+        "Grup": "İç Anadolu",
+        "N": 22,
+        "Ortalama": 21952.7005,
+        "Std. Sapma": 3196.4529,
+        "SE Mean": 681.486
+      }
+    ],
+    "anova_table": [
+      {
+        "Kaynak": "Gruplar Arası (Between)",
+        "SS": 280834245.8972,
+        "df": 2,
+        "MS": 140417122.9486,
+        "F": 11.293,
+        "p-Değeri": 0.0001
+      },
+      {
+        "Kaynak": "Grup İçi (Within)",
+        "SS": 957413684.67,
+        "df": 77,
+        "MS": 12433943.9568,
+        "F": "",
+        "p-Değeri": ""
+      },
+      {
+        "Kaynak": "Toplam (Total)",
+        "SS": 1238247930.5672,
+        "df": 79,
+        "MS": "",
+        "F": "",
+        "p-Değeri": ""
+      }
+    ],
+    "welch_table": [
+      {
+        "Test": "Welch ANOVA (Eşit Olmayan Varyans)",
+        "F": 11.6576,
+        "df1": 2,
+        "df2": 49.79,
+        "p-Değeri": 0.0001
+      }
+    ],
+    "tukey_table": [
+      {
+        "Grup 1": "Ege",
+        "Grup 2": "Marmara",
+        "Ort. Farkı": 3373.1847,
+        "p-adj": 0.0014,
+        "Alt Sınır": 1154.8424,
+        "Üst Sınır": 5591.5271,
+        "Anlamlı mı?": "Evet"
+      },
+      {
+        "Grup 1": "Ege",
+        "Grup 2": "İç Anadolu",
+        "Ort. Farkı": -901.2329,
+        "p-adj": 0.6483,
+        "Alt Sınır": -3321.6049,
+        "Üst Sınır": 1519.1391,
+        "Anlamlı mı?": "Hayır"
+      },
+      {
+        "Grup 1": "Marmara",
+        "Grup 2": "İç Anadolu",
+        "Ort. Farkı": -4274.4176,
+        "p-adj": 0.0001,
+        "Alt Sınır": -6623.6341,
+        "Üst Sınır": -1925.2011,
+        "Anlamlı mı?": "Evet"
+      }
+    ],
+    "bonferroni_table": [
+      {
+        "Grup 1": "Ege",
+        "Grup 2": "Marmara",
+        "Ort. Farkı": -3373.1847,
+        "SE": 928.2303,
+        "p-adj": 0.0015,
+        "Anlamlı mı?": "Evet"
+      },
+      {
+        "Grup 1": "Ege",
+        "Grup 2": "İç Anadolu",
+        "Ort. Farkı": 901.2329,
+        "SE": 1012.7664,
+        "p-adj": 1.0,
+        "Anlamlı mı?": "Hayır"
+      },
+      {
+        "Grup 1": "Marmara",
+        "Grup 2": "İç Anadolu",
+        "Ort. Farkı": 4274.4176,
+        "SE": 982.9925,
+        "p-adj": 0.0001,
+        "Anlamlı mı?": "Evet"
+      }
+    ],
+    "games_howell_table": [
+      {
+        "Grup 1": "Ege",
+        "Grup 2": "Marmara",
+        "Ort. Farkı": -3373.1847,
+        "SE": 962.7639,
+        "df": 53.9,
+        "p-adj": 0.0026,
+        "Anlamlı mı?": "Evet"
+      },
+      {
+        "Grup 1": "Ege",
+        "Grup 2": "İç Anadolu",
+        "Ort. Farkı": 901.2329,
+        "SE": 993.5508,
+        "df": 46.9,
+        "p-adj": 0.6386,
+        "Anlamlı mı?": "Hayır"
+      },
+      {
+        "Grup 1": "Marmara",
+        "Grup 2": "İç Anadolu",
+        "Ort. Farkı": 4274.4176,
+        "SE": 931.9965,
+        "df": 48.0,
+        "p-adj": 0.0001,
+        "Anlamlı mı?": "Evet"
+      }
+    ],
+    "chart": {
+      "groups": [
+        {
+          "name": "Ege",
+          "values": [
+            20904.74,
+            29384.88,
+            24470.4,
+            15857.35,
+            16073.82,
+            17140.96,
+            22068.58,
+            29663.04,
+            17023.66,
+            23861.92,
+            24747.07,
+            23161.74,
+            22452.74,
+            26425.74,
+            22860.25,
+            20814.29,
+            25361.66,
+            24931.65,
+            24313.44,
+            25558.45,
+            26320.6,
+            27232.68,
+            23990.34,
+            22489.77,
+            22236.58,
+            17726.54,
+            19983.31
+          ]
+        },
+        {
+          "name": "Marmara",
+          "values": [
+            22429.09,
+            29950.47,
+            24770.69,
+            19598.09,
+            25665.88,
+            27770.56,
+            23453.46,
+            25890.6,
+            23198.03,
+            21188.32,
+            32798.8,
+            25489.34,
+            24207.79,
+            26629.48,
+            29829.22,
+            23232.16,
+            30823.96,
+            23590.32,
+            20811.5,
+            29764.0,
+            25759.67,
+            26634.55,
+            25662.5,
+            24015.62,
+            26606.89,
+            24329.8,
+            26908.03,
+            33128.06,
+            33662.45,
+            27775.48,
+            27465.85
+          ]
+        },
+        {
+          "name": "İç Anadolu",
+          "values": [
+            23925.33,
+            26835.16,
+            18835.97,
+            21236.94,
+            24551.32,
+            23485.65,
+            22527.92,
+            23711.14,
+            19399.54,
+            22354.96,
+            20018.96,
+            17023.64,
+            21237.28,
+            25594.73,
+            19687.86,
+            19086.28,
+            21941.48,
+            19977.16,
+            25536.94,
+            26652.53,
+            24816.08,
+            14522.54
+          ]
+        }
+      ]
+    }
+  }
+}

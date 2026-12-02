@@ -1,0 +1,30 @@
+{
+  "analysis": "partial_corr",
+  "params": {
+    "x_col": "Hasar_Tutari",
+    "y_col": "Prim_Tutari",
+    "control_cols": [
+      "Arac_Yasi"
+    ]
+  },
+  "result": {
+    "reject_h0": true,
+    "decision": "Arac_Yasi kontrol edildiğinde Hasar_Tutari ile Prim_Tutari arasındaki kısmi korelasyon r = 0.6686 (p = 0.0000) → anlamlı ilişki vardır.",
+    "table": [
+      {
+        "Tür": "Sıfır-Düzey (Kontrolsüz Pearson)",
+        "r": 0.6418,
+        "df": 78,
+        "p-Değeri": 0.0,
+        "N": 80
+      },
+      {
+        "Tür": "Kısmi Korelasyon (Kontrol: Arac_Yasi)",
+        "r": 0.6686,
+        "df": 77,
+        "p-Değeri": 0.0,
+        "N": 80
+      }
+    ]
+  }
+}

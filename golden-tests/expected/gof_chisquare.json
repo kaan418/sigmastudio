@@ -1,0 +1,70 @@
+{
+  "analysis": "gof_chisquare",
+  "params": {
+    "column": "Egitim"
+  },
+  "result": {
+    "column": "Egitim",
+    "reject_h0": true,
+    "decision": "χ²(3) = 14.4000, p = 0.0024 < 0.05 → H₀ reddedilir; gözlenen dağılım beklenen oranlara uymuyor.",
+    "rows": [
+      {
+        "Kategori": "Lise",
+        "Gözlenen": 32,
+        "Beklenen Oran": 0.25,
+        "Beklenen": 20.0,
+        "χ² Katkısı": 7.2
+      },
+      {
+        "Kategori": "Üniversite",
+        "Gözlenen": 24,
+        "Beklenen Oran": 0.25,
+        "Beklenen": 20.0,
+        "χ² Katkısı": 0.8
+      },
+      {
+        "Kategori": "Ortaöğretim",
+        "Gözlenen": 12,
+        "Beklenen Oran": 0.25,
+        "Beklenen": 20.0,
+        "χ² Katkısı": 3.2
+      },
+      {
+        "Kategori": "İlköğretim",
+        "Gözlenen": 12,
+        "Beklenen Oran": 0.25,
+        "Beklenen": 20.0,
+        "χ² Katkısı": 3.2
+      }
+    ],
+    "test_table": [
+      {
+        "N": 80,
+        "df": 3,
+        "χ²": 14.4,
+        "p-Değeri": 0.0024
+      }
+    ],
+    "chart": {
+      "cats": [
+        "Lise",
+        "Üniversite",
+        "Ortaöğretim",
+        "İlköğretim"
+      ],
+      "obs": [
+        32.0,
+        24.0,
+        12.0,
+        12.0
+      ],
+      "exp": [
+        20.0,
+        20.0,
+        20.0,
+        20.0
+      ],
+      "title": "Egitim — Gözlenen vs Beklenen Frekanslar"
+    }
+  }
+}

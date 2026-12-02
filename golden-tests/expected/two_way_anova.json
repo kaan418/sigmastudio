@@ -1,0 +1,102 @@
+{
+  "analysis": "two_way_anova",
+  "params": {
+    "val_col": "Hasar_Tutari",
+    "factor1": "Cinsiyet",
+    "factor2": "Police_Turu"
+  },
+  "result": {
+    "val_col": "Hasar_Tutari",
+    "factor1": "Cinsiyet",
+    "factor2": "Police_Turu",
+    "reject_h0": false,
+    "decision": "R² = 0.2991. Etkileşim (Cinsiyet × Police_Turu) p = 0.5603 → Anlamlı etkileşim bulunmamıştır (ana etkileri inceleyebilirsin).",
+    "anova_table": [
+      {
+        "Kaynak": "Cinsiyet",
+        "SS": 43918925.083,
+        "df": 1,
+        "MS": 43918925.083,
+        "F": 3.8461,
+        "p-Değeri": 0.0535
+      },
+      {
+        "Kaynak": "Police_Turu",
+        "SS": 355065624.4003,
+        "df": 1,
+        "MS": 355065624.4003,
+        "F": 31.0942,
+        "p-Değeri": 0.0
+      },
+      {
+        "Kaynak": "Cinsiyet × Police_Turu (Etkileşim)",
+        "SS": 3906733.625,
+        "df": 1,
+        "MS": 3906733.625,
+        "F": 0.3421,
+        "p-Değeri": 0.5603
+      },
+      {
+        "Kaynak": "Hata (Residual)",
+        "SS": 867846099.9079,
+        "df": 76,
+        "MS": 11419027.6304,
+        "F": "",
+        "p-Değeri": ""
+      }
+    ],
+    "cell_table": [
+      {
+        "Cinsiyet": "Erkek",
+        "Police_Turu": "Kasko",
+        "N": 17,
+        "Ortalama": 26496.8141,
+        "Std. Sapma": 3478.9847
+      },
+      {
+        "Cinsiyet": "Erkek",
+        "Police_Turu": "Trafik",
+        "N": 23,
+        "Ortalama": 22660.9335,
+        "Std. Sapma": 3434.4226
+      },
+      {
+        "Cinsiyet": "Kadın",
+        "Police_Turu": "Kasko",
+        "N": 24,
+        "Ortalama": 25428.8237,
+        "Std. Sapma": 3186.5189
+      },
+      {
+        "Cinsiyet": "Kadın",
+        "Police_Turu": "Trafik",
+        "N": 16,
+        "Ortalama": 20694.8244,
+        "Std. Sapma": 3475.2199
+      }
+    ],
+    "chart": {
+      "x_labels": [
+        "Erkek",
+        "Kadın"
+      ],
+      "series": [
+        {
+          "name": "Kasko",
+          "y": [
+            26496.81411764706,
+            25428.82375
+          ]
+        },
+        {
+          "name": "Trafik",
+          "y": [
+            22660.93347826087,
+            20694.824375
+          ]
+        }
+      ],
+      "title": "Etkileşim Grafiği (Hasar_Tutari: Cinsiyet × Police_Turu)"
+    }
+  }
+}

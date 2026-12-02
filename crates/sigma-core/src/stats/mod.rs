@@ -1,0 +1,286 @@
+pub mod advanced;
+pub mod compare_means;
+pub mod descriptive;
+pub mod graphs;
+pub mod nonparam_prob;
+pub mod quality_ts;
+pub mod relationships;
+
+use serde::{Deserialize, Serialize};
+use statrs::distribution::{Continuous, ContinuousCDF, Normal, StudentsT};
+
+pub use advanced::{
+    factor_pca, kmeans_clustering, logistic_regression, reliability_cronbach, two_variances_test,
+    two_way_anova,
+};
+pub use compare_means::{
+    one_proportion_col, one_sample_t, one_variance_col, one_way_anova, one_way_anova_core,
+    paired_t, summarized_test, two_proportions_col, two_sample_t, OneWayAnovaCore,
+};
+pub use descriptive::{
+    column_quick_peek, descriptives, descriptives_custom, descriptives_grouped, frequencies,
+    frequencies_custom, graphical_summary, means_report, normality, ratio_stats, ColumnPeek,
+};
+pub use graphs::standalone_graph;
+pub use nonparam_prob::{
+    friedman_test, kruskal_wallis_test, mann_whitney_test, mcnemar_test, probability_calc,
+    wilcoxon_test,
+};
+pub use quality_ts::{imr_control_chart, power_analysis, time_series_analysis};
+pub use relationships::{
+    chi_square_crosstab, correlation_matrix, gof_chisquare, linear_regression, ols_fit_core,
+    partial_correlation, OlsFitCore,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatTable {
+    pub caption: String,
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChartSpec {
+    pub title: String,
+    pub chart_type: String,
+    pub payload: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnalysisResult {
+    pub title: String,
+    pub decision: String,
+    pub apa: Option<String>,
+    pub reject_h0: Option<bool>,
+    pub tables: Vec<StatTable>,
+    pub charts: Vec<ChartSpec>,
+    pub r_code: String,
+    pub spss_syntax: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_columns: Option<Vec<(String, Vec<Option<f64>>)>>,
+}
+
+pub(crate) fn round4(x: f64) -> f64 {
+    if !x.is_finite() {
+        return 0.0;
+    }
+    (x * 10000.0).round() / 10000.0
+}
+
+pub(crate) fn round2(x: f64) -> f64 {
+    if !x.is_finite() {
+        return 0.0;
+    }
+    (x * 100.0).round() / 100.0
+}
+
+/// Public full-precision Welford mean (IEEE-754 f64).
+pub fn mean_f64(xs: &[f64]) -> f64 {
+    mean(xs)
+}
+
+/// Public full-precision sample variance (ddof = 1) via Welford + compensated two-pass.
+pub fn sample_var_f64(xs: &[f64]) -> f64 {
+    sample_var(xs)
+}
+
+/// Public full-precision sample standard deviation (ddof = 1).
+pub fn sample_sd_f64(xs: &[f64]) -> f64 {
+    sample_var(xs).sqrt()
+}
+
+/// Numerically stable mean using Welford's online recurrence.
+pub(crate) fn mean(xs: &[f64]) -> f64 {
+    if xs.is_empty() {
+        return f64::NAN;
+    }
+    let mut m = 0.0_f64;
+    for (i, &x) in xs.iter().enumerate() {
+        m += (x - m) / (i + 1) as f64;
+    }
+    m
+}
+
+/// Numerically stable sample variance (ddof = 1) using Welford mean + compensated two-pass
+/// (Chan-Golub-LeVeque), resilient against catastrophic cancellation on large offsets.
+pub(crate) fn sample_var(xs: &[f64]) -> f64 {
+    if xs.len() < 2 {
+        return 0.0;
+    }
+    let n = xs.len() as f64;
+    let m = mean(xs);
+    let mut sum_sq = 0.0_f64;
+    let mut sum_err = 0.0_f64;
+    for &x in xs {
+        let d = x - m;
+        sum_sq += d * d;
+        sum_err += d;
+    }
+    ((sum_sq - (sum_err * sum_err) / n) / (n - 1.0)).max(0.0)
+}
+
+pub(crate) fn quantile(sorted: &[f64], q: f64) -> f64 {
+    let n = sorted.len();
+    if n == 0 {
+        return f64::NAN;
+    }
+    if n == 1 {
+        return sorted[0];
+    }
+    let pos = q * (n - 1) as f64;
+    let lo = pos.floor() as usize;
+    let hi = pos.ceil() as usize;
+    let frac = pos - lo as f64;
+    sorted[lo] * (1.0 - frac) + sorted[hi] * frac
+}
+
+pub(crate) fn median(xs: &[f64]) -> f64 {
+    let mut s = xs.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    quantile(&s, 0.5)
+}
+
+pub(crate) fn skewness_unbiased(xs: &[f64]) -> Option<f64> {
+    let n = xs.len() as f64;
+    if xs.len() < 3 {
+        return None;
+    }
+    let m = mean(xs);
+    let m2 = xs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / n;
+    let m3 = xs.iter().map(|x| (x - m).powi(3)).sum::<f64>() / n;
+    if m2 <= 0.0 {
+        return None;
+    }
+    let g1 = m3 / m2.powf(1.5);
+    Some((n * (n - 1.0)).sqrt() / (n - 2.0) * g1)
+}
+
+pub(crate) fn kurtosis_unbiased(xs: &[f64]) -> Option<f64> {
+    let n = xs.len() as f64;
+    if xs.len() < 4 {
+        return None;
+    }
+    let m = mean(xs);
+    let m2 = xs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / n;
+    let m4 = xs.iter().map(|x| (x - m).powi(4)).sum::<f64>() / n;
+    if m2 <= 0.0 {
+        return None;
+    }
+    let g2 = m4 / (m2 * m2) - 3.0;
+    Some(((n - 1.0) / ((n - 2.0) * (n - 3.0))) * ((n + 1.0) * g2 + 6.0))
+}
+
+/// Average ranks (1-based) matching scipy.stats.rankdata(method='average').
+pub(crate) fn rank_data(xs: &[f64]) -> Vec<f64> {
+    let n = xs.len();
+    let mut idx: Vec<usize> = (0..n).collect();
+    idx.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
+    let mut ranks = vec![0.0; n];
+    let mut i = 0;
+    while i < n {
+        let mut j = i;
+        while j + 1 < n && (xs[idx[j + 1]] - xs[idx[i]]).abs() <= 1e-15 {
+            j += 1;
+        }
+        let avg_rank = (i + j) as f64 / 2.0 + 1.0;
+        for k in i..=j {
+            ranks[idx[k]] = avg_rank;
+        }
+        i = j + 1;
+    }
+    ranks
+}
+
+pub(crate) fn t_p_value(t_stat: f64, df: f64, alt: &str) -> Result<f64, String> {
+    let dist = StudentsT::new(0.0, 1.0, df).map_err(|e| e.to_string())?;
+    Ok(match alt {
+        "greater" => 1.0 - dist.cdf(t_stat),
+        "less" => dist.cdf(t_stat),
+        _ => 2.0 * (1.0 - dist.cdf(t_stat.abs())),
+    })
+}
+
+pub(crate) fn t_ci(
+    est: f64,
+    se: f64,
+    df: f64,
+    alpha: f64,
+    alt: &str,
+) -> Result<(Option<f64>, Option<f64>), String> {
+    let dist = StudentsT::new(0.0, 1.0, df).map_err(|e| e.to_string())?;
+    Ok(match alt {
+        "greater" => (Some(est - dist.inverse_cdf(1.0 - alpha) * se), None),
+        "less" => (None, Some(est + dist.inverse_cdf(1.0 - alpha) * se)),
+        _ => {
+            let tc = dist.inverse_cdf(1.0 - alpha / 2.0);
+            (Some(est - tc * se), Some(est + tc * se))
+        }
+    })
+}
+
+pub(crate) fn norm_p_value(z: f64, alt: &str) -> f64 {
+    let n = Normal::standard();
+    match alt {
+        "greater" => 1.0 - n.cdf(z),
+        "less" => n.cdf(z),
+        _ => 2.0 * (1.0 - n.cdf(z.abs())),
+    }
+}
+
+/// Studentized range survival function P(Q_{k, df} > q) via numerical quadrature.
+/// Matches scipy.stats.studentized_range.sf to ~1e-4 for Tukey HSD & Games-Howell.
+pub(crate) fn studentized_range_sf(q: f64, k: usize, df: f64) -> f64 {
+    if q <= 0.0 {
+        return 1.0;
+    }
+    let norm = Normal::standard();
+    let kf = k as f64;
+
+    // Inner integral I(w) = k * int_{-6}^{6} phi(z) * (Phi(z + w) - Phi(z))^{k-1} dz
+    let range_cdf = |w: f64| -> f64 {
+        let steps = 48usize;
+        let z_min = -6.0_f64;
+        let z_max = 6.0_f64;
+        let h = (z_max - z_min) / steps as f64;
+        let mut sum = 0.0;
+        for i in 0..steps {
+            let z = z_min + (i as f64 + 0.5) * h;
+            let diff = (norm.cdf(z + w) - norm.cdf(z)).clamp(0.0, 1.0);
+            sum += norm.pdf(z) * diff.powi((k - 1) as i32);
+        }
+        (kf * sum * h).clamp(0.0, 1.0)
+    };
+
+    if df > 400.0 {
+        return (1.0 - range_cdf(q)).clamp(0.0, 1.0);
+    }
+
+    // Outer integral over chi / sqrt(df) using substitution s = x / sqrt(df)
+    // Log-density of s where df * s^2 ~ Chi2(df)
+    let half_df = 0.5 * df;
+    let ln_gamma = statrs::function::gamma::ln_gamma(half_df);
+    let ln_const = (half_df + 0.5 * df.ln() - 1.0) * 0.0
+        + (1.0 - half_df) * 2.0_f64.ln()
+        + half_df * df.ln()
+        - ln_gamma
+        + 2.0_f64.ln();
+    // Exact PDF of S = sqrt(X/df) where X ~ Chi2(df):
+    // f_S(s) = 2 * df^(df/2) / (2^(df/2) * Gamma(df/2)) * s^(df-1) * exp(-df * s^2 / 2)
+    let _ = ln_const;
+    let ln_pref = 2.0_f64.ln() + half_df * (df / 2.0).ln() - ln_gamma;
+
+    let s_std = (1.0 / (2.0 * df)).sqrt();
+    let s_lo = (1.0 - 5.5 * s_std).max(1e-4);
+    let s_hi = 1.0 + 5.5 * s_std;
+    let n_s = 40usize;
+    let hs = (s_hi - s_lo) / n_s as f64;
+    let mut cdf = 0.0;
+    for i in 0..n_s {
+        let s = s_lo + (i as f64 + 0.5) * hs;
+        let log_f = ln_pref + (df - 1.0) * s.ln() - 0.5 * df * s * s;
+        if log_f > -60.0 {
+            cdf += log_f.exp() * range_cdf(q * s) * hs;
+        }
+    }
+    (1.0 - cdf).clamp(0.0, 1.0)
+}

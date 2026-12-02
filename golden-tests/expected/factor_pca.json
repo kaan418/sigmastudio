@@ -1,0 +1,92 @@
+{
+  "analysis": "factor_pca",
+  "params": {
+    "columns": [
+      "Yas",
+      "Arac_Yasi",
+      "Hasar_Tutari",
+      "Prim_Tutari"
+    ],
+    "rotate": true
+  },
+  "result": {
+    "reject_h0": false,
+    "decision": "KMO = 0.394 (Zayıf (<0.60)), Bartlett p = 0.0000. 2 faktör toplam varyansın %71.6'ini açıklıyor.",
+    "adequacy_table": [
+      {
+        "KMO Örneklem Yeterliliği": 0.3938,
+        "KMO Yorumu": "Zayıf (<0.60)",
+        "Bartlett χ²": 59.6,
+        "df": 6,
+        "Bartlett p-Değeri": 0.0
+      }
+    ],
+    "variance_table": [
+      {
+        "Bileşen": 1,
+        "Özdeğer (Eigenvalue)": 1.7324,
+        "Açıklanan Varyans (%)": 43.31,
+        "Kümülatif (%)": 43.31
+      },
+      {
+        "Bileşen": 2,
+        "Özdeğer (Eigenvalue)": 1.1325,
+        "Açıklanan Varyans (%)": 28.31,
+        "Kümülatif (%)": 71.62
+      },
+      {
+        "Bileşen": 3,
+        "Özdeğer (Eigenvalue)": 0.8633,
+        "Açıklanan Varyans (%)": 21.58,
+        "Kümülatif (%)": 93.2
+      },
+      {
+        "Bileşen": 4,
+        "Özdeğer (Eigenvalue)": 0.2718,
+        "Açıklanan Varyans (%)": 6.8,
+        "Kümülatif (%)": 100.0
+      }
+    ],
+    "loadings_table": [
+      {
+        "Değişken": "Yas",
+        "Faktör 1": -0.3578,
+        "Faktör 2": -0.6452,
+        "Ortak Varyans (h²)": 0.5444
+      },
+      {
+        "Değişken": "Arac_Yasi",
+        "Faktör 1": 0.2088,
+        "Faktör 2": -0.8381,
+        "Ortak Varyans (h²)": 0.7461
+      },
+      {
+        "Değişken": "Hasar_Tutari",
+        "Faktör 1": 0.9239,
+        "Faktör 2": -0.1034,
+        "Ortak Varyans (h²)": 0.8643
+      },
+      {
+        "Değişken": "Prim_Tutari",
+        "Faktör 1": 0.841,
+        "Faktör 2": 0.0551,
+        "Ortak Varyans (h²)": 0.7102
+      }
+    ],
+    "chart": {
+      "components": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "eigenvalues": [
+        1.7324,
+        1.1325,
+        0.8633,
+        0.2718
+      ],
+      "title": "Scree Plot (Özdeğer Grafiği)"
+    }
+  }
+}

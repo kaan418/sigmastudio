@@ -1,0 +1,30 @@
+# Rust / Cargo (Cargo.lock is intentionally tracked for reproducible desktop builds)
+/target
+**/target
+*.exe
+*.dll
+
+# Node / Vite / Tauri
+node_modules/
+dist/
+src-tauri/gen/
+
+# Scratch / user data exports (never commit private datasets)
+*.sav
+*.csv
+*.xlsx
+*.xls
+*.docx
+*.sigma
+*.sigmastudio
+!golden-tests/**
+!src-tauri/assets/**
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+.env
+.env.*

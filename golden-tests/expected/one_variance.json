@@ -1,0 +1,23 @@
+{
+  "analysis": "one_variance",
+  "params": {
+    "column": "Hasar_Tutari",
+    "sigma0": 4000.0
+  },
+  "result": {
+    "reject_h0": false,
+    "decision": "χ²(79) = 77.3905, p = 0.9396 ≥ 0.05 → H₀ (σ = 4000) reddedilemez.",
+    "table": [
+      {
+        "Değişken": "Hasar_Tutari",
+        "N": 80,
+        "Std. Sapma": 3959.0434,
+        "Varyans": 15674024.4376,
+        "%95 Std. GA": "[3,426.3654, 4,689.3783]",
+        "χ²": 77.3905,
+        "df": 79,
+        "p-Değeri": 0.9396
+      }
+    ]
+  }
+}

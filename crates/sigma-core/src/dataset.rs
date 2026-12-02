@@ -1,0 +1,584 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VarType {
+    Numeric,
+    Text,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Measure {
+    Scale,
+    Ordinal,
+    Nominal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VariableMeta {
+    pub name: String,
+    pub var_type: VarType,
+    pub decimals: u8,
+    pub label: String,
+    pub value_labels: BTreeMap<String, String>,
+    pub missing_codes: Vec<String>,
+    pub measure: Measure,
+}
+
+impl VariableMeta {
+    pub fn numeric(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            var_type: VarType::Numeric,
+            decimals: 2,
+            label: String::new(),
+            value_labels: BTreeMap::new(),
+            missing_codes: Vec::new(),
+            measure: Measure::Scale,
+        }
+    }
+
+    pub fn text(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            var_type: VarType::Text,
+            decimals: 0,
+            label: String::new(),
+            value_labels: BTreeMap::new(),
+            missing_codes: Vec::new(),
+            measure: Measure::Nominal,
+        }
+    }
+
+    pub fn format_label(&self, raw: &str) -> Option<&str> {
+        if let Some(lbl) = self.value_labels.get(raw) {
+            return Some(lbl.as_str());
+        }
+        if let Ok(v) = raw.parse::<f64>() {
+            if v.fract() == 0.0 {
+                let k = format!("{}", v as i64);
+                if let Some(lbl) = self.value_labels.get(&k) {
+                    return Some(lbl.as_str());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn is_missing_code(&self, raw: &str) -> bool {
+        if self.missing_codes.is_empty() {
+            return false;
+        }
+        let trimmed = raw.trim();
+        if self.missing_codes.iter().any(|c| c.trim() == trimmed) {
+            return true;
+        }
+        if let Ok(v) = trimmed.parse::<f64>() {
+            return self
+                .missing_codes
+                .iter()
+                .filter_map(|c| c.trim().parse::<f64>().ok())
+                .any(|mc| (mc - v).abs() < 1e-12);
+        }
+        false
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "values")]
+pub enum ColumnData {
+    Numeric(Vec<Option<f64>>),
+    Text(Vec<Option<String>>),
+}
+
+impl ColumnData {
+    pub fn len(&self) -> usize {
+        match self {
+            ColumnData::Numeric(v) => v.len(),
+            ColumnData::Text(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn push_empty(&mut self) {
+        match self {
+            ColumnData::Numeric(v) => v.push(None),
+            ColumnData::Text(v) => v.push(None),
+        }
+    }
+
+    pub fn raw_string(&self, row: usize) -> String {
+        match self {
+            ColumnData::Numeric(v) => match v.get(row).copied().flatten() {
+                Some(x) if !x.is_nan() => {
+                    if x.fract() == 0.0 && x.abs() < 1e14 {
+                        format!("{}", x as i64)
+                    } else {
+                        format!("{x}")
+                    }
+                }
+                _ => String::new(),
+            },
+            ColumnData::Text(v) => v.get(row).and_then(|s| s.clone()).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Dataset {
+    pub variables: Vec<VariableMeta>,
+    pub columns: Vec<ColumnData>,
+    pub n_rows: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CellEdit {
+    pub row: usize,
+    pub col: usize,
+    pub old_value: String,
+    pub new_value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GridCellDto {
+    pub raw: String,
+    pub display: String,
+    pub is_labeled: bool,
+    pub is_numeric: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GridSlice {
+    pub row_start: usize,
+    pub total_rows: usize,
+    pub total_cols: usize,
+    pub variables: Vec<VariableMeta>,
+    pub rows: Vec<Vec<GridCellDto>>,
+}
+
+impl Dataset {
+    pub fn new_blank(rows: usize, cols: usize) -> Self {
+        let mut variables = Vec::with_capacity(cols);
+        let mut columns = Vec::with_capacity(cols);
+        for i in 0..cols {
+            variables.push(VariableMeta::numeric(format!("VAR{:02}", i + 1)));
+            columns.push(ColumnData::Numeric(vec![None; rows]));
+        }
+        Self {
+            variables,
+            columns,
+            n_rows: rows,
+        }
+    }
+
+    pub fn col_index(&self, name: &str) -> Option<usize> {
+        self.variables.iter().position(|v| v.name == name)
+    }
+
+    pub fn get_slice(&self, row_start: usize, row_count: usize, show_labels: bool) -> GridSlice {
+        let end = (row_start + row_count).min(self.n_rows);
+        let mut rows = Vec::with_capacity(end.saturating_sub(row_start));
+
+        for r in row_start..end {
+            let mut row_cells = Vec::with_capacity(self.columns.len());
+            for (c, col) in self.columns.iter().enumerate() {
+                let meta = &self.variables[c];
+                let raw = col.raw_string(r);
+                let is_numeric = meta.var_type == VarType::Numeric;
+                let (display, is_labeled) = if show_labels && !raw.is_empty() {
+                    if let Some(lbl) = meta.format_label(&raw) {
+                        (lbl.to_string(), true)
+                    } else {
+                        (format_display(&raw, is_numeric, meta.decimals), false)
+                    }
+                } else {
+                    (format_display(&raw, is_numeric, meta.decimals), false)
+                };
+                row_cells.push(GridCellDto {
+                    raw,
+                    display,
+                    is_labeled,
+                    is_numeric,
+                });
+            }
+            rows.push(row_cells);
+        }
+
+        GridSlice {
+            row_start,
+            total_rows: self.n_rows,
+            total_cols: self.variables.len(),
+            variables: self.variables.clone(),
+            rows,
+        }
+    }
+
+    pub fn set_cell(&mut self, row: usize, col: usize, value: &str) -> Result<CellEdit, String> {
+        if col >= self.columns.len() {
+            return Err("Column index out of bounds".into());
+        }
+        while row >= self.n_rows {
+            for c in &mut self.columns {
+                c.push_empty();
+            }
+            self.n_rows += 1;
+        }
+        let old_value = self.columns[col].raw_string(row);
+        let trimmed = value.trim();
+
+        match &mut self.columns[col] {
+            ColumnData::Numeric(v) => {
+                if trimmed.is_empty() {
+                    v[row] = None;
+                } else {
+                    match Self::parse_number(trimmed) {
+                        Some(num) => v[row] = Some(num),
+                        None => {
+                            // Promote column to Text if user enters a string
+                            let mut text_vals: Vec<Option<String>> = v
+                                .iter()
+                                .map(|opt| opt.map(|x| format!("{x}")))
+                                .collect();
+                            text_vals[row] = Some(trimmed.to_string());
+                            self.columns[col] = ColumnData::Text(text_vals);
+                            self.variables[col].var_type = VarType::Text;
+                            self.variables[col].measure = Measure::Nominal;
+                        }
+                    }
+                }
+            }
+            ColumnData::Text(v) => {
+                if trimmed.is_empty() {
+                    v[row] = None;
+                } else {
+                    v[row] = Some(trimmed.to_string());
+                }
+            }
+        }
+
+        let new_value = self.columns[col].raw_string(row);
+        Ok(CellEdit {
+            row,
+            col,
+            old_value,
+            new_value,
+        })
+    }
+
+    pub fn add_rows(&mut self, count: usize) {
+        for c in &mut self.columns {
+            for _ in 0..count {
+                c.push_empty();
+            }
+        }
+        self.n_rows += count;
+    }
+
+    pub fn add_column(&mut self, name: String, var_type: VarType) -> Result<(), String> {
+        let clean = name.trim().to_string();
+        if clean.is_empty() {
+            return Err("Variable name cannot be empty".into());
+        }
+        if self.col_index(&clean).is_some() {
+            return Err(format!("Variable '{clean}' already exists"));
+        }
+        let meta = match var_type {
+            VarType::Numeric => VariableMeta::numeric(clean),
+            VarType::Text => VariableMeta::text(clean),
+        };
+        let col = match var_type {
+            VarType::Numeric => ColumnData::Numeric(vec![None; self.n_rows]),
+            VarType::Text => ColumnData::Text(vec![None; self.n_rows]),
+        };
+        self.variables.push(meta);
+        self.columns.push(col);
+        Ok(())
+    }
+
+    pub fn set_numeric_column(&mut self, name: String, mut values: Vec<Option<f64>>) {
+        let clean = name.trim().to_string();
+        if clean.is_empty() {
+            return;
+        }
+        if values.len() > self.n_rows {
+            let extra = values.len() - self.n_rows;
+            self.add_rows(extra);
+        }
+        while values.len() < self.n_rows {
+            values.push(None);
+        }
+        if let Some(idx) = self.col_index(&clean) {
+            self.variables[idx].var_type = VarType::Numeric;
+            self.variables[idx].measure = Measure::Scale;
+            self.variables[idx].decimals = 4;
+            self.columns[idx] = ColumnData::Numeric(values);
+        } else {
+            let mut meta = VariableMeta::numeric(clean);
+            meta.decimals = 4;
+            self.variables.push(meta);
+            self.columns.push(ColumnData::Numeric(values));
+        }
+    }
+
+    pub fn parse_number(raw: &str) -> Option<f64> {
+        let s = raw.trim();
+        if s.is_empty() {
+            return None;
+        }
+        if let Ok(v) = s.parse::<f64>() {
+            return if v.is_finite() { Some(v) } else { None };
+        }
+        let has_comma = s.contains(',');
+        let has_dot = s.contains('.');
+        let normalized = if has_comma && has_dot {
+            let last_c = s.rfind(',').unwrap_or(0);
+            let last_d = s.rfind('.').unwrap_or(0);
+            if last_c < last_d {
+                // US/UK thousands separator: "1,234.56"
+                s.replace(',', "")
+            } else {
+                // European thousands + decimal comma: "1.234,56"
+                s.replace('.', "").replace(',', ".")
+            }
+        } else if has_comma {
+            if s.matches(',').count() > 1 {
+                // Multiple commas: "1,234,567"
+                s.replace(',', "")
+            } else {
+                // Single decimal comma: "12,5"
+                s.replace(',', ".")
+            }
+        } else {
+            return None;
+        };
+        normalized.parse::<f64>().ok().filter(|v| v.is_finite())
+    }
+
+    pub fn valid_numeric_at(&self, col: usize, row: usize) -> Option<f64> {
+        let meta = self.variables.get(col)?;
+        let column = self.columns.get(col)?;
+        let raw = column.raw_string(row);
+        if raw.is_empty() || meta.is_missing_code(&raw) {
+            return None;
+        }
+        match column {
+            ColumnData::Numeric(v) => v.get(row).copied().flatten().filter(|x| x.is_finite()),
+            ColumnData::Text(_) => Self::parse_number(&raw),
+        }
+    }
+
+    pub fn valid_text_at(&self, col: usize, row: usize) -> Option<String> {
+        let meta = self.variables.get(col)?;
+        let column = self.columns.get(col)?;
+        let raw = column.raw_string(row);
+        if raw.is_empty() || meta.is_missing_code(&raw) {
+            return None;
+        }
+        Some(meta.format_label(&raw).unwrap_or(&raw).to_string())
+    }
+
+    pub fn paste_tsv(&mut self, start_row: usize, start_col: usize, tsv: &str) -> Result<usize, String> {
+        let lines: Vec<&str> = tsv
+            .lines()
+            .filter(|l| !l.is_empty())
+            .collect();
+        if lines.is_empty() {
+            return Ok(0);
+        }
+        let mut count = 0usize;
+        for (dr, line) in lines.iter().enumerate() {
+            let cells: Vec<&str> = line.split('\t').collect();
+            for (dc, val) in cells.iter().enumerate() {
+                let target_col = start_col + dc;
+                while target_col >= self.variables.len() {
+                    let mut suffix = self.variables.len() + 1;
+                    let mut next_name = format!("VAR{:02}", suffix);
+                    while self.col_index(&next_name).is_some() {
+                        suffix += 1;
+                        next_name = format!("VAR{:02}", suffix);
+                    }
+                    self.add_column(next_name, VarType::Numeric)?;
+                }
+                self.set_cell(start_row + dr, target_col, val)?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    pub fn delete_column(&mut self, col: usize) -> Result<(), String> {
+        if col >= self.variables.len() {
+            return Err("Column index out of bounds".into());
+        }
+        self.variables.remove(col);
+        self.columns.remove(col);
+        Ok(())
+    }
+
+    pub fn update_variable(&mut self, col: usize, mut meta: VariableMeta) -> Result<(), String> {
+        if col >= self.variables.len() {
+            return Err("Column index out of bounds".into());
+        }
+        let clean_name = meta.name.trim().to_string();
+        if clean_name.is_empty() {
+            return Err("Variable name cannot be empty".into());
+        }
+        if self
+            .variables
+            .iter()
+            .enumerate()
+            .any(|(i, v)| i != col && v.name == clean_name)
+        {
+            return Err(format!("Variable '{clean_name}' already exists"));
+        }
+        meta.name = clean_name;
+        let prev_type = self.variables[col].var_type;
+        if prev_type != meta.var_type {
+            match (&self.columns[col], meta.var_type) {
+                (ColumnData::Numeric(v), VarType::Text) => {
+                    let converted = v
+                        .iter()
+                        .map(|opt| {
+                            opt.map(|x| {
+                                if x.fract() == 0.0 {
+                                    format!("{}", x as i64)
+                                } else {
+                                    format!("{x}")
+                                }
+                            })
+                        })
+                        .collect();
+                    self.columns[col] = ColumnData::Text(converted);
+                }
+                (ColumnData::Text(v), VarType::Numeric) => {
+                    let converted = v
+                        .iter()
+                        .map(|opt| opt.as_deref().and_then(Self::parse_number))
+                        .collect();
+                    self.columns[col] = ColumnData::Numeric(converted);
+                }
+                _ => {}
+            }
+        }
+        self.variables[col] = meta;
+        Ok(())
+    }
+
+    pub fn numeric_values(&self, col_name: &str) -> Result<Vec<f64>, String> {
+        let idx = self
+            .col_index(col_name)
+            .ok_or_else(|| format!("Column not found: {col_name}"))?;
+        let mut out = Vec::new();
+        for r in 0..self.n_rows {
+            if let Some(v) = self.valid_numeric_at(idx, r) {
+                out.push(v);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn labeled_values(&self, col_name: &str) -> Result<Vec<Option<String>>, String> {
+        let idx = self
+            .col_index(col_name)
+            .ok_or_else(|| format!("Column not found: {col_name}"))?;
+        let meta = &self.variables[idx];
+        let mut out = Vec::with_capacity(self.n_rows);
+        for r in 0..self.n_rows {
+            let raw = self.columns[idx].raw_string(r);
+            if raw.is_empty() || meta.is_missing_code(&raw) {
+                out.push(None);
+            } else if let Some(lbl) = meta.format_label(&raw) {
+                out.push(Some(lbl.to_string()));
+            } else {
+                out.push(Some(raw));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn unique_groups(&self, col_name: &str) -> Result<Vec<(String, String)>, String> {
+        let idx = self
+            .col_index(col_name)
+            .ok_or_else(|| format!("Column not found: {col_name}"))?;
+        let meta = &self.variables[idx];
+        let mut seen = BTreeMap::new();
+        for r in 0..self.n_rows {
+            let raw = self.columns[idx].raw_string(r);
+            if raw.is_empty() || meta.is_missing_code(&raw) {
+                continue;
+            }
+            let lbl = meta
+                .format_label(&raw)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| raw.clone());
+            seen.entry(raw).or_insert(lbl);
+        }
+        Ok(seen.into_iter().collect())
+    }
+
+    pub fn subset_by_indices(&self, indices: &[usize]) -> Dataset {
+        let mut columns = Vec::with_capacity(self.columns.len());
+        for col in &self.columns {
+            match col {
+                ColumnData::Numeric(v) => {
+                    columns.push(ColumnData::Numeric(
+                        indices.iter().map(|&i| v.get(i).copied().flatten()).collect(),
+                    ));
+                }
+                ColumnData::Text(v) => {
+                    columns.push(ColumnData::Text(
+                        indices.iter().map(|&i| v.get(i).and_then(|s| s.clone())).collect(),
+                    ));
+                }
+            }
+        }
+        Dataset {
+            variables: self.variables.clone(),
+            columns,
+            n_rows: indices.len(),
+        }
+    }
+
+    /// Splits dataset into labeled subgroups (e.g. "Erkek", "Kadın") using 1 ⇄ A Value Labels.
+    pub fn split_by_column(&self, col_name: &str) -> Result<Vec<(String, Dataset)>, String> {
+        let idx = self
+            .col_index(col_name)
+            .ok_or_else(|| format!("Split column not found: {col_name}"))?;
+        let meta = &self.variables[idx];
+        let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for r in 0..self.n_rows {
+            let raw = self.columns[idx].raw_string(r);
+            if raw.is_empty() || meta.is_missing_code(&raw) {
+                continue;
+            }
+            let lbl = meta
+                .format_label(&raw)
+                .map(|s| s.to_string())
+                .unwrap_or(raw);
+            groups.entry(lbl).or_default().push(r);
+        }
+        if groups.is_empty() {
+            return Err(format!("No valid groups found in '{col_name}'."));
+        }
+        Ok(groups
+            .into_iter()
+            .map(|(lbl, idxs)| (lbl, self.subset_by_indices(&idxs)))
+            .collect())
+    }
+}
+
+fn format_display(raw: &str, is_numeric: bool, decimals: u8) -> String {
+    if raw.is_empty() || !is_numeric {
+        return raw.to_string();
+    }
+    if let Ok(v) = raw.parse::<f64>() {
+        if decimals == 0 && v.fract() == 0.0 {
+            return format!("{}", v as i64);
+        }
+        return format!("{:.*}", decimals as usize, v);
+    }
+    raw.to_string()
+}

@@ -1,0 +1,36 @@
+{
+  "analysis": "two_proportions",
+  "params": {
+    "column": "Police_Turu",
+    "grp_col": "Cinsiyet",
+    "g1": "1",
+    "g2": "2",
+    "success_val": "1"
+  },
+  "result": {
+    "reject_h0": false,
+    "decision": "p₁ − p₂ = -0.1750, z = -1.5657, p = 0.1174 ≥ 0.05 → H₀ reddedilemez.",
+    "group_table": [
+      {
+        "Grup": "Erkek",
+        "X": 17,
+        "N": 40,
+        "Oran (p̂)": 0.425
+      },
+      {
+        "Grup": "Kadın",
+        "X": 24,
+        "N": 40,
+        "Oran (p̂)": 0.6
+      }
+    ],
+    "test_table": [
+      {
+        "Fark (p₁ − p₂)": -0.175,
+        "%95 GA": "[-0.3907, 0.0407]",
+        "z-İstatistiği": -1.5657,
+        "p-Değeri": 0.1174
+      }
+    ]
+  }
+}

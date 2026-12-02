@@ -1,0 +1,27 @@
+{
+  "analysis": "summarized_test",
+  "params": {
+    "test_type": "one_sample_t",
+    "n": 25,
+    "mean": 54.0,
+    "sd": 8.0,
+    "mu0": 50.0
+  },
+  "result": {
+    "reject_h0": true,
+    "decision": "t(24) = 2.5000, p = 0.0197 < 0.05 → H₀ (μ = 50) reddedilir.",
+    "table": [
+      {
+        "N": 25,
+        "Ortalama": 54.0,
+        "Std. Sapma": 8.0,
+        "SE Mean": 1.6,
+        "t": 2.5,
+        "df": 24,
+        "p-Değeri": 0.0197,
+        "%95 Fark GA": "[0.6978, 7.3022]",
+        "Cohen's d": 0.5
+      }
+    ]
+  }
+}

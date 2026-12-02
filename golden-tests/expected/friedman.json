@@ -1,0 +1,43 @@
+{
+  "analysis": "friedman",
+  "params": {
+    "columns": [
+      "Hasar_Tutari",
+      "Onceki_Yil_Hasar",
+      "Sonraki_Yil_Hasar"
+    ]
+  },
+  "result": {
+    "reject_h0": true,
+    "decision": "Friedman χ²(2) = 25.7250, p = 0.0000 < 0.05 → H₀ reddedilir; ölçümler arasında anlamlı fark vardır (Kendall's W = 0.161).",
+    "group_stats": [
+      {
+        "Ölçüm": "Hasar_Tutari",
+        "N": 80,
+        "Medyan": 24002.98,
+        "Ort. Sıra (Mean Rank)": 1.75
+      },
+      {
+        "Ölçüm": "Onceki_Yil_Hasar",
+        "N": 80,
+        "Medyan": 26739.02,
+        "Ort. Sıra (Mean Rank)": 2.462
+      },
+      {
+        "Ölçüm": "Sonraki_Yil_Hasar",
+        "N": 80,
+        "Medyan": 24991.79,
+        "Ort. Sıra (Mean Rank)": 1.788
+      }
+    ],
+    "test_table": [
+      {
+        "N": 80,
+        "χ²": 25.725,
+        "df": 2,
+        "Kendall's W": 0.1608,
+        "p-Değeri": 0.0
+      }
+    ]
+  }
+}

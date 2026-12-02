@@ -1,0 +1,87 @@
+{
+  "analysis": "correlation",
+  "params": {
+    "columns": [
+      "Yas",
+      "Arac_Yasi",
+      "Hasar_Tutari",
+      "Prim_Tutari"
+    ],
+    "method": "spearman"
+  },
+  "result": {
+    "method": "spearman",
+    "cols": [
+      "Yas",
+      "Arac_Yasi",
+      "Hasar_Tutari",
+      "Prim_Tutari"
+    ],
+    "matrix_rows": [
+      {
+        "Değişken": "Yas",
+        "Yas": "1.000",
+        "Arac_Yasi": "0.1284 (p=0.2563)",
+        "Hasar_Tutari": "-0.3155** (p=0.0044)",
+        "Prim_Tutari": "-0.1117 (p=0.3240)"
+      },
+      {
+        "Değişken": "Arac_Yasi",
+        "Yas": "0.1284 (p=0.2563)",
+        "Arac_Yasi": "1.000",
+        "Hasar_Tutari": "0.2142 (p=0.0564)",
+        "Prim_Tutari": "-0.0065 (p=0.9544)"
+      },
+      {
+        "Değişken": "Hasar_Tutari",
+        "Yas": "-0.3155** (p=0.0044)",
+        "Arac_Yasi": "0.2142 (p=0.0564)",
+        "Hasar_Tutari": "1.000",
+        "Prim_Tutari": "0.6980** (p=0.0000)"
+      },
+      {
+        "Değişken": "Prim_Tutari",
+        "Yas": "-0.1117 (p=0.3240)",
+        "Arac_Yasi": "-0.0065 (p=0.9544)",
+        "Hasar_Tutari": "0.6980** (p=0.0000)",
+        "Prim_Tutari": "1.000"
+      }
+    ],
+    "pair_rows": [],
+    "show_heatmap": true,
+    "heatmap": {
+      "labels": [
+        "Yas",
+        "Arac_Yasi",
+        "Hasar_Tutari",
+        "Prim_Tutari"
+      ],
+      "z": [
+        [
+          1.0,
+          0.1284,
+          -0.3155,
+          -0.1117
+        ],
+        [
+          0.1284,
+          1.0,
+          0.2142,
+          -0.0065
+        ],
+        [
+          -0.3155,
+          0.2142,
+          1.0,
+          0.698
+        ],
+        [
+          -0.1117,
+          -0.0065,
+          0.698,
+          1.0
+        ]
+      ]
+    }
+  }
+}

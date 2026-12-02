@@ -1,0 +1,30 @@
+{
+  "analysis": "wilcoxon",
+  "params": {
+    "col1": "Onceki_Yil_Hasar",
+    "col2": "Sonraki_Yil_Hasar"
+  },
+  "result": {
+    "reject_h0": true,
+    "decision": "Wilcoxon W = 559.00, p = 0.0000 < 0.05 → H₀ reddedilir.",
+    "group_stats": [
+      {
+        "Ölçüm": "Onceki_Yil_Hasar",
+        "N": 80,
+        "Medyan": 26739.02
+      },
+      {
+        "Ölçüm": "Sonraki_Yil_Hasar",
+        "N": 80,
+        "Medyan": 24991.79
+      }
+    ],
+    "test_table": [
+      {
+        "Test": "Wilcoxon İşaretli Sıralar",
+        "W İstatistiği": 559.0,
+        "p-Değeri": 0.0
+      }
+    ]
+  }
+}

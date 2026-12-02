@@ -1,0 +1,131 @@
+{
+  "analysis": "correlation",
+  "params": {
+    "columns": [
+      "Yas",
+      "Arac_Yasi",
+      "Hasar_Tutari",
+      "Prim_Tutari"
+    ],
+    "method": "pearson",
+    "show_pairs": true
+  },
+  "result": {
+    "method": "pearson",
+    "cols": [
+      "Yas",
+      "Arac_Yasi",
+      "Hasar_Tutari",
+      "Prim_Tutari"
+    ],
+    "matrix_rows": [
+      {
+        "Değişken": "Yas",
+        "Yas": "1.000",
+        "Arac_Yasi": "0.1293 (p=0.2529)",
+        "Hasar_Tutari": "-0.2420* (p=0.0305)",
+        "Prim_Tutari": "-0.0830 (p=0.4643)"
+      },
+      {
+        "Değişken": "Arac_Yasi",
+        "Yas": "0.1293 (p=0.2529)",
+        "Arac_Yasi": "1.000",
+        "Hasar_Tutari": "0.2375* (p=0.0339)",
+        "Prim_Tutari": "-0.0308 (p=0.7865)"
+      },
+      {
+        "Değişken": "Hasar_Tutari",
+        "Yas": "-0.2420* (p=0.0305)",
+        "Arac_Yasi": "0.2375* (p=0.0339)",
+        "Hasar_Tutari": "1.000",
+        "Prim_Tutari": "0.6418** (p=0.0000)"
+      },
+      {
+        "Değişken": "Prim_Tutari",
+        "Yas": "-0.0830 (p=0.4643)",
+        "Arac_Yasi": "-0.0308 (p=0.7865)",
+        "Hasar_Tutari": "0.6418** (p=0.0000)",
+        "Prim_Tutari": "1.000"
+      }
+    ],
+    "pair_rows": [
+      {
+        "Değişken 1": "Yas",
+        "Değişken 2": "Arac_Yasi",
+        "Katsayı": 0.1293,
+        "p-Değeri": 0.2529,
+        "N": 80
+      },
+      {
+        "Değişken 1": "Yas",
+        "Değişken 2": "Hasar_Tutari",
+        "Katsayı": -0.242,
+        "p-Değeri": 0.0305,
+        "N": 80
+      },
+      {
+        "Değişken 1": "Yas",
+        "Değişken 2": "Prim_Tutari",
+        "Katsayı": -0.083,
+        "p-Değeri": 0.4643,
+        "N": 80
+      },
+      {
+        "Değişken 1": "Arac_Yasi",
+        "Değişken 2": "Hasar_Tutari",
+        "Katsayı": 0.2375,
+        "p-Değeri": 0.0339,
+        "N": 80
+      },
+      {
+        "Değişken 1": "Arac_Yasi",
+        "Değişken 2": "Prim_Tutari",
+        "Katsayı": -0.0308,
+        "p-Değeri": 0.7865,
+        "N": 80
+      },
+      {
+        "Değişken 1": "Hasar_Tutari",
+        "Değişken 2": "Prim_Tutari",
+        "Katsayı": 0.6418,
+        "p-Değeri": 0.0,
+        "N": 80
+      }
+    ],
+    "show_heatmap": true,
+    "heatmap": {
+      "labels": [
+        "Yas",
+        "Arac_Yasi",
+        "Hasar_Tutari",
+        "Prim_Tutari"
+      ],
+      "z": [
+        [
+          1.0,
+          0.1293,
+          -0.242,
+          -0.083
+        ],
+        [
+          0.1293,
+          1.0,
+          0.2375,
+          -0.0308
+        ],
+        [
+          -0.242,
+          0.2375,
+          1.0,
+          0.6418
+        ],
+        [
+          -0.083,
+          -0.0308,
+          0.6418,
+          1.0
+        ]
+      ]
+    }
+  }
+}

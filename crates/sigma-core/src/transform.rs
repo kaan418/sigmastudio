@@ -1,0 +1,797 @@
+use crate::dataset::{ColumnData, Dataset, Measure, VarType, VariableMeta};
+use crate::stats::{mean, median, sample_var};
+use std::collections::HashMap;
+
+/// Safe recursive-descent expression parser for SPSS-style Compute Variable.
+/// Supports: + - * / ^ ( ), numbers, variable names, and functions:
+/// abs(x), sqrt(x), ln(x), log(x), log10(x), exp(x), round(x).
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Num(f64),
+    Ident(String),
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Caret,
+    LParen,
+    RParen,
+}
+
+fn tokenize(expr: &str) -> Result<Vec<Tok>, String> {
+    let chars: Vec<char> = expr.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        match c {
+            '+' => { out.push(Tok::Plus); i += 1; }
+            '-' => { out.push(Tok::Minus); i += 1; }
+            '*' => { out.push(Tok::Star); i += 1; }
+            '/' => { out.push(Tok::Slash); i += 1; }
+            '^' => { out.push(Tok::Caret); i += 1; }
+            '(' => { out.push(Tok::LParen); i += 1; }
+            ')' => { out.push(Tok::RParen); i += 1; }
+            '0'..='9' | '.' => {
+                let start = i;
+                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                    i += 1;
+                }
+                // Support scientific notation (e.g. 1e-5, 2.5E+3)
+                if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+                    let exp_pos = i;
+                    i += 1;
+                    if i < chars.len() && (chars[i] == '+' || chars[i] == '-') {
+                        i += 1;
+                    }
+                    let digit_start = i;
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    if i == digit_start {
+                        // Roll back if 'e'/'E' was not followed by exponent digits
+                        i = exp_pos;
+                    }
+                }
+                let s: String = chars[start..i].iter().collect();
+                let v = s.parse::<f64>().map_err(|_| format!("Invalid number: {s}"))?;
+                out.push(Tok::Num(v));
+            }
+            _ if c.is_alphabetic() || c == '_' => {
+                let start = i;
+                while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                    i += 1;
+                }
+                let s: String = chars[start..i].iter().collect();
+                out.push(Tok::Ident(s));
+            }
+            other => return Err(format!("Unexpected character in formula: '{other}'")),
+        }
+    }
+    Ok(out)
+}
+
+struct Parser<'a> {
+    toks: &'a [Tok],
+    pos: usize,
+    vars: &'a HashMap<String, Option<f64>>,
+}
+
+impl<'a> Parser<'a> {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.pos)
+    }
+
+    fn parse_expr(&mut self) -> Result<Option<f64>, String> {
+        let mut left = self.parse_term()?;
+        while let Some(tok) = self.peek().cloned() {
+            match tok {
+                Tok::Plus => {
+                    self.pos += 1;
+                    let right = self.parse_term()?;
+                    left = match (left, right) {
+                        (Some(a), Some(b)) => Some(a + b),
+                        _ => None,
+                    };
+                }
+                Tok::Minus => {
+                    self.pos += 1;
+                    let right = self.parse_term()?;
+                    left = match (left, right) {
+                        (Some(a), Some(b)) => Some(a - b),
+                        _ => None,
+                    };
+                }
+                _ => break,
+            }
+        }
+        Ok(left)
+    }
+
+    fn parse_term(&mut self) -> Result<Option<f64>, String> {
+        let mut left = self.parse_unary()?;
+        while let Some(tok) = self.peek().cloned() {
+            match tok {
+                Tok::Star => {
+                    self.pos += 1;
+                    let right = self.parse_unary()?;
+                    left = match (left, right) {
+                        (Some(a), Some(b)) => Some(a * b),
+                        _ => None,
+                    };
+                }
+                Tok::Slash => {
+                    self.pos += 1;
+                    let right = self.parse_unary()?;
+                    left = match (left, right) {
+                        (Some(a), Some(b)) if b.abs() > 1e-15 => Some(a / b),
+                        _ => None,
+                    };
+                }
+                _ => break,
+            }
+        }
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self) -> Result<Option<f64>, String> {
+        if let Some(Tok::Minus) = self.peek() {
+            self.pos += 1;
+            return Ok(self.parse_unary()?.map(|v| -v));
+        }
+        if let Some(Tok::Plus) = self.peek() {
+            self.pos += 1;
+            return self.parse_unary();
+        }
+        self.parse_power()
+    }
+
+    fn parse_power(&mut self) -> Result<Option<f64>, String> {
+        let base = self.parse_primary()?;
+        if let Some(Tok::Caret) = self.peek() {
+            self.pos += 1;
+            let exp = self.parse_unary()?;
+            return Ok(match (base, exp) {
+                (Some(a), Some(b)) => {
+                    let v = a.powf(b);
+                    if v.is_finite() { Some(v) } else { None }
+                }
+                _ => None,
+            });
+        }
+        Ok(base)
+    }
+
+    fn parse_primary(&mut self) -> Result<Option<f64>, String> {
+        match self.peek().cloned() {
+            Some(Tok::Num(v)) => {
+                self.pos += 1;
+                Ok(Some(v))
+            }
+            Some(Tok::Ident(name)) => {
+                self.pos += 1;
+                if let Some(Tok::LParen) = self.peek() {
+                    self.pos += 1;
+                    let arg = self.parse_expr()?;
+                    if self.peek() != Some(&Tok::RParen) {
+                        return Err(format!("Missing closing ')' after {name}("));
+                    }
+                    self.pos += 1;
+                    let lower = name.to_lowercase();
+                    if !matches!(
+                        lower.as_str(),
+                        "abs" | "sqrt" | "ln" | "log" | "log10" | "exp" | "round"
+                    ) {
+                        return Err(format!(
+                            "Unknown function '{name}()'. Supported functions: abs, sqrt, ln, log, log10, exp, round."
+                        ));
+                    }
+                    let res = arg.and_then(|x| {
+                        let v = match lower.as_str() {
+                            "abs" => x.abs(),
+                            "sqrt" => if x >= 0.0 { x.sqrt() } else { f64::NAN },
+                            "ln" | "log" => if x > 0.0 { x.ln() } else { f64::NAN },
+                            "log10" => if x > 0.0 { x.log10() } else { f64::NAN },
+                            "exp" => x.exp(),
+                            "round" => x.round(),
+                            _ => f64::NAN,
+                        };
+                        if v.is_finite() { Some(v) } else { None }
+                    });
+                    Ok(res)
+                } else if let Some(&opt) = self.vars.get(&name) {
+                    Ok(opt)
+                } else {
+                    Err(format!("Unknown variable in formula: '{name}'"))
+                }
+            }
+            Some(Tok::LParen) => {
+                self.pos += 1;
+                let v = self.parse_expr()?;
+                if self.peek() != Some(&Tok::RParen) {
+                    return Err("Missing closing ')'".into());
+                }
+                self.pos += 1;
+                Ok(v)
+            }
+            _ => Err("Invalid expression syntax.".into()),
+        }
+    }
+}
+
+pub fn compute_variable(
+    ds: &mut Dataset,
+    target_name: &str,
+    formula: &str,
+) -> Result<usize, String> {
+    let clean_name = target_name.trim();
+    if clean_name.is_empty() {
+        return Err("Target variable name cannot be empty.".into());
+    }
+    let toks = tokenize(formula)?;
+    if toks.is_empty() {
+        return Err("Formula cannot be empty.".into());
+    }
+
+    let mut out = Vec::with_capacity(ds.n_rows);
+    let mut valid_cnt = 0usize;
+    let mut row_vars: HashMap<String, Option<f64>> = HashMap::with_capacity(ds.variables.len());
+
+    for r in 0..ds.n_rows {
+        row_vars.clear();
+        for (c, meta) in ds.variables.iter().enumerate() {
+            let raw = ds.columns[c].raw_string(r);
+            let val = if raw.is_empty() || meta.is_missing_code(&raw) {
+                None
+            } else {
+                raw.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
+            };
+            row_vars.insert(meta.name.clone(), val);
+        }
+        let mut p = Parser { toks: &toks, pos: 0, vars: &row_vars };
+        let val = p.parse_expr()?;
+        if p.pos != toks.len() {
+            return Err("Unexpected trailing tokens in formula.".into());
+        }
+        if val.is_some() {
+            valid_cnt += 1;
+        }
+        out.push(val);
+    }
+
+    ds.set_numeric_column(clean_name.to_string(), out);
+    Ok(valid_cnt)
+}
+
+/// Recode values using rules formatted as `old -> new` (or `min..max -> new`) per line.
+pub fn recode_column(
+    ds: &mut Dataset,
+    src_col: &str,
+    target_col: &str,
+    rules_text: &str,
+) -> Result<usize, String> {
+    let si = ds.col_index(src_col).ok_or_else(|| format!("Column not found: {src_col}"))?;
+    let clean_target = target_col.trim();
+    if clean_target.is_empty() {
+        return Err("Target column name cannot be empty.".into());
+    }
+
+    enum Rule {
+        Exact(String, String),
+        Range(f64, f64, String),
+    }
+
+    let mut rules = Vec::new();
+    for line in rules_text.lines() {
+        let t = line.trim();
+        if t.is_empty() { continue; }
+        let parts: Vec<&str> = if t.contains("->") {
+            t.splitn(2, "->").collect()
+        } else if t.contains('=') {
+            t.splitn(2, '=').collect()
+        } else {
+            return Err(format!("Invalid recode rule '{t}'. Use 'old -> new' or 'low..high -> new'."));
+        };
+        let lhs = parts[0].trim();
+        let rhs = parts[1].trim().to_string();
+        if lhs.contains("..") {
+            let rp: Vec<&str> = lhs.splitn(2, "..").collect();
+            let lo = rp[0].trim().parse::<f64>().map_err(|_| format!("Invalid range start: {lhs}"))?;
+            let hi = rp[1].trim().parse::<f64>().map_err(|_| format!("Invalid range end: {lhs}"))?;
+            rules.push(Rule::Range(lo, hi, rhs));
+        } else {
+            rules.push(Rule::Exact(lhs.to_string(), rhs));
+        }
+    }
+    if rules.is_empty() {
+        return Err("Enter at least one recode rule (e.g. '1 -> Low' or '0..30 -> Young').".into());
+    }
+
+    let mut out_strs: Vec<Option<String>> = Vec::with_capacity(ds.n_rows);
+    let mut changed = 0usize;
+    let mut all_numeric = true;
+
+    let src_meta = ds.variables[si].clone();
+    for r in 0..ds.n_rows {
+        let raw = ds.columns[si].raw_string(r);
+        if raw.is_empty() {
+            out_strs.push(None);
+            continue;
+        }
+        let is_miss = src_meta.is_missing_code(&raw);
+        let num_opt = Dataset::parse_number(&raw);
+        let mut mapped: Option<String> = None;
+        for rule in &rules {
+            match rule {
+                Rule::Exact(k, v) => {
+                    if raw == *k {
+                        mapped = Some(v.clone());
+                        break;
+                    }
+                    if let (Some(a), Some(b)) = (num_opt, Dataset::parse_number(k)) {
+                        if (a - b).abs() < 1e-12 {
+                            mapped = Some(v.clone());
+                            break;
+                        }
+                    }
+                }
+                Rule::Range(lo, hi, v) => {
+                    if !is_miss {
+                        if let Some(a) = num_opt {
+                            if a >= *lo && a <= *hi {
+                                mapped = Some(v.clone());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if is_miss && mapped.is_none() {
+            out_strs.push(None);
+            continue;
+        }
+        let final_val = match mapped {
+            Some(m) => { changed += 1; m }
+            None => raw,
+        };
+        if Dataset::parse_number(&final_val).is_none() {
+            all_numeric = false;
+        }
+        out_strs.push(Some(final_val));
+    }
+
+    if all_numeric {
+        let nums: Vec<Option<f64>> = out_strs
+            .into_iter()
+            .map(|o| o.and_then(|s| s.replace(',', ".").parse::<f64>().ok()))
+            .collect();
+        ds.set_numeric_column(clean_target.to_string(), nums);
+    } else if let Some(idx) = ds.col_index(clean_target) {
+        ds.variables[idx].var_type = VarType::Text;
+        ds.variables[idx].measure = Measure::Nominal;
+        ds.columns[idx] = ColumnData::Text(out_strs);
+    } else {
+        ds.variables.push(VariableMeta::text(clean_target));
+        ds.columns.push(ColumnData::Text(out_strs));
+    }
+
+    Ok(changed)
+}
+
+pub fn sort_rows(ds: &mut Dataset, col_name: &str, ascending: bool) -> Result<(), String> {
+    let ci = ds.col_index(col_name).ok_or_else(|| format!("Column not found: {col_name}"))?;
+    let mut order: Vec<usize> = (0..ds.n_rows).collect();
+    let is_num = ds.variables[ci].var_type == VarType::Numeric;
+
+    order.sort_by(|&a, &b| {
+        let ra = ds.columns[ci].raw_string(a);
+        let rb = ds.columns[ci].raw_string(b);
+        if ra.is_empty() && rb.is_empty() {
+            return std::cmp::Ordering::Equal;
+        }
+        if ra.is_empty() {
+            return std::cmp::Ordering::Greater;
+        }
+        if rb.is_empty() {
+            return std::cmp::Ordering::Less;
+        }
+        let ord = if is_num {
+            let va = ra.replace(',', ".").parse::<f64>().unwrap_or(f64::NAN);
+            let vb = rb.replace(',', ".").parse::<f64>().unwrap_or(f64::NAN);
+            va.total_cmp(&vb)
+        } else {
+            ra.cmp(&rb)
+        };
+        if ascending { ord } else { ord.reverse() }
+    });
+
+    for col in &mut ds.columns {
+        match col {
+            ColumnData::Numeric(v) => {
+                let reordered: Vec<Option<f64>> = order.iter().map(|&i| v[i]).collect();
+                *v = reordered;
+            }
+            ColumnData::Text(v) => {
+                let reordered: Vec<Option<String>> = order.iter().map(|&i| v[i].clone()).collect();
+                *v = reordered;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn filter_rows(
+    ds: &mut Dataset,
+    col_name: &str,
+    operator: &str,
+    value: &str,
+) -> Result<(usize, usize), String> {
+    let keep = filter_indices(ds, col_name, operator, value)?;
+    let before = ds.n_rows;
+    let after = keep.len();
+    for col in &mut ds.columns {
+        match col {
+            ColumnData::Numeric(v) => {
+                let next: Vec<Option<f64>> = keep.iter().map(|&i| v[i]).collect();
+                *v = next;
+            }
+            ColumnData::Text(v) => {
+                let next: Vec<Option<String>> = keep.iter().map(|&i| v[i].clone()).collect();
+                *v = next;
+            }
+        }
+    }
+    ds.n_rows = after;
+    Ok((before, after))
+}
+
+pub fn standardize_columns(ds: &mut Dataset, cols: &[String]) -> Result<Vec<String>, String> {
+    if cols.is_empty() {
+        return Err("Select at least 1 numeric variable to standardize.".into());
+    }
+    let mut created = Vec::new();
+    for col in cols {
+        let ci = ds.col_index(col).ok_or_else(|| format!("Column not found: {col}"))?;
+        let vals = ds.numeric_values(col)?;
+        if vals.len() < 2 {
+            return Err(format!("Variable '{col}' requires at least 2 valid values."));
+        }
+        let m = mean(&vals);
+        let sd = sample_var(&vals).sqrt();
+        if sd <= 1e-12 {
+            return Err(format!("Variable '{col}' has zero standard deviation."));
+        }
+        let meta = ds.variables[ci].clone();
+        let mut z_vals = Vec::with_capacity(ds.n_rows);
+        for r in 0..ds.n_rows {
+            let raw = ds.columns[ci].raw_string(r);
+            if raw.is_empty() || meta.is_missing_code(&raw) {
+                z_vals.push(None);
+            } else if let Ok(v) = raw.replace(',', ".").parse::<f64>() {
+                z_vals.push(Some(((v - m) / sd * 10000.0).round() / 10000.0));
+            } else {
+                z_vals.push(None);
+            }
+        }
+        let z_name = format!("Z_{col}");
+        ds.set_numeric_column(z_name.clone(), z_vals);
+        created.push(z_name);
+    }
+    Ok(created)
+}
+
+pub fn impute_missing(
+    ds: &mut Dataset,
+    cols: &[String],
+    strategy: &str,
+    constant: Option<f64>,
+) -> Result<usize, String> {
+    if cols.is_empty() {
+        return Err("Select at least 1 numeric variable.".into());
+    }
+    let mut total_filled = 0usize;
+    for col in cols {
+        let ci = ds.col_index(col).ok_or_else(|| format!("Column not found: {col}"))?;
+        let vals = ds.numeric_values(col)?;
+        let fill = match strategy {
+            "mean" => {
+                if vals.is_empty() { return Err(format!("'{col}' has no non-missing values.")); }
+                mean(&vals)
+            }
+            "median" => {
+                if vals.is_empty() { return Err(format!("'{col}' has no non-missing values.")); }
+                median(&vals)
+            }
+            "constant" => constant.ok_or_else(|| "Provide a constant fill value.".to_string())?,
+            other => return Err(format!("Unsupported imputation strategy: {other}")),
+        };
+        let meta = ds.variables[ci].clone();
+        if let ColumnData::Numeric(ref mut vec) = ds.columns[ci] {
+            for slot in vec.iter_mut().take(ds.n_rows) {
+                let raw = slot.map(|x| format!("{x}")).unwrap_or_default();
+                if slot.is_none() || meta.is_missing_code(&raw) {
+                    *slot = Some((fill * 10000.0).round() / 10000.0);
+                    total_filled += 1;
+                }
+            }
+        }
+    }
+    Ok(total_filled)
+}
+
+pub fn filter_indices(
+    ds: &Dataset,
+    col_name: &str,
+    operator: &str,
+    value: &str,
+) -> Result<Vec<usize>, String> {
+    let ci = ds.col_index(col_name).ok_or_else(|| format!("Column not found: {col_name}"))?;
+    let meta = &ds.variables[ci];
+    let target_num = Dataset::parse_number(value);
+    let target_str = value.trim().to_lowercase();
+    let mut keep = Vec::new();
+    for r in 0..ds.n_rows {
+        let raw = ds.columns[ci].raw_string(r);
+        let is_miss = raw.is_empty() || meta.is_missing_code(&raw);
+        let lbl = meta.format_label(&raw).unwrap_or(&raw).to_lowercase();
+        let num_opt = if is_miss { None } else { Dataset::parse_number(&raw) };
+        let pass = match operator {
+            "not_missing" => !is_miss,
+            "is_missing" => is_miss,
+            "==" => {
+                if is_miss {
+                    false
+                } else if let (Some(a), Some(b)) = (num_opt, target_num) {
+                    (a - b).abs() < 1e-9
+                } else {
+                    raw.to_lowercase() == target_str || lbl == target_str
+                }
+            }
+            "!=" => {
+                if is_miss {
+                    false
+                } else if let (Some(a), Some(b)) = (num_opt, target_num) {
+                    (a - b).abs() >= 1e-9
+                } else {
+                    raw.to_lowercase() != target_str && lbl != target_str
+                }
+            }
+            ">" => !is_miss && matches!((num_opt, target_num), (Some(a), Some(b)) if a > b),
+            ">=" => !is_miss && matches!((num_opt, target_num), (Some(a), Some(b)) if a >= b),
+            "<" => !is_miss && matches!((num_opt, target_num), (Some(a), Some(b)) if a < b),
+            "<=" => !is_miss && matches!((num_opt, target_num), (Some(a), Some(b)) if a <= b),
+            "contains" => !is_miss && (raw.to_lowercase().contains(&target_str) || lbl.contains(&target_str)),
+            other => return Err(format!("Unsupported filter operator: {other}")),
+        };
+        if pass {
+            keep.push(r);
+        }
+    }
+    Ok(keep)
+}
+
+pub fn find_replace(
+    ds: &mut Dataset,
+    col_opt: Option<&str>,
+    find: &str,
+    replace: &str,
+) -> Result<usize, String> {
+    if find.is_empty() {
+        return Err("Search text cannot be empty.".into());
+    }
+    let col_indices: Vec<usize> = match col_opt.filter(|s| !s.is_empty()) {
+        Some(name) => vec![ds.col_index(name).ok_or_else(|| format!("Column not found: {name}"))?],
+        None => (0..ds.columns.len()).collect(),
+    };
+    let mut changed = 0usize;
+    for r in 0..ds.n_rows {
+        for &c in &col_indices {
+            let raw = ds.columns[c].raw_string(r);
+            if raw.contains(find) {
+                let next = raw.replace(find, replace);
+                ds.set_cell(r, c, &next)?;
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+pub fn remove_duplicates(ds: &mut Dataset, cols_opt: &[String]) -> Result<usize, String> {
+    let check_cols: Vec<usize> = if cols_opt.is_empty() {
+        (0..ds.columns.len()).collect()
+    } else {
+        cols_opt
+            .iter()
+            .map(|c| ds.col_index(c).ok_or_else(|| format!("Column not found: {c}")))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut keep = Vec::new();
+    for r in 0..ds.n_rows {
+        let key: Vec<String> = check_cols.iter().map(|&c| ds.columns[c].raw_string(r)).collect();
+        if seen.insert(key) {
+            keep.push(r);
+        }
+    }
+    let removed = ds.n_rows - keep.len();
+    *ds = ds.subset_by_indices(&keep);
+    Ok(removed)
+}
+
+pub fn clean_empty_rows(ds: &mut Dataset) -> usize {
+    let keep: Vec<usize> = (0..ds.n_rows)
+        .filter(|&r| (0..ds.columns.len()).any(|c| !ds.columns[c].raw_string(r).is_empty()))
+        .collect();
+    let removed = ds.n_rows - keep.len();
+    *ds = ds.subset_by_indices(&keep);
+    removed
+}
+
+pub fn rank_cases(ds: &mut Dataset, cols: &[String]) -> Result<Vec<String>, String> {
+    if cols.is_empty() {
+        return Err("Select at least 1 numeric variable to rank.".into());
+    }
+    let mut created = Vec::new();
+    for col in cols {
+        let ci = ds.col_index(col).ok_or_else(|| format!("Column not found: {col}"))?;
+        let meta = ds.variables[ci].clone();
+        let mut valid_idx = Vec::new();
+        let mut valid_vals = Vec::new();
+        for r in 0..ds.n_rows {
+            let raw = ds.columns[ci].raw_string(r);
+            if raw.is_empty() || meta.is_missing_code(&raw) { continue; }
+            if let Ok(v) = raw.replace(',', ".").parse::<f64>() {
+                if v.is_finite() {
+                    valid_idx.push(r);
+                    valid_vals.push(v);
+                }
+            }
+        }
+        let ranks = crate::stats::rank_data(&valid_vals);
+        let mut out = vec![None; ds.n_rows];
+        for (i, &orig_r) in valid_idx.iter().enumerate() {
+            out[orig_r] = Some(ranks[i]);
+        }
+        let name = format!("RANK_{col}");
+        ds.set_numeric_column(name.clone(), out);
+        created.push(name);
+    }
+    Ok(created)
+}
+
+pub fn math_transform(ds: &mut Dataset, cols: &[String], op: &str) -> Result<Vec<String>, String> {
+    if cols.is_empty() {
+        return Err("Select at least 1 numeric variable.".into());
+    }
+    let mut created = Vec::new();
+    for col in cols {
+        let ci = ds.col_index(col).ok_or_else(|| format!("Column not found: {col}"))?;
+        let meta = ds.variables[ci].clone();
+        let mut out = Vec::with_capacity(ds.n_rows);
+        for r in 0..ds.n_rows {
+            let raw = ds.columns[ci].raw_string(r);
+            if raw.is_empty() || meta.is_missing_code(&raw) {
+                out.push(None);
+                continue;
+            }
+            let val = raw.replace(',', ".").parse::<f64>().ok().and_then(|v| {
+                let t = match op {
+                    "ln" => if v > 0.0 { v.ln() } else { f64::NAN },
+                    "sqrt" => if v >= 0.0 { v.sqrt() } else { f64::NAN },
+                    _ => f64::NAN,
+                };
+                if t.is_finite() { Some((t * 10000.0).round() / 10000.0) } else { None }
+            });
+            out.push(val);
+        }
+        let prefix = if op == "ln" { "LN" } else { "SQRT" };
+        let name = format!("{prefix}_{col}");
+        ds.set_numeric_column(name.clone(), out);
+        created.push(name);
+    }
+    Ok(created)
+}
+
+pub fn stack_columns(
+    ds: &mut Dataset,
+    cols: &[String],
+    val_name: &str,
+    grp_name: &str,
+) -> Result<usize, String> {
+    if cols.len() < 2 {
+        return Err("Select at least 2 columns to stack.".into());
+    }
+    let idxs: Vec<usize> = cols
+        .iter()
+        .map(|c| ds.col_index(c).ok_or_else(|| format!("Column not found: {c}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut vals: Vec<Option<f64>> = Vec::new();
+    let mut grps: Vec<Option<String>> = Vec::new();
+    for (k, &ci) in idxs.iter().enumerate() {
+        for r in 0..ds.n_rows {
+            if let Some(v) = ds.valid_numeric_at(ci, r) {
+                vals.push(Some(v));
+                grps.push(Some(cols[k].clone()));
+            }
+        }
+    }
+    let n = vals.len();
+    if n == 0 { return Err("No numeric values found in selected columns.".into()); }
+    *ds = Dataset {
+        variables: vec![VariableMeta::text(grp_name), VariableMeta::numeric(val_name)],
+        columns: vec![ColumnData::Text(grps), ColumnData::Numeric(vals)],
+        n_rows: n,
+    };
+    Ok(n)
+}
+
+pub fn unstack_column(ds: &mut Dataset, val_col: &str, grp_col: &str) -> Result<usize, String> {
+    let groups = ds.split_by_column(grp_col)?;
+    let mut col_vecs: Vec<(String, Vec<Option<f64>>)> = Vec::new();
+    let mut max_len = 0usize;
+    for (lbl, sub) in groups {
+        let vs: Vec<Option<f64>> = sub.numeric_values(val_col)?.into_iter().map(Some).collect();
+        max_len = max_len.max(vs.len());
+        col_vecs.push((format!("{val_col}_{lbl}"), vs));
+    }
+    if max_len == 0 {
+        return Err("No numeric values found to unstack.".into());
+    }
+    let mut variables = Vec::new();
+    let mut columns = Vec::new();
+    for (name, mut vs) in col_vecs {
+        while vs.len() < max_len { vs.push(None); }
+        variables.push(VariableMeta::numeric(name));
+        columns.push(ColumnData::Numeric(vs));
+    }
+    let k = variables.len();
+    *ds = Dataset { variables, columns, n_rows: max_len };
+    Ok(k)
+}
+
+pub fn aggregate_by_group(
+    ds: &mut Dataset,
+    grp_col: &str,
+    val_cols: &[String],
+) -> Result<usize, String> {
+    if val_cols.is_empty() {
+        return Err("Select at least 1 numeric column to aggregate.".into());
+    }
+    let groups = ds.split_by_column(grp_col)?;
+    let mut grp_labels: Vec<Option<String>> = Vec::new();
+    let mut n_col: Vec<Option<f64>> = Vec::new();
+    let mut mean_cols: Vec<Vec<Option<f64>>> = vec![Vec::new(); val_cols.len()];
+    let mut sd_cols: Vec<Vec<Option<f64>>> = vec![Vec::new(); val_cols.len()];
+
+    for (lbl, sub) in &groups {
+        grp_labels.push(Some(lbl.clone()));
+        n_col.push(Some(sub.n_rows as f64));
+        for (j, vc) in val_cols.iter().enumerate() {
+            let vs = sub.numeric_values(vc).unwrap_or_default();
+            if vs.is_empty() {
+                mean_cols[j].push(None);
+                sd_cols[j].push(None);
+            } else {
+                mean_cols[j].push(Some((mean(&vs) * 10000.0).round() / 10000.0));
+                sd_cols[j].push(Some((sample_var(&vs).sqrt() * 10000.0).round() / 10000.0));
+            }
+        }
+    }
+    let k = groups.len();
+    let mut variables = vec![VariableMeta::text(grp_col), VariableMeta::numeric("N")];
+    let mut columns = vec![ColumnData::Text(grp_labels), ColumnData::Numeric(n_col)];
+    for (j, vc) in val_cols.iter().enumerate() {
+        variables.push(VariableMeta::numeric(format!("{vc}_Mean")));
+        columns.push(ColumnData::Numeric(mean_cols[j].clone()));
+        variables.push(VariableMeta::numeric(format!("{vc}_SD")));
+        columns.push(ColumnData::Numeric(sd_cols[j].clone()));
+    }
+    *ds = Dataset { variables, columns, n_rows: k };
+    Ok(k)
+}

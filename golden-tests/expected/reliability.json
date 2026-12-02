@@ -1,0 +1,45 @@
+{
+  "analysis": "reliability",
+  "params": {
+    "columns": [
+      "Hasar_Tutari",
+      "Onceki_Yil_Hasar",
+      "Sonraki_Yil_Hasar"
+    ]
+  },
+  "result": {
+    "reject_h0": false,
+    "decision": "Cronbach's Alpha = 0.6001 (3 madde, N = 80) → İç tutarlılık düzeyi: Düşük (< 0.70).",
+    "summary_table": [
+      {
+        "Cronbach's Alpha (α)": 0.6001,
+        "Madde Sayısı": 3,
+        "Geçerli N": 80,
+        "Yorum": "Düşük (< 0.70)"
+      }
+    ],
+    "item_table": [
+      {
+        "Madde": "Hasar_Tutari",
+        "Madde Silinirse Ölçek Ort.": 51568.3178,
+        "Madde Silinirse Ölçek Var.": 47594217.1241,
+        "Düzeltilmiş Madde-Toplam r": 0.1028,
+        "Silinirse Cronbach's α": 0.922
+      },
+      {
+        "Madde": "Onceki_Yil_Hasar",
+        "Madde Silinirse Ölçek Ort.": 49045.5973,
+        "Madde Silinirse Ölçek Var.": 34742581.8397,
+        "Düzeltilmiş Madde-Toplam r": 0.6366,
+        "Silinirse Cronbach's α": 0.2075
+      },
+      {
+        "Madde": "Sonraki_Yil_Hasar",
+        "Madde Silinirse Ölçek Ort.": 50349.1272,
+        "Madde Silinirse Ölçek Var.": 27874132.4154,
+        "Düzeltilmiş Madde-Toplam r": 0.6152,
+        "Silinirse Cronbach's α": 0.1443
+      }
+    ]
+  }
+}

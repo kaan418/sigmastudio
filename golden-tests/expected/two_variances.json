@@ -1,0 +1,41 @@
+{
+  "analysis": "two_variances",
+  "params": {
+    "val_col": "Hasar_Tutari",
+    "grp_col": "Cinsiyet",
+    "g1": "1",
+    "g2": "2"
+  },
+  "result": {
+    "reject_h0": false,
+    "decision": "Oran s₁/s₂ = 0.9736. F-testi p = 0.8680, Levene p = 0.8340 ≥ 0.05 → Varyansların eşit olduğu reddedilemez.",
+    "group_table": [
+      {
+        "Grup": "Erkek",
+        "N": 40,
+        "Std. Sapma": 3912.4332,
+        "Varyans": 15307133.3283
+      },
+      {
+        "Grup": "Kadın",
+        "N": 40,
+        "Std. Sapma": 4018.6752,
+        "Varyans": 16149750.2085
+      }
+    ],
+    "test_table": [
+      {
+        "Test": "F-Testi (Normal dağılım varsayar)",
+        "İstatistik": 0.9478,
+        "df1 / df2": "39 / 39",
+        "p-Değeri": 0.868
+      },
+      {
+        "Test": "Levene Testi (Dayanıklı)",
+        "İstatistik": 0.0442,
+        "df1 / df2": "1 / 78",
+        "p-Değeri": 0.834
+      }
+    ]
+  }
+}

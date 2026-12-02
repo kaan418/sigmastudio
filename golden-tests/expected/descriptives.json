@@ -1,0 +1,92 @@
+{
+  "analysis": "descriptives",
+  "params": {
+    "columns": [
+      "Yas",
+      "Arac_Yasi",
+      "Hasar_Tutari",
+      "Prim_Tutari"
+    ],
+    "metrics": [
+      "min",
+      "max",
+      "mean",
+      "std",
+      "median",
+      "se_mean",
+      "var",
+      "quartiles",
+      "iqr",
+      "skew",
+      "kurt"
+    ]
+  },
+  "result": {
+    "rows": [
+      {
+        "Değişken": "Yas",
+        "N": 80,
+        "Min": 20.0,
+        "Max": 65.0,
+        "Ortalama": 42.025,
+        "SE Mean": 1.6356,
+        "Std. Sapma": 14.6296,
+        "Varyans": 214.0247,
+        "Medyan": 39.0,
+        "Q1 (%25)": 29.75,
+        "Q3 (%75)": 57.25,
+        "IQR": 27.5,
+        "Çarpıklık": 0.1819,
+        "Basıklık": -1.4249
+      },
+      {
+        "Değişken": "Arac_Yasi",
+        "N": 80,
+        "Min": 0.0,
+        "Max": 13.0,
+        "Ortalama": 6.825,
+        "SE Mean": 0.4611,
+        "Std. Sapma": 4.1239,
+        "Varyans": 17.007,
+        "Medyan": 7.0,
+        "Q1 (%25)": 3.75,
+        "Q3 (%75)": 10.0,
+        "IQR": 6.25,
+        "Çarpıklık": -0.1174,
+        "Basıklık": -1.2625
+      },
+      {
+        "Değişken": "Hasar_Tutari",
+        "N": 80,
+        "Min": 14522.54,
+        "Max": 33662.45,
+        "Ortalama": 23913.2034,
+        "SE Mean": 442.6345,
+        "Std. Sapma": 3959.0434,
+        "Varyans": 15674024.4376,
+        "Medyan": 24002.98,
+        "Q1 (%25)": 21237.195,
+        "Q3 (%75)": 26346.885,
+        "IQR": 5109.69,
+        "Çarpıklık": 0.0504,
+        "Basıklık": 0.165
+      },
+      {
+        "Değişken": "Prim_Tutari",
+        "N": 80,
+        "Min": 6784.27,
+        "Max": 18556.19,
+        "Ortalama": 12581.1336,
+        "SE Mean": 412.5753,
+        "Std. Sapma": 3690.1855,
+        "Varyans": 13617469.3913,
+        "Medyan": 13872.285,
+        "Q1 (%25)": 8920.0525,
+        "Q3 (%75)": 15842.9175,
+        "IQR": 6922.865,
+        "Çarpıklık": -0.0612,
+        "Basıklık": -1.7003
+      }
+    ]
+  }
+}

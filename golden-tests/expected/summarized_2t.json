@@ -1,0 +1,36 @@
+{
+  "analysis": "summarized_test",
+  "params": {
+    "test_type": "two_sample_t",
+    "n1": 30,
+    "mean1": 78.0,
+    "sd1": 10.0,
+    "n2": 32,
+    "mean2": 72.0,
+    "sd2": 11.0
+  },
+  "result": {
+    "reject_h0": true,
+    "decision": "Welch t(59.9) = 2.2495, p = 0.0282 < 0.05 → H₀ reddedilir; iki grup ortalaması anlamlı farklıdır.",
+    "table": [
+      {
+        "Yöntem": "Eşit Varyans (Student)",
+        "Ort. Farkı": 6.0,
+        "SE": 2.6756,
+        "t": 2.2425,
+        "df": 60.0,
+        "p-Değeri": 0.0286,
+        "Cohen's d": 0.5699
+      },
+      {
+        "Yöntem": "Eşit Olmayan (Welch)",
+        "Ort. Farkı": 6.0,
+        "SE": 2.6673,
+        "t": 2.2495,
+        "df": 59.95,
+        "p-Değeri": 0.0282,
+        "Cohen's d": 0.5699
+      }
+    ]
+  }
+}
