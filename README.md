@@ -56,7 +56,7 @@ Traditional statistical desktop suites are either expensive, proprietary, or shi
 |---|---:|---:|---:|---:|
 | **License & Cost** | **MIT (Free & Open Source)** | Proprietary (Paid) | Proprietary (Paid) | GPL / AGPL (Free) |
 | **Core Engine** | **100% Pure Rust (`f64`)** | C++ / Java | C++ | R runtime bundled |
-| **Installer / Portable Size** | **~12–15 MB installer** (~29 MB portable `.exe`) | 2+ GB | 1+ GB | 1.5 – 4 GB |
+| **Installer / Portable Size** | **~3.7-5.6 MB installer** (~29 MB portable `.exe`) | 2+ GB | 1+ GB | 1.5 – 4 GB |
 | **Cold Startup Time** | **< 1 second** | 10–25 seconds | 5–15 seconds | 5–12 seconds |
 | **Academic + Quality (SPC)** | **Both (30+ tests + I-MR + Summarized Tests)** | Academic focus | Quality/SPC focus | Academic focus |
 | **Native `.sav` Read & Write** | **Pure Rust (Modes 0, 1, 2/ZLIB)** | Native | Import only | Read only (ReadStat) |
