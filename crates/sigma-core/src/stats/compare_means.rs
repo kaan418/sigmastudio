@@ -56,6 +56,7 @@ pub fn one_sample_t(
         },
         apa: Some(apa),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "One-Sample Statistics".into(),
@@ -197,6 +198,7 @@ pub fn two_sample_t(
         ),
         apa: Some(apa),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Group Statistics".into(),
@@ -297,6 +299,7 @@ pub fn paired_t(
             mean(&s1), mean(&s2), n - 1
         )),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Paired Samples Statistics".into(),
@@ -579,6 +582,7 @@ pub fn one_way_anova(
             k - 1, n_total - k
         )),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables,
         charts: vec![ChartSpec {
             title: format!("{val_col} by {grp_col}"),
@@ -624,6 +628,7 @@ pub fn summarized_test(
                 decision: format!("z = {z:.4}, p = {pv:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
                 apa: Some(format!("z = {z:.2}, p = {pv:.4}, {pct}% CI [{:.2}, {:.2}].", m - zc * se, m + zc * se)),
                 reject_h0: Some(reject),
+                decision_tone: None,
                 tables: vec![StatTable {
                     caption: "1-Sample Z-Test".into(),
                     headers: vec!["N".into(), "Mean".into(), "Known σ".into(), "SE".into(), "z".into(), "p-value".into(), format!("{pct}% CI")],
@@ -650,6 +655,7 @@ pub fn summarized_test(
                 decision: format!("t({}) = {t:.4}, p = {pv:.4} → {}.", n - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
                 apa: Some(format!("t({}) = {t:.2}, p = {pv:.4}, d = {d:.2}, {pct}% Diff CI {}.", n - 1, fmt_ci(ci))),
                 reject_h0: Some(reject),
+                decision_tone: None,
                 tables: vec![StatTable {
                     caption: "Summarized 1-Sample t-Test".into(),
                     headers: vec!["N".into(), "Mean".into(), "SD".into(), "SE".into(), "t".into(), "df".into(), "p-value".into(), format!("{pct}% Diff CI"), "Cohen's d".into()],
@@ -680,6 +686,7 @@ pub fn summarized_test(
                 decision: format!("Welch t({df_w:.1}) = {t_w:.4}, p = {p_w:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
                 apa: Some(format!("Welch t({df_w:.1}) = {t_w:.2}, p = {p_w:.4}, d = {d:.2}.")),
                 reject_h0: Some(reject),
+                decision_tone: None,
                 tables: vec![StatTable {
                     caption: "Summarized 2-Sample t-Test (Student & Welch)".into(),
                     headers: vec!["Method", "Mean Diff", "SE", "t", "df", "p-value", "Cohen's d"].into_iter().map(String::from).collect(),
@@ -717,6 +724,7 @@ pub fn summarized_test(
                 decision: format!("p̂ = {ph:.4} ({x}/{n}), Exact p = {exact_p:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
                 apa: Some(format!("p̂ = {ph:.3} ({x}/{n}), exact binomial p = {exact_p:.4}, {pct}% Wilson CI [{:.3}, {:.3}].", center - half, center + half)),
                 reject_h0: Some(reject),
+                decision_tone: None,
                 tables: vec![StatTable {
                     caption: "1-Proportion Exact Test".into(),
                     headers: vec!["X".into(), "N".into(), "p̂".into(), format!("{pct}% Wilson CI"), "z".into(), "Exact p-value".into()],
@@ -740,6 +748,7 @@ pub fn summarized_test(
                 decision: format!("p₁ − p₂ = {diff:.4}, z = {z:.4}, p = {pv:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
                 apa: Some(format!("Two-proportion z-test: z = {z:.2}, p = {pv:.4}, Δp = {diff:.3}.")),
                 reject_h0: Some(reject),
+                decision_tone: None,
                 tables: vec![StatTable {
                     caption: "2-Proportions Pooled z-Test".into(),
                     headers: vec!["p₁", "p₂", "Diff (p₁−p₂)", "z", "p-value"].into_iter().map(String::from).collect(),
@@ -767,6 +776,7 @@ pub fn summarized_test(
                 decision: format!("χ²({}) = {chi2:.4}, p = {pv:.4} → {}.", n - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
                 apa: Some(format!("χ²({}) = {chi2:.2}, p = {pv:.4}.", n - 1)),
                 reject_h0: Some(reject),
+                decision_tone: None,
                 tables: vec![StatTable {
                     caption: "1-Variance Chi-Square Test".into(),
                     headers: vec!["N", "SD (s)", "Variance", "χ²", "df", "p-value"].into_iter().map(String::from).collect(),

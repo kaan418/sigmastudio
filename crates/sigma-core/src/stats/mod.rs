@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use statrs::distribution::{Continuous, ContinuousCDF, Normal, StudentsT};
 
 pub use advanced::{
-    factor_pca, kmeans_clustering, logistic_regression, reliability_cronbach, two_variances_test,
-    two_way_anova,
+    ancova_one_way, factor_pca, kaplan_meier_survival, kmeans_clustering, logistic_regression,
+    reliability_cronbach, repeated_measures_anova, two_variances_test, two_way_anova,
 };
 pub use compare_means::{
     one_proportion_col, one_sample_t, one_variance_col, one_way_anova, one_way_anova_core,
@@ -26,7 +26,10 @@ pub use nonparam_prob::{
     friedman_test, kruskal_wallis_test, mann_whitney_test, mcnemar_test, probability_calc,
     wilcoxon_test,
 };
-pub use quality_ts::{imr_control_chart, power_analysis, time_series_analysis};
+pub use quality_ts::{
+    gage_rr_crossed, imr_control_chart, p_chart, power_analysis, process_capability,
+    time_series_analysis, u_chart, xbar_r_control_chart,
+};
 pub use relationships::{
     chi_square_crosstab, correlation_matrix, gof_chisquare, linear_regression, ols_fit_core,
     partial_correlation, OlsFitCore,
@@ -52,6 +55,8 @@ pub struct AnalysisResult {
     pub decision: String,
     pub apa: Option<String>,
     pub reject_h0: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_tone: Option<String>,
     pub tables: Vec<StatTable>,
     pub charts: Vec<ChartSpec>,
     pub r_code: String,

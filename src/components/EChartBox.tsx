@@ -9,6 +9,27 @@ interface Props {
 
 const PALETTE = ["#2563eb", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4", "#ec4899"];
 
+function arrayMinMax(arr: number[]): [number, number] {
+  let mn = Number.POSITIVE_INFINITY;
+  let mx = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i];
+    if (typeof v === "number" && Number.isFinite(v)) {
+      if (v < mn) mn = v;
+      if (v > mx) mx = v;
+    }
+  }
+  return [mn, mx];
+}
+
+function escapeHtml(raw: string): string {
+  return String(raw)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
   const fg = dark ? "#e2e8f0" : "#1e293b";
   const gridLine = dark ? "#334155" : "#e2e8f0";
@@ -76,8 +97,8 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
   if (spec.chart_type === "histogram") {
     const values = (p.values as number[]) || [];
     if (values.length === 0) return base;
-    const min = Math.min(...values);
-    const max = Math.max(...values);
+    const [min, max] = arrayMinMax(values);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return base;
     const bins = Math.min(18, Math.max(6, Math.ceil(Math.sqrt(values.length))));
     const step = (max - min) / bins || 1;
     const counts = new Array<number>(bins).fill(0);
@@ -198,7 +219,7 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
         position: "top",
         formatter: (params: unknown) => {
           const d = (params as { data: [number, number, number] }).data;
-          return `${labels[d[1]]} × ${labels[d[0]]}: <b>${d[2]}</b>`;
+          return `${escapeHtml(labels[d[1]] ?? "")} × ${escapeHtml(labels[d[0]] ?? "")}: <b>${d[2]}</b>`;
         },
       },
       xAxis: { type: "category", data: labels, axisLabel: { color: fg, rotate: 20 } },
@@ -366,15 +387,20 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
     const cl = p.cl as number;
     const ucl = p.ucl as number;
     const lcl = p.lcl as number;
-    const styled = y.map((v) =>
-      v > ucl || v < lcl
+    const oocArr = Array.isArray(p.ooc) ? (p.ooc as number[]) : null;
+    const oocSet = oocArr ? new Set(oocArr) : null;
+    const styled = y.map((v, i) => {
+      const isOoc = oocSet
+        ? oocSet.has(x[i] ?? i + 1)
+        : v > ucl + 1e-12 || v < lcl - 1e-12;
+      return isOoc
         ? { value: v, itemStyle: { color: "#dc2626" }, symbolSize: 9 }
-        : { value: v, itemStyle: { color: "#2563eb" }, symbolSize: 5 }
-    );
+        : { value: v, itemStyle: { color: "#2563eb" }, symbolSize: 5 };
+    });
     const allVals = [...y, cl, ucl, lcl].filter((v) => typeof v === "number" && Number.isFinite(v));
-    const yMinRaw = Math.min(...allVals);
-    const yMaxRaw = Math.max(...allVals);
-    const span = Math.max(yMaxRaw - yMinRaw, 1e-6);
+    const [yMinRaw, yMaxRaw] = arrayMinMax(allVals);
+    const rawSpan = Math.max(0, yMaxRaw - yMinRaw);
+    const span = rawSpan < 1e-4 ? Math.max(Math.abs(cl) * 0.05, 0.5) : rawSpan;
     const dec = span < 2 ? 3 : span < 20 ? 2 : 1;
     const pad = span * 0.14;
     return {
@@ -384,8 +410,8 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
       xAxis: { type: "category", data: x.map(String), axisLabel: { color: fg } },
       yAxis: {
         type: "value",
-        min: Number((yMinRaw - pad).toFixed(dec + 1)),
-        max: Number((yMaxRaw + pad).toFixed(dec + 1)),
+        min: Number((yMinRaw - pad).toFixed(dec + 2)),
+        max: Number((yMaxRaw + pad).toFixed(dec + 2)),
         axisLabel: { color: fg },
         splitLine: { lineStyle: { color: gridLine } },
       },
@@ -421,7 +447,7 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
       yAxis: { type: "value", axisLabel: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
       series: [
         { name: "Frequency", type: "bar", barCategoryGap: "6%", data: counts, itemStyle: { color: "#3b82f6", opacity: 0.8 } },
-        { name: "Normal Curve", type: "line", smooth: true, showSymbol: false, data: curve, lineStyle: { color: "#dc2626", width: 2.5 } },
+        { name: "Normal Curve", type: "line", smooth: true, showSymbol: false, data: curve, itemStyle: { color: "#dc2626" }, lineStyle: { color: "#dc2626", width: 2.5 } },
       ],
     };
   }
@@ -480,7 +506,7 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
         formatter: (params: unknown) => {
           const arr = params as { dataIndex: number }[];
           const i = arr[0]?.dataIndex ?? 0;
-          return `<b>${labels[i]}</b><br/>Mean: ${means[i]}<br/>CI: [${lowers[i]}, ${uppers[i]}]`;
+          return `<b>${escapeHtml(labels[i] ?? "")}</b><br/>Mean: ${means[i]}<br/>CI: [${lowers[i]}, ${uppers[i]}]`;
         },
       },
       xAxis: { type: "category", data: labels, axisLabel: { color: fg } },
@@ -489,6 +515,7 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
         {
           name: "CI",
           type: "custom",
+          encode: { x: 0, y: [1, 2] },
           renderItem: (_params, api) => {
             const x = api.coord([api.value(0), 0])[0];
             const yLo = api.coord([0, api.value(1)])[1];
@@ -510,7 +537,272 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
     };
   }
 
+  if (spec.chart_type === "capability") {
+    const bars = (p.bars as [number, number][]) || [];
+    const overall = (p.overall as [number, number][]) || [];
+    const within = (p.within as [number, number][]) || [];
+    const lsl = typeof p.lsl === "number" ? p.lsl : undefined;
+    const usl = typeof p.usl === "number" ? p.usl : undefined;
+    const target = typeof p.target === "number" ? p.target : undefined;
+    const meanVal = typeof p.mean === "number" ? p.mean : undefined;
+    const xName = (p.x_name as string) || "Measurement";
+
+    const meanColor = dark ? "#60a5fa" : "#2563eb";
+    const fmtNum = (v: number) => {
+      const av = Math.abs(v);
+      if (av > 0 && av < 0.1) return v.toFixed(4);
+      if (av < 10) return v.toFixed(3);
+      return v.toFixed(2);
+    };
+
+    const markData: Record<string, unknown>[] = [];
+    if (lsl !== undefined) {
+      markData.push({
+        xAxis: lsl,
+        lineStyle: { color: "#dc2626", type: "dashed", width: 2.2 },
+        label: { formatter: `LSL ${fmtNum(lsl)}`, color: "#ef4444", position: "insideEndTop" },
+      });
+    }
+    if (usl !== undefined) {
+      markData.push({
+        xAxis: usl,
+        lineStyle: { color: "#dc2626", type: "dashed", width: 2.2 },
+        label: { formatter: `USL ${fmtNum(usl)}`, color: "#ef4444", position: "insideEndTop" },
+      });
+    }
+    if (target !== undefined) {
+      markData.push({
+        xAxis: target,
+        lineStyle: { color: "#10b981", type: "dotted", width: 2 },
+        label: { formatter: `T ${fmtNum(target)}`, color: "#10b981", position: "insideMiddleTop" },
+      });
+    }
+    if (meanVal !== undefined) {
+      markData.push({
+        xAxis: meanVal,
+        lineStyle: { color: meanColor, type: "solid", width: 1.5 },
+        label: { formatter: `x̄ ${fmtNum(meanVal)}`, color: meanColor, position: "insideStartTop" },
+      });
+    }
+
+    return {
+      ...base,
+      tooltip: { trigger: "axis" },
+      legend: { bottom: 4, textStyle: { color: fg } },
+      grid: { left: 56, right: 24, top: 48, bottom: 58 },
+      xAxis: { type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 24, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { show: false } },
+      yAxis: { type: "value", name: "Count", axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      series: [
+        {
+          name: "Observed",
+          type: "bar",
+          barWidth: "85%",
+          data: bars,
+          itemStyle: { color: "rgba(37, 99, 235, 0.35)", borderColor: "#2563eb", borderWidth: 1 },
+          markLine: markData.length > 0 ? { silent: true, symbol: "none", data: markData as never } : undefined,
+        },
+        {
+          name: "Overall Normal",
+          type: "line",
+          smooth: true,
+          showSymbol: false,
+          data: overall,
+          itemStyle: { color: "#dc2626" },
+          lineStyle: { color: "#dc2626", width: 2.4 },
+        },
+        {
+          name: "Within Normal",
+          type: "line",
+          smooth: true,
+          showSymbol: false,
+          data: within,
+          itemStyle: { color: "#10b981" },
+          lineStyle: { color: "#10b981", width: 2.2, type: "dashed" },
+        },
+      ],
+    };
+  }
+
+  if (spec.chart_type === "km_curve") {
+    const seriesIn = (p.series as { name: string; steps: [number, number][]; censored: [number, number][] }[]) || [];
+    const xName = (p.x_name as string) || "Time";
+    const yName = (p.y_name as string) || "Survival S(t)";
+    const series: echarts.SeriesOption[] = [];
+    seriesIn.forEach((s, idx) => {
+      const col = PALETTE[idx % PALETTE.length];
+      series.push({
+        name: s.name,
+        type: "line",
+        step: "end",
+        showSymbol: false,
+        data: s.steps,
+        lineStyle: { color: col, width: 2.5 },
+        itemStyle: { color: col },
+      });
+      if (s.censored && s.censored.length > 0) {
+        series.push({
+          name: `${s.name} (Censored)`,
+          type: "scatter",
+          symbol: "diamond",
+          symbolSize: 7,
+          data: s.censored,
+          itemStyle: { color: col, borderColor: dark ? "#0f172a" : "#ffffff", borderWidth: 1 },
+        });
+      }
+    });
+    return {
+      ...base,
+      tooltip: { trigger: "axis" },
+      legend: { bottom: 4, textStyle: { color: fg } },
+      grid: { left: 60, right: 24, top: 48, bottom: 58 },
+      xAxis: { type: "value", name: xName, nameLocation: "middle", nameGap: 24, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      yAxis: { type: "value", min: 0, max: 1.02, name: yName, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      series,
+    };
+  }
+
+  if (spec.chart_type === "var_control_chart") {
+    const x = (p.x as number[]) || [];
+    const y = (p.y as number[]) || [];
+    const ucls = (p.ucls as number[]) || [];
+    const lcls = (p.lcls as number[]) || [];
+    const cl = p.cl as number;
+    const yName = (p.y_name as string) || "Value";
+    const styled = y.map((v, i) => {
+      const hi = ucls[i] ?? Number.POSITIVE_INFINITY;
+      const lo = lcls[i] ?? Number.NEGATIVE_INFINITY;
+      return v > hi + 1e-12 || v < lo - 1e-12
+        ? { value: v, itemStyle: { color: "#dc2626" }, symbolSize: 9 }
+        : { value: v, itemStyle: { color: "#2563eb" }, symbolSize: 5 };
+    });
+    const allVals = [...y, ...ucls, ...lcls, cl].filter((v) => typeof v === "number" && Number.isFinite(v));
+    const [yMinRaw, yMaxRaw] = arrayMinMax(allVals);
+    const span = Math.max(yMaxRaw - yMinRaw, 1e-4);
+    const pad = span * 0.14;
+    return {
+      ...base,
+      legend: { bottom: 4, textStyle: { color: fg } },
+      grid: { left: 64, right: 30, top: 48, bottom: 58 },
+      tooltip: { trigger: "axis" },
+      xAxis: { type: "category", data: x.map(String), axisLabel: { color: fg } },
+      yAxis: {
+        type: "value",
+        name: yName,
+        min: Math.max(0, Number((yMinRaw - pad).toFixed(4))),
+        max: Number((yMaxRaw + pad).toFixed(4)),
+        axisLabel: { color: fg },
+        nameTextStyle: { color: fg },
+        splitLine: { lineStyle: { color: gridLine } },
+      },
+      series: [
+        {
+          name: yName,
+          type: "line",
+          data: styled,
+          itemStyle: { color: "#2563eb" },
+          lineStyle: { color: "#2563eb", width: 2 },
+        },
+        {
+          name: "UCL",
+          type: "line",
+          step: "middle",
+          showSymbol: false,
+          data: ucls,
+          itemStyle: { color: "#dc2626" },
+          lineStyle: { color: "#dc2626", type: "dashed", width: 1.6 },
+        },
+        {
+          name: `CL (${cl.toFixed(4)})`,
+          type: "line",
+          showSymbol: false,
+          data: x.map(() => cl),
+          itemStyle: { color: "#059669" },
+          lineStyle: { color: "#059669", width: 1.8 },
+        },
+        {
+          name: "LCL",
+          type: "line",
+          step: "middle",
+          showSymbol: false,
+          data: lcls,
+          itemStyle: { color: "#dc2626" },
+          lineStyle: { color: "#dc2626", type: "dashed", width: 1.6 },
+        },
+      ],
+    };
+  }
+
+  if (spec.chart_type === "ancova_plot") {
+    const groups = (p.groups as { name: string; points: [number, number][]; line: [number, number][] }[]) || [];
+    const xName = (p.x_name as string) || "Covariate";
+    const yName = (p.y_name as string) || "Response";
+    const series: echarts.SeriesOption[] = [];
+    groups.forEach((g, idx) => {
+      const col = PALETTE[idx % PALETTE.length];
+      series.push({
+        name: g.name,
+        type: "scatter",
+        data: g.points,
+        symbolSize: 7,
+        itemStyle: { color: col, opacity: 0.78 },
+      });
+      series.push({
+        name: `${g.name} (fit)`,
+        type: "line",
+        data: g.line,
+        showSymbol: false,
+        itemStyle: { color: col },
+        lineStyle: { color: col, width: 2.3 },
+      });
+    });
+    return {
+      ...base,
+      legend: { bottom: 4, textStyle: { color: fg } },
+      grid: { left: 62, right: 24, top: 48, bottom: 58 },
+      xAxis: { type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 24, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      yAxis: { type: "value", scale: true, name: yName, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      series,
+    };
+  }
+
   return base;
+}
+
+/**
+ * Render any ChartSpec offscreen in clean light-mode print styling and return a PNG data URL.
+ * Used when embedding charts directly into Word (.docx) and standalone HTML reports.
+ */
+export function renderChartToPngBase64(spec: ChartSpec): string | null {
+  if (typeof document === "undefined") return null;
+  const host = document.createElement("div");
+  host.style.position = "fixed";
+  host.style.left = "-99999px";
+  host.style.top = "0";
+  host.style.width = "840px";
+  host.style.height = "460px";
+  host.style.pointerEvents = "none";
+  document.body.appendChild(host);
+  let inst: echarts.ECharts | null = null;
+  try {
+    inst = echarts.init(host, undefined, { renderer: "canvas", width: 840, height: 460 });
+    const opt = buildOption(spec, false);
+    inst.setOption({
+      ...opt,
+      animation: false,
+      backgroundColor: "#ffffff",
+      toolbox: { show: false },
+    });
+    return inst.getDataURL({
+      type: "png",
+      pixelRatio: 2,
+      backgroundColor: "#ffffff",
+    });
+  } catch {
+    return null;
+  } finally {
+    inst?.dispose();
+    host.remove();
+  }
 }
 
 export function EChartBox({ spec, dark }: Props) {

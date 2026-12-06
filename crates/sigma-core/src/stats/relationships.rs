@@ -137,6 +137,7 @@ pub fn correlation_matrix(
         decision: format!("Computed {method} correlation matrix across {} variables (* p < .05, ** p < .01).", cols.len()),
         apa: None,
         reject_h0: None,
+        decision_tone: None,
         tables: vec![StatTable {
             caption: format!("Correlations ({method})"),
             headers,
@@ -225,6 +226,7 @@ pub fn partial_correlation(
         ),
         apa: Some(format!("Partial correlation controlling for {}: r({}) = {r_part:.3}, p = {p_part:.4}.", control_cols.join(", "), df as usize)),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![StatTable {
             caption: "Zero-Order vs Partial Correlation".into(),
             headers: vec!["Type", "r", "df", "p-value", "N"].into_iter().map(String::from).collect(),
@@ -535,6 +537,7 @@ pub fn linear_regression(
             n - p
         )),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Model Summary".into(),
@@ -643,6 +646,7 @@ pub fn chi_square_crosstab(
         decision: format!("χ²({dof}) = {chi2:.4}, p = {p_val:.4} → {} (Cramér's V = {cramers_v:.4}).", if reject { "Reject H₀; significant association" } else { "Fail to reject H₀ (independent)" }),
         apa: Some(format!("A chi-square test of independence showed {} association between {row_col} and {col_col}, χ²({dof}, N = {n}) = {chi2:.2}, p = {p_val:.4}, V = {cramers_v:.3}.", if reject { "a significant" } else { "no significant" })),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables,
         charts: vec![],
         r_code: format!("chisq.test(table(data[[\"{row_col}\"]], data[[\"{col_col}\"]]))"),
@@ -704,6 +708,7 @@ pub fn gof_chisquare(
         decision: format!("χ²({}) = {chi2:.4}, p = {p_val:.4} → {}.", k - 1, if reject { "Reject H₀; observed proportions differ from expected" } else { "Fail to reject H₀; fits expected proportions" }),
         apa: Some(format!("χ²({}) = {chi2:.2}, p = {p_val:.4}.", k - 1)),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable { caption: "Observed vs Expected".into(), headers: vec!["Category", "Observed", "Expected Prop.", "Expected", "χ² Contrib."].into_iter().map(String::from).collect(), rows },
             StatTable { caption: "Goodness-of-Fit Test".into(), headers: vec!["N", "df", "χ²", "p-value"].into_iter().map(String::from).collect(), rows: vec![vec![serde_json::json!(n as usize), serde_json::json!(k - 1), serde_json::json!(round4(chi2)), serde_json::json!(round4(p_val))]] },

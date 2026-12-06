@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, type ExternalFileInfo } from "../api";
 import { TransferBox } from "./TransferBox";
 import type { AnalysisResult, DatasetMetaDto, DialogKind, VariableMeta } from "../types";
 
@@ -14,6 +14,7 @@ export const ANALYSIS_CATALOG: CatalogItem[] = [
   // Data
   { kind: "d_split_file", category: "Data", label: "Split File (Group-by All Analyses)...", keywords: "split file group erkek kadin separate subgroup" },
   { kind: "d_select_cases", category: "Data", label: "Select Cases (Active Non-Destructive Filter)...", keywords: "select cases filter subset where active" },
+  { kind: "d_merge_external", category: "Data", label: "Merge / Join External File...", keywords: "merge join left inner append rows external csv xlsx sav combine id key" },
   { kind: "t_sort", category: "Data", label: "Sort Cases...", keywords: "sort order ascending descending rows" },
   { kind: "t_find_replace", category: "Data", label: "Find & Replace (Ctrl+H)...", keywords: "find replace ctrl h search text" },
   { kind: "t_remove_dups", category: "Data", label: "Remove Duplicate Rows...", keywords: "duplicate deduplicate unique rows clean" },
@@ -23,6 +24,7 @@ export const ANALYSIS_CATALOG: CatalogItem[] = [
   // Transform
   { kind: "t_compute", category: "Transform", label: "Compute Variable (Formula)...", keywords: "compute formula expression new column calculate" },
   { kind: "t_recode", category: "Transform", label: "Recode Values / Ranges...", keywords: "recode bin categorize replace map values" },
+  { kind: "t_reverse_code", category: "Transform", label: "Reverse Code (Likert Scale)...", keywords: "reverse code likert survey scale flip invert 1-5 1-7" },
   { kind: "t_rank", category: "Transform", label: "Rank Cases (RANK_var)...", keywords: "rank cases order percentile" },
   { kind: "t_standardize", category: "Transform", label: "Standardize (Z-Score)...", keywords: "standardize z score normalize" },
   { kind: "t_ln", category: "Transform", label: "Natural Log Transform (ln)...", keywords: "log ln logarithm transform" },
@@ -41,6 +43,8 @@ export const ANALYSIS_CATALOG: CatalogItem[] = [
   { kind: "paired_t", category: "Compare Means", label: "Paired-Samples t-Test...", keywords: "paired before after matched t test" },
   { kind: "one_way_anova", category: "Compare Means", label: "One-Way ANOVA + Post-Hoc...", keywords: "anova f test welch tukey bonferroni games howell" },
   { kind: "two_way_anova", category: "Compare Means", label: "Two-Way ANOVA + Interaction...", keywords: "two way anova factorial interaction profile plot" },
+  { kind: "repeated_anova", category: "Compare Means", label: "Repeated Measures ANOVA (Within-Subjects)...", keywords: "repeated measures anova within subjects greenhouse geisser sphericity bonferroni" },
+  { kind: "ancova", category: "Compare Means", label: "One-Way ANCOVA (Adjusted Means)...", keywords: "ancova covariate adjusted means emm type iii slopes homogeneity" },
   { kind: "one_proportion", category: "Compare Means", label: "1-Proportion Test (Raw Data)...", keywords: "one proportion exact binomial wilson" },
   { kind: "two_proportions", category: "Compare Means", label: "2-Proportions Test (Raw Data)...", keywords: "two proportions z test compare rates" },
   { kind: "one_variance", category: "Compare Means", label: "1-Variance Chi-Square Test (Raw Data)...", keywords: "one variance sigma0 chi square" },
@@ -58,6 +62,12 @@ export const ANALYSIS_CATALOG: CatalogItem[] = [
   { kind: "kmeans", category: "Model & Advanced", label: "K-Means Clustering...", keywords: "kmeans cluster segmentation silhouette" },
   { kind: "power", category: "Model & Advanced", label: "Power & Sample Size Analysis...", keywords: "power sample size cohen d beta" },
   { kind: "imr_chart", category: "Model & Advanced", label: "I-MR Control Chart (SPC)...", keywords: "imr control chart spc ucl lcl quality" },
+  { kind: "xbar_r_chart", category: "Model & Advanced", label: "Xbar-R Control Chart (Subgroups)...", keywords: "xbar r control chart spc subgroup minitab quality ucl lcl" },
+  { kind: "p_chart", category: "Model & Advanced", label: "p-Chart (Proportion Defective)...", keywords: "p chart attribute control proportion defective spc minitab quality" },
+  { kind: "u_chart", category: "Model & Advanced", label: "u-Chart (Defects per Unit)...", keywords: "u chart attribute control defects per unit poisson spc minitab quality" },
+  { kind: "gage_rr", category: "Model & Advanced", label: "Gage R&R Study (Crossed ANOVA)...", keywords: "gage rr msa repeatability reproducibility operator part ndc measurement system" },
+  { kind: "process_capability", category: "Model & Advanced", label: "Process Capability (Cp, Cpk, Pp, Ppk)...", keywords: "process capability cp cpk pp ppk cpm lsl usl ppm six sigma minitab" },
+  { kind: "kaplan_meier", category: "Model & Advanced", label: "Kaplan-Meier Survival + Log-Rank...", keywords: "kaplan meier survival log rank mantel cox censored rmst median" },
   { kind: "time_series", category: "Model & Advanced", label: "Time Series Trend & Forecast...", keywords: "time series trend moving average acf forecast mape" },
   // Nonparametric
   { kind: "mann_whitney", category: "Nonparametric", label: "Mann-Whitney U Test...", keywords: "mann whitney u wilcoxon rank sum 2 independent" },
@@ -81,7 +91,12 @@ export const ANALYSIS_CATALOG: CatalogItem[] = [
 function AlphaPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const num = parseFloat(value);
   const valid = !Number.isNaN(num) && num > 0 && num < 0.5;
-  const ciPct = valid ? ((1 - num) * 100).toFixed(num * 100 % 1 === 0 ? 0 : 1) : "—";
+  const pctVal = (1 - num) * 100;
+  const ciPct = valid
+    ? Math.abs(pctVal - Math.round(pctVal)) < 1e-6
+      ? String(Math.round(pctVal))
+      : pctVal.toFixed(1)
+    : "—";
   return (
     <div className="alpha-picker">
       <div className="alpha-picker-head">
@@ -149,7 +164,7 @@ export function CommandPalette({ open, onClose, onSelect }: PaletteProps) {
         <input
           className="cmd-input"
           autoFocus
-          placeholder="Search all 58 analyses, graphs, Split File, Select Cases & transforms..."
+          placeholder={`Search all ${ANALYSIS_CATALOG.length} analyses, graphs, Merge/Join, Split File & transforms...`}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -193,6 +208,9 @@ const DIALOGS_WITH_ALPHA = new Set<DialogKind>([
   "paired_t",
   "one_way_anova",
   "two_way_anova",
+  "repeated_anova",
+  "ancova",
+  "kaplan_meier",
   "one_proportion",
   "two_proportions",
   "one_variance",
@@ -286,6 +304,23 @@ export function AnalysisDialogModal({
   const [tsMa, setTsMa] = useState("5");
   const [tsFc, setTsFc] = useState("5");
 
+  // v0.2 states: Likert Reverse Code, Process Capability, Xbar-R, Kaplan-Meier
+  const [revMin, setRevMin] = useState("1");
+  const [revMax, setRevMax] = useState("5");
+  const [revInPlace, setRevInPlace] = useState(false);
+  const [capLsl, setCapLsl] = useState("");
+  const [capUsl, setCapUsl] = useState("");
+  const [capTarget, setCapTarget] = useState("");
+  const [spcSubgroup, setSpcSubgroup] = useState("5");
+  const [kmEventVal, setKmEventVal] = useState("1");
+  const [mergeFile, setMergeFile] = useState<ExternalFileInfo | null>(null);
+  const [mergeMode, setMergeMode] = useState<"left_join" | "inner_join" | "append">("left_join");
+  const [mergeLeftKey, setMergeLeftKey] = useState("");
+  const [mergeRightKey, setMergeRightKey] = useState("");
+  const [attrSizeCol, setAttrSizeCol] = useState("");
+  const [attrConstSize, setAttrConstSize] = useState("100");
+  const [gageTol, setGageTol] = useState("");
+
   // Transform / Data states
   const [trTarget, setTrTarget] = useState("Loss_Ratio");
   const [trFormula, setTrFormula] = useState("Claim_Amount / Premium");
@@ -327,7 +362,7 @@ export function AnalysisDialogModal({
       setGroups(grps);
       setG1(grps[0]?.[0] ?? "");
       setG2(grps[1]?.[0] ?? grps[0]?.[0] ?? "");
-    } catch { setGroups([]); }
+    } catch { setGroups([]); setG1(""); setG2(""); }
   };
 
   const loadColGroups = async (col: string) => {
@@ -337,7 +372,7 @@ export function AnalysisDialogModal({
       const grps = await api.getUniqueGroups(col);
       setColGroups(grps);
       setSuccVal(grps[0]?.[0] ?? "");
-    } catch { setColGroups([]); }
+    } catch { setColGroups([]); setSuccVal(""); }
   };
 
   useEffect(() => {
@@ -409,9 +444,49 @@ export function AnalysisDialogModal({
     } else if (dialog === "logistic") {
       setColA(defaultCat("Policy_Type"));
       setSelCols([defaultNum("Claim_Amount", 0), defaultNum("Premium", 1)].filter((v, i, a) => v && a.indexOf(v) === i));
-    } else if (dialog === "reliability" || dialog === "friedman") {
-      const def = ["Claim_Amount", "Prior_Claim", "Next_Claim"].filter((c) => numNames.includes(c));
-      setSelCols(def.length >= 3 ? def : numNames.slice(0, 3));
+    } else if (dialog === "reliability" || dialog === "friedman" || dialog === "repeated_anova") {
+      const def = ["Baseline", "Week4", "Week8"].filter((c) => numNames.includes(c));
+      const def2 = ["Claim_Amount", "Prior_Claim", "Next_Claim"].filter((c) => numNames.includes(c));
+      setSelCols(def.length >= 2 ? def : def2.length >= 2 ? def2 : numNames.slice(0, 3));
+    } else if (dialog === "process_capability") {
+      setColA(defaultNum("Diameter_mm", 0));
+      setCapLsl("");
+      setCapUsl("");
+      setCapTarget("");
+      setSpcSubgroup("1");
+    } else if (dialog === "xbar_r_chart") {
+      setColA(defaultNum("Diameter_mm", 0));
+      setSpcSubgroup("5");
+    } else if (dialog === "p_chart" || dialog === "u_chart") {
+      setColA(defaultNum("Defects", 0));
+      setAttrSizeCol("");
+      setAttrConstSize(dialog === "p_chart" ? "100" : "1");
+    } else if (dialog === "gage_rr") {
+      setColA(defaultCat("Part", 0));
+      setColB(defaultCat("Operator", 1));
+      setGrpCol(defaultNum("Measurement", 0));
+      setGageTol("");
+    } else if (dialog === "ancova") {
+      const yDef = defaultNum("Claim_Amount", 0);
+      setColA(yDef);
+      setGrpCol(defaultCat("Region", 0));
+      setSelCols([defaultNum("Age", 1)].filter((c) => c && c !== yDef));
+    } else if (dialog === "d_merge_external") {
+      setMergeFile(null);
+      setMergeMode("left_join");
+      setMergeLeftKey(allNames[0] ?? "");
+      setMergeRightKey("");
+    } else if (dialog === "kaplan_meier") {
+      setColA(defaultNum("Age", 0));
+      const evCol = defaultCat("Policy_Type", 0);
+      setColB(evCol);
+      setGrpCol(defaultCat("Gender", 1));
+      api.getUniqueGroups(evCol).then((grps) => setKmEventVal(grps[0]?.[0] ?? "1")).catch(() => setKmEventVal("1"));
+    } else if (dialog === "t_reverse_code") {
+      setSelCols(numNames.slice(0, 2));
+      setRevMin("1");
+      setRevMax("5");
+      setRevInPlace(false);
     } else if (dialog === "kmeans") {
       const def = ["Age", "Claim_Amount", "Premium"].filter((c) => numNames.includes(c));
       setSelCols(def.length >= 2 ? def : numNames.slice(0, 3));
@@ -495,7 +570,24 @@ export function AnalysisDialogModal({
 
       if (dialog === "d_select_cases") {
         await api.setSelectCases(colA, trOp, trVal);
-        await onTransformed(`Active Select Cases filter applied (${colA} ${trOp} ${trVal})`);
+        const condLbl = trOp === "not_missing" || trOp === "is_missing" ? `${colA} ${trOp}` : `${colA} ${trOp} ${trVal}`;
+        await onTransformed(`Active Select Cases filter applied (${condLbl})`);
+        onClose();
+        return;
+      }
+
+      if (dialog === "d_merge_external") {
+        if (!mergeFile) {
+          notify("Choose an external file (.csv, .xlsx, .sav, .sigma) first.", true);
+          return;
+        }
+        const resp = await api.mergeExternalFile(
+          mergeFile.path,
+          mergeMode,
+          mergeMode === "append" ? null : mergeLeftKey || null,
+          mergeMode === "append" ? null : mergeRightKey || null
+        );
+        await onTransformed(resp.message);
         onClose();
         return;
       }
@@ -505,6 +597,16 @@ export function AnalysisDialogModal({
         switch (dialog) {
           case "t_compute": treq = { kind: "Compute", target_name: trTarget, formula: trFormula }; break;
           case "t_recode": treq = { kind: "Recode", src_col: colA, target_col: trTarget, rules_text: trRules }; break;
+          case "t_reverse_code": {
+            const minV = parseFloat(revMin);
+            const maxV = parseFloat(revMax);
+            if (!Number.isFinite(minV) || !Number.isFinite(maxV) || minV >= maxV) {
+              notify("Enter valid numeric Scale Min and Scale Max (Min < Max).", true);
+              return;
+            }
+            treq = { kind: "ReverseCode", columns: selCols, scale_min: minV, scale_max: maxV, in_place: revInPlace };
+            break;
+          }
           case "t_sort": treq = { kind: "Sort", col_name: colA, ascending: trAsc }; break;
           case "t_filter": treq = { kind: "Filter", col_name: colA, operator: trOp, value: trVal }; break;
           case "t_standardize": treq = { kind: "Standardize", columns: selCols }; break;
@@ -566,9 +668,21 @@ export function AnalysisDialogModal({
           break;
         }
         case "correlation": req = { kind: "Correlation", columns: selCols, method: corrMethod }; break;
-        case "partial_corr": req = { kind: "PartialCorr", x_col: colA, y_col: colB, control_cols: selCols, alpha }; break;
-        case "regression": req = { kind: "LinearRegression", y_col: colA, x_cols: selCols, alpha, save_cols: saveCols }; break;
-        case "logistic": req = { kind: "LogisticRegression", y_col: colA, x_cols: selCols, alpha }; break;
+        case "partial_corr": {
+          const cleanCtrl = selCols.filter((c) => c !== colA && c !== colB);
+          req = { kind: "PartialCorr", x_col: colA, y_col: colB, control_cols: cleanCtrl, alpha };
+          break;
+        }
+        case "regression": {
+          const cleanX = selCols.filter((c) => c !== colA);
+          req = { kind: "LinearRegression", y_col: colA, x_cols: cleanX, alpha, save_cols: saveCols };
+          break;
+        }
+        case "logistic": {
+          const cleanX = selCols.filter((c) => c !== colA);
+          req = { kind: "LogisticRegression", y_col: colA, x_cols: cleanX, alpha };
+          break;
+        }
         case "reliability": req = { kind: "Reliability", columns: selCols }; break;
         case "factor_pca": req = { kind: "FactorPca", columns: selCols, n_factors: nFactors.trim() ? parseInt(nFactors, 10) : null, use_varimax: opt1 }; break;
         case "kmeans": req = { kind: "KMeans", columns: selCols, k: parseInt(kClusters, 10) || 3, save_cluster: saveCols }; break;
@@ -587,6 +701,86 @@ export function AnalysisDialogModal({
         }
         case "power": req = { kind: "PowerAnalysis", test_type: pwTest, solve_for: pwSolve, effect_size: parseFloat(pwEffect), alpha, power_target: parseFloat(pwTarget), sample_n: parseInt(pwN, 10) || 30 }; break;
         case "imr_chart": req = { kind: "ImrChart", column: colA }; break;
+        case "xbar_r_chart": {
+          const sg = Number(spcSubgroup);
+          if (!Number.isInteger(sg) || sg < 2 || sg > 10) {
+            notify("Xbar-R Subgroup Size must be an integer between 2 and 10.", true);
+            return;
+          }
+          req = { kind: "XbarRChart", column: colA, subgroup_size: sg };
+          break;
+        }
+        case "process_capability": {
+          const sg = Number(spcSubgroup);
+          if (!Number.isInteger(sg) || sg < 1 || sg > 10) {
+            notify("Subgroup Size must be an integer between 1 (Individuals) and 10.", true);
+            return;
+          }
+          const lslNum = capLsl.trim() === "" ? null : parseFloat(capLsl);
+          const uslNum = capUsl.trim() === "" ? null : parseFloat(capUsl);
+          const tgtNum = capTarget.trim() === "" ? null : parseFloat(capTarget);
+          if (lslNum !== null && !Number.isFinite(lslNum)) {
+            notify("Enter a valid numeric LSL or leave it blank.", true);
+            return;
+          }
+          if (uslNum !== null && !Number.isFinite(uslNum)) {
+            notify("Enter a valid numeric USL or leave it blank.", true);
+            return;
+          }
+          if (tgtNum !== null && !Number.isFinite(tgtNum)) {
+            notify("Enter a valid numeric Target or leave it blank.", true);
+            return;
+          }
+          req = {
+            kind: "ProcessCapability",
+            column: colA,
+            lsl: lslNum,
+            usl: uslNum,
+            target: tgtNum,
+            subgroup_size: sg,
+          };
+          break;
+        }
+        case "repeated_anova": req = { kind: "RepeatedAnova", columns: selCols, alpha }; break;
+        case "ancova": {
+          const cleanCovs = selCols.filter((c) => c !== colA && c !== grpCol);
+          if (cleanCovs.length === 0) {
+            notify("Select at least 1 continuous covariate for ANCOVA.", true);
+            return;
+          }
+          req = { kind: "Ancova", val_col: colA, factor_col: grpCol, cov_cols: cleanCovs, alpha };
+          break;
+        }
+        case "p_chart": {
+          const cleanSizeCol = attrSizeCol && attrSizeCol !== colA ? attrSizeCol : "";
+          const cs = cleanSizeCol ? null : parseFloat(attrConstSize);
+          if (!cleanSizeCol && (cs === null || !Number.isFinite(cs) || cs <= 0)) {
+            notify("Select a Subgroup Size column or enter a positive constant size (> 0).", true);
+            return;
+          }
+          req = { kind: "PChart", defectives_col: colA, size_col: cleanSizeCol || null, const_size: cs };
+          break;
+        }
+        case "u_chart": {
+          const cleanSizeCol = attrSizeCol && attrSizeCol !== colA ? attrSizeCol : "";
+          const cs = cleanSizeCol ? null : parseFloat(attrConstSize);
+          if (!cleanSizeCol && (cs === null || !Number.isFinite(cs) || cs <= 0)) {
+            notify("Select a Sample Units column or enter a positive constant size (> 0).", true);
+            return;
+          }
+          req = { kind: "UChart", defects_col: colA, size_col: cleanSizeCol || null, const_size: cs };
+          break;
+        }
+        case "gage_rr": {
+          const tolVal = gageTol.trim() === "" ? null : parseFloat(gageTol);
+          if (tolVal !== null && (!Number.isFinite(tolVal) || tolVal <= 0)) {
+            notify("Tolerance (USL − LSL) must be a positive number or left blank.", true);
+            return;
+          }
+          req = { kind: "GageRr", part_col: colA, operator_col: colB, meas_col: grpCol, tolerance: tolVal };
+          break;
+        }
+        case "kaplan_meier": req = { kind: "KaplanMeier", time_col: colA, event_col: colB, event_val: kmEventVal, grp_col: grpCol || null, alpha }; break;
         case "time_series": req = { kind: "TimeSeries", column: colA, ma_window: parseInt(tsMa, 10) || 5, forecast_steps: parseInt(tsFc, 10) || 5 }; break;
         case "g_histogram": req = { kind: "Graph", graph_type: "histogram", x_col: colA, y_col: null, grp_col: null, alpha }; break;
         case "g_boxplot": req = { kind: "Graph", graph_type: "boxplot", x_col: colA, y_col: null, grp_col: grpCol || null, alpha }; break;
@@ -620,6 +814,8 @@ export function AnalysisDialogModal({
     paired_t: "Paired-Samples t-Test",
     one_way_anova: "One-Way ANOVA & Post-Hoc",
     two_way_anova: "Two-Way ANOVA & Interaction Plot",
+    repeated_anova: "Repeated Measures ANOVA (Within-Subjects)",
+    ancova: "One-Way ANCOVA (Type III SS & Adjusted Means)",
     one_proportion: "1-Proportion Exact Test (Raw Data)",
     two_proportions: "2-Proportions Pooled z-Test (Raw Data)",
     one_variance: "1-Variance Chi-Square Test (Raw Data)",
@@ -642,6 +838,12 @@ export function AnalysisDialogModal({
     probability: "Probability Distribution Calculator",
     power: "Power & Sample Size Analysis",
     imr_chart: "I-MR Control Chart (SPC)",
+    xbar_r_chart: "Xbar-R Subgroup Control Chart (SPC)",
+    p_chart: "p-Chart (Proportion Defective — SPC)",
+    u_chart: "u-Chart (Defects per Unit — SPC)",
+    gage_rr: "Gage R&R Study (Crossed ANOVA — AIAG MSA)",
+    process_capability: "Process Capability Analysis (Cp, Cpk, Pp, Ppk)",
+    kaplan_meier: "Kaplan-Meier Survival Analysis & Log-Rank Test",
     time_series: "Time Series Trend, Moving Average & Forecast",
     g_histogram: "Graph: Histogram (+ Normal Curve)",
     g_boxplot: "Graph: Boxplot",
@@ -654,8 +856,10 @@ export function AnalysisDialogModal({
     g_qq: "Graph: Normal Q-Q Plot",
     d_split_file: "Data: Split File (Group-by All Analyses)",
     d_select_cases: "Data: Select Cases (Active Filter)",
+    d_merge_external: "Data: Merge / Join External File",
     t_compute: "Transform: Compute Variable",
     t_recode: "Transform: Recode Values / Ranges",
+    t_reverse_code: "Transform: Reverse Code (Likert Scale)",
     t_sort: "Data: Sort Cases",
     t_filter: "Data: Permanent Filter Subset",
     t_standardize: "Transform: Standardize (Z-Score)",
@@ -710,10 +914,11 @@ export function AnalysisDialogModal({
                     <option value="<=">Less or Equal (&lt;=)</option>
                     <option value="contains">Contains Text</option>
                     <option value="not_missing">Is Not Missing</option>
+                    <option value="is_missing">Is Missing</option>
                   </select>
                 </div>
               </div>
-              {trOp !== "not_missing" && (
+              {trOp !== "not_missing" && trOp !== "is_missing" && (
                 <div className="field"><label>Value (Code, Number, or Value Label)</label><input value={trVal} onChange={(e) => setTrVal(e.target.value)} /></div>
               )}
               {meta?.active_filter_label && (
@@ -729,6 +934,181 @@ export function AnalysisDialogModal({
                   Clear Active Filter ({meta.active_filter_label})
                 </button>
               )}
+            </>
+          )}
+
+          {dialog === "d_merge_external" && (
+            <>
+              <div className="modal-hint">
+                Merge columns from an external <code>.csv</code>, <code>.xlsx</code>, <code>.sav</code>, or <code>.sigma</code> file by matching key IDs (Left/Inner Join), or append rows vertically. Undo supported.
+              </div>
+              <div className="field">
+                <label>External Data File</label>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className="tb-btn primary"
+                    onClick={async () => {
+                      try {
+                        const info = await api.pickExternalFileForMerge();
+                        if (info) {
+                          setMergeFile(info);
+                          const common = info.variables.find((v) => allNames.includes(v));
+                          setMergeLeftKey(common ?? allNames[0] ?? "");
+                          setMergeRightKey(common ?? info.variables[0] ?? "");
+                        }
+                      } catch (err) {
+                        notify(String(err), true);
+                      }
+                    }}
+                  >
+                    Choose External File...
+                  </button>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    {mergeFile
+                      ? `${mergeFile.file_name} (${mergeFile.n_rows} rows × ${mergeFile.variables.length} vars)`
+                      : "No file selected yet"}
+                  </span>
+                </div>
+              </div>
+              <div className="field">
+                <label>Merge Operation</label>
+                <select value={mergeMode} onChange={(e) => setMergeMode(e.target.value as "left_join" | "inner_join" | "append")}>
+                  <option value="left_join">Left Join — Keep all current rows, add matching columns</option>
+                  <option value="inner_join">Inner Join — Keep only rows whose key exists in both files</option>
+                  <option value="append">Append Rows — Stack external rows below current dataset</option>
+                </select>
+              </div>
+              {mergeMode !== "append" && (
+                <div className="field-row">
+                  <div className="field">
+                    <label>Current Dataset Key Column</label>
+                    <select value={mergeLeftKey} onChange={(e) => setMergeLeftKey(e.target.value)}>
+                      {allNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>External File Key Column</label>
+                    <select value={mergeRightKey} onChange={(e) => setMergeRightKey(e.target.value)} disabled={!mergeFile}>
+                      {(mergeFile?.variables ?? []).map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {dialog === "ancova" && (
+            <>
+              <div className="modal-hint">
+                One-Way ANCOVA (Type III SS) comparing factor group means after adjusting for continuous covariate(s), with Estimated Marginal Means (EMM) and Homogeneity of Regression Slopes check.
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Dependent Variable (Numeric Y)</label>
+                  <select
+                    value={colA}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setColA(next);
+                      setSelCols((prev) => prev.filter((c) => c !== next));
+                    }}
+                  >
+                    {numNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Fixed Factor (Grouping Variable)</label>
+                  <select
+                    value={grpCol}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setGrpCol(next);
+                      setSelCols((prev) => prev.filter((c) => c !== next));
+                    }}
+                  >
+                    {allNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
+              </div>
+              <TransferBox
+                available={numNames.filter((n) => n !== colA && n !== grpCol)}
+                selected={selCols.filter((n) => n !== colA && n !== grpCol)}
+                onChange={setSelCols}
+                rightTitle="Covariate(s) (Numeric)"
+              />
+            </>
+          )}
+
+          {(dialog === "p_chart" || dialog === "u_chart") && (
+            <>
+              <div className="modal-hint">
+                {dialog === "p_chart"
+                  ? "Monitors proportion defective (p = D / n) across subgroups with automatic variable 3σ limits (UCL/LCL) and Nelson Rule 2 run detection."
+                  : "Monitors defects per unit (u = C / n) across inspection lots with automatic variable 3σ limits (UCL/LCL) and Nelson Rule 2 run detection."}
+              </div>
+              <div className="field">
+                <label>{dialog === "p_chart" ? "Defective Count Column (D)" : "Defect Count Column (C)"}</label>
+                <select
+                  value={colA}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setColA(next);
+                    if (attrSizeCol === next) setAttrSizeCol("");
+                  }}
+                >
+                  {numNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>{dialog === "p_chart" ? "Subgroup Size Column (Optional)" : "Inspection Units Column (Optional)"}</label>
+                  <select value={attrSizeCol} onChange={(e) => setAttrSizeCol(e.target.value)}>
+                    <option value="">(Use Constant Size →)</option>
+                    {numNames.filter((n) => n !== colA).map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
+                {!attrSizeCol && (
+                  <div className="field">
+                    <label>{dialog === "p_chart" ? "Constant Subgroup Size (n)" : "Constant Units per Subgroup (n)"}</label>
+                    <input type="number" step="any" min="0.0001" value={attrConstSize} onChange={(e) => setAttrConstSize(e.target.value)} />
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {dialog === "gage_rr" && (
+            <>
+              <div className="modal-hint">
+                AIAG MSA 4th Ed. Crossed Gage R&amp;R (Two-Way Random-Effects ANOVA) with automatic interaction pooling (p &gt; 0.25), %Contribution, %Study Var (6×SD), optional %Tolerance, and ndc.
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Part Column</label>
+                  <select value={colA} onChange={(e) => setColA(e.target.value)}>
+                    {allNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Operator / Appraiser Column</label>
+                  <select value={colB} onChange={(e) => setColB(e.target.value)}>
+                    {allNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Measurement Column (Numeric)</label>
+                  <select value={grpCol} onChange={(e) => setGrpCol(e.target.value)}>
+                    {numNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Process Tolerance (USL − LSL, Optional)</label>
+                  <input type="number" step="any" min="0" placeholder="Leave blank if N/A" value={gageTol} onChange={(e) => setGageTol(e.target.value)} />
+                </div>
+              </div>
             </>
           )}
 
@@ -1177,17 +1557,17 @@ export function AnalysisDialogModal({
             <>
               <div className="modal-hint">Measures the linear correlation between X and Y while controlling for one or more confounding variables.</div>
               <div className="field-row">
-                <div className="field"><label>Variable X</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-                <div className="field"><label>Variable Y</label><select value={colB} onChange={(e) => setColB(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+                <div className="field"><label>Variable X</label><select value={colA} onChange={(e) => { const next = e.target.value; setColA(next); setSelCols((prev) => prev.filter((c) => c !== next)); }}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+                <div className="field"><label>Variable Y</label><select value={colB} onChange={(e) => { const next = e.target.value; setColB(next); setSelCols((prev) => prev.filter((c) => c !== next)); }}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
               </div>
-              <TransferBox available={numNames.filter((n) => n !== colA && n !== colB)} selected={selCols} onChange={setSelCols} rightTitle="Controlling For" />
+              <TransferBox available={numNames.filter((n) => n !== colA && n !== colB)} selected={selCols.filter((n) => n !== colA && n !== colB)} onChange={setSelCols} rightTitle="Controlling For" />
             </>
           )}
 
           {dialog === "regression" && (
             <>
               <div className="modal-hint">Fits Ordinary Least Squares (OLS) linear regression with R², ANOVA F, Standardized Beta, VIF, and Durbin-Watson.</div>
-              <div className="field"><label>Dependent Variable (Y)</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+              <div className="field"><label>Dependent Variable (Y)</label><select value={colA} onChange={(e) => { const next = e.target.value; setColA(next); setSelCols((prev) => prev.filter((c) => c !== next)); }}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
               <TransferBox available={numNames.filter((n) => n !== colA)} selected={selCols.filter((n) => n !== colA)} onChange={setSelCols} rightTitle="Independent Predictors (X)" />
               <div className="check-row"><label><input type="checkbox" checked={saveCols} onChange={(e) => setSaveCols(e.target.checked)} /> Save Predicted (<code>PRE_{colA}</code>) &amp; Residuals (<code>RES_{colA}</code>)</label></div>
             </>
@@ -1196,7 +1576,7 @@ export function AnalysisDialogModal({
           {dialog === "logistic" && (
             <>
               <div className="modal-hint">Fits Binary Logistic Regression via Newton-Raphson IRLS, reporting Wald χ², Odds Ratios Exp(B), McFadden R², and Classification Table.</div>
-              <div className="field"><label>Binary Dependent Variable (2 Classes)</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+              <div className="field"><label>Binary Dependent Variable (2 Classes)</label><select value={colA} onChange={(e) => { const next = e.target.value; setColA(next); setSelCols((prev) => prev.filter((c) => c !== next)); }}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
               <TransferBox available={numNames.filter((n) => n !== colA)} selected={selCols.filter((n) => n !== colA)} onChange={setSelCols} rightTitle="Numeric Predictors (X)" />
             </>
           )}
@@ -1318,6 +1698,61 @@ export function AnalysisDialogModal({
             </>
           )}
 
+          {dialog === "process_capability" && (
+            <>
+              <div className="modal-hint">Evaluates process capability (Cp, Cpk, Pp, Ppk, Cpm) and expected PPM against engineering specification limits (LSL / USL).</div>
+              <div className="field-row">
+                <div className="field"><label>Measurement Column</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+                <div className="field">
+                  <label>Subgroup Size (1 = Individuals MR̄/d₂)</label>
+                  <input type="number" min={1} max={10} value={spcSubgroup} onChange={(e) => setSpcSubgroup(e.target.value)} />
+                </div>
+              </div>
+              <div className="field-row">
+                <div className="field"><label>Lower Spec Limit (LSL)</label><input type="number" step="any" placeholder="e.g. 9.8" value={capLsl} onChange={(e) => setCapLsl(e.target.value)} /></div>
+                <div className="field"><label>Target (Optional)</label><input type="number" step="any" placeholder="e.g. 10.0" value={capTarget} onChange={(e) => setCapTarget(e.target.value)} /></div>
+                <div className="field"><label>Upper Spec Limit (USL)</label><input type="number" step="any" placeholder="e.g. 10.2" value={capUsl} onChange={(e) => setCapUsl(e.target.value)} /></div>
+              </div>
+            </>
+          )}
+
+          {dialog === "xbar_r_chart" && (
+            <>
+              <div className="modal-hint">Builds Minitab-style X-bar (Subgroup Means) and R (Subgroup Ranges) SPC Control Charts using ASTM E2587 constants (A₂, D₃, D₄, d₂).</div>
+              <div className="field-row">
+                <div className="field"><label>Measurement Column</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+                <div className="field"><label>Subgroup Size (2–10)</label><input type="number" min={2} max={10} value={spcSubgroup} onChange={(e) => setSpcSubgroup(e.target.value)} /></div>
+              </div>
+            </>
+          )}
+
+          {dialog === "repeated_anova" && (
+            <>
+              <div className="modal-hint">One-Way Within-Subjects Repeated Measures ANOVA with Greenhouse-Geisser ε correction, Partial η², Bonferroni pairwise tests, and 95% CI Profile Plot.</div>
+              <TransferBox available={numNames} selected={selCols} onChange={setSelCols} rightTitle="Repeated Measures (≥2)" />
+            </>
+          )}
+
+          {dialog === "kaplan_meier" && (
+            <>
+              <div className="modal-hint">Estimates Kaplan-Meier survival curves S(t) with Greenwood SE, Median Survival, RMST, and Mantel-Cox Log-Rank test across groups.</div>
+              <div className="field-row">
+                <div className="field"><label>Time Variable (t ≥ 0)</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+                <div className="field"><label>Event / Status Column</label><select value={colB} onChange={(e) => setColB(e.target.value)}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+              </div>
+              <div className="field-row">
+                <div className="field"><label>Event Occurred Code (Others = Censored)</label><input value={kmEventVal} onChange={(e) => setKmEventVal(e.target.value)} placeholder="1" /></div>
+                <div className="field">
+                  <label>Group / Factor (Optional — Enables Log-Rank)</label>
+                  <select value={grpCol} onChange={(e) => setGrpCol(e.target.value)}>
+                    <option value="">(None — Single Overall Curve)</option>
+                    {allNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
+              </div>
+            </>
+          )}
+
           {/* DATA & TRANSFORM DIALOGS */}
           {dialog === "t_compute" && (
             <>
@@ -1336,6 +1771,26 @@ export function AnalysisDialogModal({
                 <div className="field"><label>Target Column Name</label><input value={trTarget} onChange={(e) => setTrTarget(e.target.value)} /></div>
               </div>
               <div className="field"><label>Recode Rules</label><textarea rows={4} style={{ padding: 8, borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--surface)", color: "var(--text)", fontFamily: "Consolas, monospace" }} value={trRules} onChange={(e) => setTrRules(e.target.value)} /></div>
+            </>
+          )}
+
+          {dialog === "t_reverse_code" && (
+            <>
+              <div className="modal-hint">Reverse-codes Likert / survey items via <code>(Min + Max) − x</code> (e.g. 1–5 becomes 5–1) while preserving missing codes. Undo supported.</div>
+              <TransferBox available={numNames} selected={selCols} onChange={setSelCols} rightTitle="Items to Reverse Code" />
+              <div className="field-row">
+                <div className="field"><label>Scale Minimum</label><input type="number" step="any" value={revMin} onChange={(e) => setRevMin(e.target.value)} /></div>
+                <div className="field"><label>Scale Maximum</label><input type="number" step="any" value={revMax} onChange={(e) => setRevMax(e.target.value)} /></div>
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button type="button" className="tb-btn" onClick={() => { setRevMin("1"); setRevMax("5"); }}>1–5 Likert</button>
+                <button type="button" className="tb-btn" onClick={() => { setRevMin("1"); setRevMax("7"); }}>1–7 Likert</button>
+                <button type="button" className="tb-btn" onClick={() => { setRevMin("0"); setRevMax("4"); }}>0–4 Scale</button>
+                <button type="button" className="tb-btn" onClick={() => { setRevMin("1"); setRevMax("10"); }}>1–10 Scale</button>
+              </div>
+              <div className="check-row">
+                <label><input type="checkbox" checked={revInPlace} onChange={(e) => setRevInPlace(e.target.checked)} /> Overwrite columns in-place (unchecked creates <code>REV_&lt;var&gt;</code>)</label>
+              </div>
             </>
           )}
 

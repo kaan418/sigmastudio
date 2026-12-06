@@ -55,7 +55,7 @@ impl VariableMeta {
             return Some(lbl.as_str());
         }
         if let Ok(v) = raw.parse::<f64>() {
-            if v.fract() == 0.0 {
+            if v.fract() == 0.0 && v.abs() < 1e14 {
                 let k = format!("{}", v as i64);
                 if let Some(lbl) = self.value_labels.get(&k) {
                     return Some(lbl.as_str());
@@ -323,7 +323,78 @@ impl Dataset {
         }
     }
 
+    /// Check if `s` matches a single-comma thousands grouping like `"1,250"` or `"-12,345"`
+    /// (1–3 leading digits followed by a comma and exactly 3 trailing digits, no dot).
+    pub fn is_single_comma_thousands_shape(s: &str) -> bool {
+        let t = s.trim();
+        let body = t.strip_prefix('-').or_else(|| t.strip_prefix('+')).unwrap_or(t);
+        if body.contains('.') {
+            return false;
+        }
+        let mut parts = body.split(',');
+        let (Some(left), Some(right), None) = (parts.next(), parts.next(), parts.next()) else {
+            return false;
+        };
+        (1..=3).contains(&left.len())
+            && right.len() == 3
+            && left.bytes().all(|b| b.is_ascii_digit())
+            && right.bytes().all(|b| b.is_ascii_digit())
+            && !left.starts_with('0')
+    }
+
+    /// Infer column-level comma convention (`Some(true)` = comma is thousands separator,
+    /// `Some(false)` = comma is decimal separator, `None` = ambiguous/not needed).
+    pub fn infer_column_comma_is_thousands<'a, I: IntoIterator<Item = &'a str>>(cells: I) -> Option<bool> {
+        let mut us_evidence = false;
+        let mut eu_evidence = false;
+        let mut dot_decimal = false;
+        let mut single_thousands_like = false;
+
+        for raw in cells {
+            let s = raw.trim();
+            if s.is_empty() {
+                continue;
+            }
+            let has_c = s.contains(',');
+            let has_d = s.contains('.');
+            if has_c && has_d {
+                let lc = s.rfind(',').unwrap_or(0);
+                let ld = s.rfind('.').unwrap_or(0);
+                if lc < ld {
+                    us_evidence = true;
+                } else {
+                    eu_evidence = true;
+                }
+            } else if has_c {
+                if s.matches(',').count() > 1 {
+                    us_evidence = true;
+                } else if Self::is_single_comma_thousands_shape(s) {
+                    single_thousands_like = true;
+                } else if s.replace(',', ".").parse::<f64>().is_ok() {
+                    // e.g. "12,5", "0,125", "1234,56" -> unambiguously decimal comma
+                    eu_evidence = true;
+                }
+            } else if has_d && s.parse::<f64>().is_ok() {
+                dot_decimal = true;
+            }
+        }
+
+        if us_evidence && !eu_evidence {
+            Some(true)
+        } else if eu_evidence && !us_evidence {
+            Some(false)
+        } else if single_thousands_like && dot_decimal && !eu_evidence {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
     pub fn parse_number(raw: &str) -> Option<f64> {
+        Self::parse_number_with_hint(raw, None)
+    }
+
+    pub fn parse_number_with_hint(raw: &str, comma_is_thousands: Option<bool>) -> Option<f64> {
         let s = raw.trim();
         if s.is_empty() {
             return None;
@@ -346,6 +417,9 @@ impl Dataset {
         } else if has_comma {
             if s.matches(',').count() > 1 {
                 // Multiple commas: "1,234,567"
+                s.replace(',', "")
+            } else if comma_is_thousands == Some(true) && Self::is_single_comma_thousands_shape(s) {
+                // Column-confirmed US/UK thousands grouping: "1,250" -> 1250
                 s.replace(',', "")
             } else {
                 // Single decimal comma: "12,5"
@@ -443,7 +517,7 @@ impl Dataset {
                         .iter()
                         .map(|opt| {
                             opt.map(|x| {
-                                if x.fract() == 0.0 {
+                                if x.fract() == 0.0 && x.abs() < 1e14 {
                                     format!("{}", x as i64)
                                 } else {
                                     format!("{x}")
@@ -454,9 +528,12 @@ impl Dataset {
                     self.columns[col] = ColumnData::Text(converted);
                 }
                 (ColumnData::Text(v), VarType::Numeric) => {
+                    let hint = Self::infer_column_comma_is_thousands(
+                        v.iter().filter_map(|o| o.as_deref()),
+                    );
                     let converted = v
                         .iter()
-                        .map(|opt| opt.as_deref().and_then(Self::parse_number))
+                        .map(|opt| opt.as_deref().and_then(|s| Self::parse_number_with_hint(s, hint)))
                         .collect();
                     self.columns[col] = ColumnData::Numeric(converted);
                 }

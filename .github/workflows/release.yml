@@ -10,8 +10,63 @@ permissions:
   contents: write
 
 jobs:
+  create-release:
+    name: Create Single Draft Release
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
+      tag_name: ${{ steps.create.outputs.tag_name }}
+      version: ${{ steps.create.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag & create or reuse draft release
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG_NAME="v${VERSION}"
+          RELEASE_NAME="SigmaStudio v${VERSION}"
+
+          if [[ "${GITHUB_REF}" == refs/tags/* ]] && [[ "${GITHUB_REF_NAME}" != "${TAG_NAME}" ]]; then
+            echo "Error: Git tag '${GITHUB_REF_NAME}' does not match tauri.conf.json version '${TAG_NAME}'."
+            exit 1
+          fi
+
+          EXISTING_ID=$(gh api "repos/${{ github.repository }}/releases" \
+            --jq ".[] | select(.name == \"${RELEASE_NAME}\" or .tag_name == \"${TAG_NAME}\") | .id" | head -n 1 || true)
+
+          if [ -n "${EXISTING_ID}" ]; then
+            RELEASE_ID="${EXISTING_ID}"
+          else
+            BODY=$(printf '%s\n' \
+              "## SigmaStudio Desktop v${VERSION}" \
+              "" \
+              "100% Pure-Rust statistical workbench built with Tauri v2 and Apache ECharts." \
+              "Validated against **10 official NIST StRD benchmarks** and **36 SciPy/Statsmodels fixtures**." \
+              "" \
+              "### Verification & First-Launch Notes" \
+              "- Verify your download against \`SHA256SUMS.txt\` attached to this release." \
+              "- **In-App Updates:** Signed updater metadata (\`latest.json\`) is attached for one-click opt-in updates via **File → Check for Updates**." \
+              "- **Windows SmartScreen:** Because Windows code-signing certificates are not attached, click **More info → Run anyway** on first launch." \
+              "- **macOS Gatekeeper:** Right-click the app → **Open** (or run \`xattr -cr /Applications/SigmaStudio.app\`).")
+            RELEASE_ID=$(gh api -X POST "repos/${{ github.repository }}/releases" \
+              -f tag_name="${TAG_NAME}" \
+              -f name="${RELEASE_NAME}" \
+              -f body="${BODY}" \
+              -F draft=true \
+              -F prerelease=false \
+              --jq '.id')
+          fi
+
+          echo "release_id=${RELEASE_ID}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
   publish-tauri:
     name: Build (${{ matrix.platform }})
+    needs: create-release
     runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -19,16 +74,16 @@ jobs:
         include:
           - platform: macos-latest
             args: "--target aarch64-apple-darwin"
-            artifact: "macos-arm64"
+            artifact: "darwin-aarch64"
           - platform: macos-latest
             args: "--target x86_64-apple-darwin"
-            artifact: "macos-x64"
+            artifact: "darwin-x86_64"
           - platform: ubuntu-22.04
             args: ""
-            artifact: "linux-x64"
+            artifact: "linux-x86_64"
           - platform: windows-latest
             args: ""
-            artifact: "windows-x64"
+            artifact: "windows-x86_64"
 
     steps:
       - uses: actions/checkout@v4
@@ -59,24 +114,16 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: "SigmaStudio v__VERSION__"
-          releaseBody: |
-            ## SigmaStudio Desktop v__VERSION__
-
-            100% Pure-Rust statistical workbench built with Tauri v2 and Apache ECharts.
-            Validated against **10 official NIST StRD benchmarks** and **36 SciPy/Statsmodels fixtures**.
-
-            ### Verification & First-Launch Notes
-            - Verify your download against `SHA256SUMS.txt` attached to this release.
-            - **Windows SmartScreen:** Because releases are currently unsigned, click **More info → Run anyway** on first launch.
-            - **macOS Gatekeeper:** Right-click the app → **Open** (or run `xattr -cr /Applications/SigmaStudio.app`).
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          # Disabled per-job to prevent parallel matrix races on latest.json;
+          # finalize-release writes one consolidated latest.json after all builds finish.
+          includeUpdaterJson: false
           args: ${{ matrix.args }}
 
-      - name: Stage installers as workflow artifacts for SHA-256 checksums
+      - name: Stage installers for SHA-256 checksums
         uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.artifact }}
@@ -93,9 +140,26 @@ jobs:
             src-tauri/target/**/release/bundle/deb/*.deb
           if-no-files-found: ignore
 
-  generate-checksums:
-    name: Generate & Upload SHA-256 Checksums
-    needs: publish-tauri
+      - name: Stage updater bundles & signatures for consolidated latest.json
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-sig-${{ matrix.artifact }}
+          path: |
+            target/**/release/bundle/nsis/*.exe.sig
+            target/**/release/bundle/msi/*.msi.sig
+            target/**/release/bundle/macos/*.app.tar.gz
+            target/**/release/bundle/macos/*.app.tar.gz.sig
+            target/**/release/bundle/appimage/*.AppImage.sig
+            src-tauri/target/**/release/bundle/nsis/*.exe.sig
+            src-tauri/target/**/release/bundle/msi/*.msi.sig
+            src-tauri/target/**/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/**/release/bundle/macos/*.app.tar.gz.sig
+            src-tauri/target/**/release/bundle/appimage/*.AppImage.sig
+          if-no-files-found: ignore
+
+  finalize-release:
+    name: Upload SHA256SUMS.txt & Consolidated latest.json
+    needs: [create-release, publish-tauri]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,15 +170,45 @@ jobs:
           pattern: installers-*
           merge-multiple: true
 
-      - name: Compute SHA256SUMS.txt and attach to Draft or Published Release
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded-sigs
+          pattern: updater-sig-*
+          merge-multiple: false
+
+      - name: Compute SHA256SUMS.txt, build consolidated latest.json, and upload to single Draft Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+          TAG_NAME: ${{ needs.create-release.outputs.tag_name }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          RELEASE_NAME="SigmaStudio v${VERSION}"
-          TAG_NAME="v${VERSION}"
 
+          if [ -z "${RELEASE_ID}" ]; then
+            echo "Error: Missing RELEASE_ID from create-release job"
+            exit 1
+          fi
+
+          upload_or_replace() {
+            local FILE_PATH="$1"
+            local ASSET_NAME="$2"
+            local CONTENT_TYPE="$3"
+            local EXISTING_ASSET_ID
+            EXISTING_ASSET_ID=$(gh api --paginate "repos/${REPO}/releases/${RELEASE_ID}/assets" \
+              --jq ".[] | select(.name == \"${ASSET_NAME}\") | .id" | head -n 1 || true)
+            if [ -n "${EXISTING_ASSET_ID}" ]; then
+              gh api -X DELETE "repos/${REPO}/releases/assets/${EXISTING_ASSET_ID}"
+            fi
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Content-Type: ${CONTENT_TYPE}" \
+              --data-binary "@${FILE_PATH}" \
+              "https://uploads.github.com/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${ASSET_NAME}" >/dev/null
+          }
+
+          # 1. SHA256SUMS.txt
           mkdir -p flat-assets
           find downloaded-installers -type f -exec cp {} flat-assets/ \;
           if [ -z "$(ls -A flat-assets)" ]; then
@@ -123,26 +217,25 @@ jobs:
           fi
           (cd flat-assets && sha256sum * > ../SHA256SUMS.txt)
           cat SHA256SUMS.txt
+          upload_or_replace "SHA256SUMS.txt" "SHA256SUMS.txt" "text/plain"
 
-          # Look up the release by name/tag via GitHub REST API (works for Draft releases AND workflow_dispatch)
-          RELEASE_ID=$(gh api "repos/${{ github.repository }}/releases" \
-            --jq ".[] | select(.name == \"${RELEASE_NAME}\" or .tag_name == \"${TAG_NAME}\") | .id" | head -n 1)
+          # 2. Upload arch-qualified macOS updater tarballs so aarch64 & x64 never collide
+          for pair in "darwin-aarch64:aarch64" "darwin-x86_64:x64"; do
+            ART_KEY="${pair%%:*}"
+            ARCH_TOK="${pair##*:}"
+            TAR_FILE=$(find "downloaded-sigs/updater-sig-${ART_KEY}" -type f -name "*.app.tar.gz" 2>/dev/null | head -n 1 || true)
+            if [ -n "${TAR_FILE}" ]; then
+              ASSET_NAME="SigmaStudio_${VERSION}_${ARCH_TOK}.app.tar.gz"
+              upload_or_replace "${TAR_FILE}" "${ASSET_NAME}" "application/gzip"
+              echo "Uploaded arch-qualified macOS updater tarball: ${ASSET_NAME}"
+            fi
+          done
 
-          if [ -z "${RELEASE_ID}" ]; then
-            echo "Error: Could not locate GitHub Release '${RELEASE_NAME}' (${TAG_NAME})"
-            exit 1
+          # 3. Race-free consolidated latest.json for tauri-plugin-updater
+          gh api --paginate --slurp "repos/${REPO}/releases/${RELEASE_ID}/assets" --jq 'add' > release-assets.json
+          node .github/scripts/build-latest-json.mjs
+
+          if [ -f "latest.json" ]; then
+            cat latest.json
+            upload_or_replace "latest.json" "latest.json" "application/json"
           fi
-
-          # Remove existing SHA256SUMS.txt asset if re-running on the same draft
-          EXISTING_ASSET_ID=$(gh api "repos/${{ github.repository }}/releases/${RELEASE_ID}/assets" \
-            --jq '.[] | select(.name == "SHA256SUMS.txt") | .id' | head -n 1)
-          if [ -n "${EXISTING_ASSET_ID}" ]; then
-            gh api -X DELETE "repos/${{ github.repository }}/releases/assets/${EXISTING_ASSET_ID}"
-          fi
-
-          # Upload SHA256SUMS.txt directly to the draft/published release ID
-          curl -fsSL -X POST \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Content-Type: text/plain" \
-            --data-binary @SHA256SUMS.txt \
-            "https://uploads.github.com/repos/${{ github.repository }}/releases/${RELEASE_ID}/assets?name=SHA256SUMS.txt"

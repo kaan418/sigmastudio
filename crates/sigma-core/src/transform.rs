@@ -795,3 +795,347 @@ pub fn aggregate_by_group(
     *ds = Dataset { variables, columns, n_rows: k };
     Ok(k)
 }
+
+/// Likert / Scale Reverse Coding: transforms valid numeric values via `(scale_min + scale_max) - x`.
+/// Preserves empty cells and user-defined `missing_codes`. Validates all columns atomically before mutating.
+pub fn reverse_code_likert(
+    ds: &mut Dataset,
+    cols: &[String],
+    scale_min: f64,
+    scale_max: f64,
+    in_place: bool,
+) -> Result<(Vec<String>, usize), String> {
+    if cols.is_empty() {
+        return Err("Select at least 1 numeric variable to reverse code.".into());
+    }
+    if !scale_min.is_finite() || !scale_max.is_finite() || scale_min >= scale_max {
+        return Err("Scale Min must be strictly less than Scale Max.".into());
+    }
+    let anchor = scale_min + scale_max;
+
+    struct PreparedReverse {
+        ci: usize,
+        col: String,
+        meta: VariableMeta,
+        out: Vec<Option<f64>>,
+        mapped_here: usize,
+    }
+
+    // Phase 1: Validate & compute every column before mutating the dataset (atomic)
+    let mut prepared: Vec<PreparedReverse> = Vec::with_capacity(cols.len());
+
+    for col in cols {
+        let ci = ds.col_index(col).ok_or_else(|| format!("Column not found: {col}"))?;
+        let meta = ds.variables[ci].clone();
+        let mut out = Vec::with_capacity(ds.n_rows);
+        let mut mapped_here = 0usize;
+        for r in 0..ds.n_rows {
+            match ds.valid_numeric_at(ci, r) {
+                Some(v) if v.is_finite() => {
+                    if v < scale_min - 1e-9 || v > scale_max + 1e-9 {
+                        return Err(format!(
+                            "Value {v} in '{col}' (row {}) is outside the [{scale_min}, {scale_max}] scale. Add out-of-range codes to Missing Codes or adjust the scale bounds.",
+                            r + 1
+                        ));
+                    }
+                    // Eliminate tiny IEEE-754 decimal noise while preserving high precision
+                    let rev = ((anchor - v) * 1e10).round() / 1e10;
+                    out.push(Some(rev));
+                    mapped_here += 1;
+                }
+                _ => {
+                    // Preserve user-defined numeric missing_codes (e.g., 99, -1) instead of erasing them
+                    let raw = ds.columns[ci].raw_string(r);
+                    if !raw.is_empty() && meta.is_missing_code(&raw) {
+                        out.push(raw.trim().parse::<f64>().ok().filter(|x| x.is_finite()));
+                    } else {
+                        out.push(None);
+                    }
+                }
+            }
+        }
+        if mapped_here == 0 {
+            return Err(format!("No valid numeric values found in '{col}' to reverse code."));
+        }
+        prepared.push(PreparedReverse { ci, col: col.clone(), meta, out, mapped_here });
+    }
+
+    // Helper: invert numeric keys in value_labels (leaving missing_codes untouched)
+    let invert_value_labels =
+        |meta: &VariableMeta| -> std::collections::BTreeMap<String, String> {
+            let mut mapped = std::collections::BTreeMap::new();
+            for (k, v) in &meta.value_labels {
+                if meta.is_missing_code(k) {
+                    mapped.insert(k.clone(), v.clone());
+                    continue;
+                }
+                if let Ok(num) = k.trim().parse::<f64>() {
+                    if num.is_finite() {
+                        let inv = ((anchor - num) * 1e10).round() / 1e10;
+                        let key_str = if (inv - inv.round()).abs() < 1e-9 {
+                            format!("{}", inv.round() as i64)
+                        } else {
+                            format!("{inv}")
+                        };
+                        mapped.insert(key_str, v.clone());
+                    }
+                }
+            }
+            mapped
+        };
+
+    // Phase 2: Commit atomically
+    let mut touched_cols = Vec::with_capacity(prepared.len());
+    let mut total_mapped = 0usize;
+    for item in prepared {
+        let PreparedReverse { ci, col, meta, out, mapped_here } = item;
+        total_mapped += mapped_here;
+        let inverted_labels = invert_value_labels(&meta);
+        if in_place {
+            ds.columns[ci] = ColumnData::Numeric(out);
+            ds.variables[ci].var_type = VarType::Numeric;
+            ds.variables[ci].value_labels = inverted_labels;
+            touched_cols.push(col);
+        } else {
+            let new_name = format!("REV_{col}");
+            ds.set_numeric_column(new_name.clone(), out);
+            if let Some(ni) = ds.col_index(&new_name) {
+                ds.variables[ni].measure = meta.measure;
+                ds.variables[ni].decimals = meta.decimals;
+                ds.variables[ni].missing_codes = meta.missing_codes.clone();
+                ds.variables[ni].value_labels = inverted_labels;
+                ds.variables[ni].label = if meta.label.is_empty() {
+                    format!("{col} (Reverse-coded {scale_min}–{scale_max})")
+                } else {
+                    format!("{} (Reversed {scale_min}–{scale_max})", meta.label)
+                };
+            }
+            touched_cols.push(new_name);
+        }
+    }
+    Ok((touched_cols, total_mapped))
+}
+
+fn column_to_text_vec(col: &ColumnData, n_rows: usize) -> Vec<Option<String>> {
+    (0..n_rows)
+        .map(|r| {
+            let s = col.raw_string(r);
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        })
+        .collect()
+}
+
+/// Append rows from `other` below `ds`, aligning matching columns by name and adding any new columns.
+/// Returns `(added_rows, added_cols)`.
+pub fn append_rows(ds: &mut Dataset, other: &Dataset) -> Result<(usize, usize), String> {
+    if other.n_rows == 0 || other.columns.is_empty() {
+        return Err("External dataset has no rows to append.".into());
+    }
+    let old_rows = ds.n_rows;
+    let add_rows = other.n_rows;
+    let new_total = old_rows
+        .checked_add(add_rows)
+        .ok_or_else(|| "Combined dataset row count overflows.".to_string())?;
+    if new_total > 1_000_000 {
+        return Err("Combined dataset exceeds 1,000,000-row safety limit.".into());
+    }
+
+    let mut next_vars = ds.variables.clone();
+    let mut next_cols = ds.columns.clone();
+    let mut matched_other = vec![false; other.variables.len()];
+
+    // Align existing columns
+    for (li, lvar) in next_vars.iter_mut().enumerate() {
+        if let Some(ri) = other.col_index(&lvar.name) {
+            matched_other[ri] = true;
+            match (&mut next_cols[li], &other.columns[ri]) {
+                (ColumnData::Numeric(lv), ColumnData::Numeric(rv)) => {
+                    lv.extend(rv.iter().copied());
+                }
+                (ColumnData::Text(lv), ColumnData::Text(rv)) => {
+                    lv.extend(rv.iter().cloned());
+                }
+                (lcol, rcol) => {
+                    let mut promoted = column_to_text_vec(lcol, old_rows);
+                    promoted.extend(column_to_text_vec(rcol, add_rows));
+                    *lcol = ColumnData::Text(promoted);
+                    lvar.var_type = VarType::Text;
+                }
+            }
+        } else {
+            for _ in 0..add_rows {
+                next_cols[li].push_empty();
+            }
+        }
+    }
+
+    // Add unmatched columns from `other`
+    let mut added_cols = 0usize;
+    for (ri, rvar) in other.variables.iter().enumerate() {
+        if matched_other[ri] {
+            continue;
+        }
+        added_cols += 1;
+        next_vars.push(rvar.clone());
+        let col = match &other.columns[ri] {
+            ColumnData::Numeric(rv) => {
+                let mut v = vec![None; old_rows];
+                v.extend(rv.iter().copied());
+                ColumnData::Numeric(v)
+            }
+            ColumnData::Text(rv) => {
+                let mut v = vec![None; old_rows];
+                v.extend(rv.iter().cloned());
+                ColumnData::Text(v)
+            }
+        };
+        next_cols.push(col);
+    }
+
+    *ds = Dataset {
+        variables: next_vars,
+        columns: next_cols,
+        n_rows: new_total,
+    };
+    Ok((add_rows, added_cols))
+}
+
+fn unique_merged_name(existing: &std::collections::HashSet<String>, base: &str) -> String {
+    if !existing.contains(base) {
+        return base.to_string();
+    }
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{base}_{suffix}");
+        if !existing.contains(&candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+/// Merge columns from `other` into `ds` using key columns (`left_key` in `ds`, `right_key` in `other`).
+/// `join_type` must be `"left"` or `"inner"`. Missing/empty keys never match.
+/// Returns `(final_rows, matched_left_rows, added_cols)`.
+pub fn merge_join(
+    ds: &mut Dataset,
+    other: &Dataset,
+    left_key: &str,
+    right_key: &str,
+    join_type: &str,
+) -> Result<(usize, usize, usize), String> {
+    if join_type != "left" && join_type != "inner" {
+        return Err(format!("Unsupported join type '{join_type}'. Use 'left' or 'inner'."));
+    }
+    let lki = ds
+        .col_index(left_key)
+        .ok_or_else(|| format!("Key column not found in current dataset: {left_key}"))?;
+    let rki = other
+        .col_index(right_key)
+        .ok_or_else(|| format!("Key column not found in external file: {right_key}"))?;
+
+    let right_copy_cols: Vec<usize> = (0..other.variables.len()).filter(|&i| i != rki).collect();
+    if right_copy_cols.is_empty() {
+        return Err("External file has no additional columns beyond the join key.".into());
+    }
+
+    let mut r_index: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for r in 0..other.n_rows {
+        let key = other.columns[rki].raw_string(r).trim().to_string();
+        if key.is_empty() || other.variables[rki].is_missing_code(&key) {
+            continue;
+        }
+        r_index.entry(key).or_default().push(r);
+    }
+
+    const MAX_JOIN_ROWS: usize = 500_000;
+    let mut pairs: Vec<(usize, Option<usize>)> = Vec::with_capacity(ds.n_rows);
+    let mut matched_left = 0usize;
+
+    for lr in 0..ds.n_rows {
+        let key = ds.columns[lki].raw_string(lr).trim().to_string();
+        let is_missing = key.is_empty() || ds.variables[lki].is_missing_code(&key);
+        if !is_missing {
+            if let Some(matches) = r_index.get(&key) {
+                matched_left += 1;
+                if pairs.len() + matches.len() > MAX_JOIN_ROWS {
+                    return Err("Join result exceeds 500,000-row safety limit (check for duplicate join keys).".into());
+                }
+                for &rr in matches {
+                    pairs.push((lr, Some(rr)));
+                }
+                continue;
+            }
+        }
+        if join_type == "left" {
+            if pairs.len() + 1 > MAX_JOIN_ROWS {
+                return Err("Join result exceeds 500,000-row safety limit.".into());
+            }
+            pairs.push((lr, None));
+        }
+    }
+
+    if pairs.is_empty() {
+        return Err(if join_type == "inner" {
+            "Inner Join matched 0 rows between the selected key columns.".into()
+        } else {
+            "Left Join produced 0 rows because the current dataset is empty.".into()
+        });
+    }
+
+    let mut used_names: std::collections::HashSet<String> =
+        ds.variables.iter().map(|v| v.name.clone()).collect();
+    let mut new_vars = ds.variables.clone();
+    let mut new_cols: Vec<ColumnData> = Vec::with_capacity(ds.columns.len() + right_copy_cols.len());
+
+    // Build left columns
+    for col in &ds.columns {
+        let built = match col {
+            ColumnData::Numeric(v) => {
+                ColumnData::Numeric(pairs.iter().map(|&(lr, _)| v.get(lr).copied().flatten()).collect())
+            }
+            ColumnData::Text(v) => {
+                ColumnData::Text(pairs.iter().map(|&(lr, _)| v.get(lr).cloned().flatten()).collect())
+            }
+        };
+        new_cols.push(built);
+    }
+
+    // Build right columns
+    for &ri in &right_copy_cols {
+        let mut rmeta = other.variables[ri].clone();
+        let safe_name = unique_merged_name(&used_names, &rmeta.name);
+        used_names.insert(safe_name.clone());
+        rmeta.name = safe_name;
+        new_vars.push(rmeta);
+
+        let built = match &other.columns[ri] {
+            ColumnData::Numeric(v) => ColumnData::Numeric(
+                pairs
+                    .iter()
+                    .map(|&(_, r_opt)| r_opt.and_then(|rr| v.get(rr).copied().flatten()))
+                    .collect(),
+            ),
+            ColumnData::Text(v) => ColumnData::Text(
+                pairs
+                    .iter()
+                    .map(|&(_, r_opt)| r_opt.and_then(|rr| v.get(rr).cloned().flatten()))
+                    .collect(),
+            ),
+        };
+        new_cols.push(built);
+    }
+
+    let final_rows = pairs.len();
+    let added_cols = right_copy_cols.len();
+    *ds = Dataset {
+        variables: new_vars,
+        columns: new_cols,
+        n_rows: final_rows,
+    };
+    Ok((final_rows, matched_left, added_cols))
+}

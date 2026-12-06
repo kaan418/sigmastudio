@@ -1,6 +1,7 @@
 use crate::dataset::Dataset;
 use crate::stats::{mean, round2, round4, sample_var, AnalysisResult, ChartSpec, StatTable};
-use statrs::distribution::{ContinuousCDF, Normal, StudentsT};
+use statrs::distribution::{Continuous, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
+use std::collections::BTreeMap;
 
 pub fn power_analysis(
     test_type: &str,
@@ -80,6 +81,7 @@ pub fn power_analysis(
             result_power
         )),
         reject_h0: Some(result_power >= 0.80),
+        decision_tone: None,
         tables: vec![StatTable {
             caption: "Power Analysis Summary".into(),
             headers: vec!["Test", "Solved For", "Per-Group n", "Total N", "Power (1−β)", "α", "Effect Size (d)"].into_iter().map(String::from).collect(),
@@ -128,13 +130,13 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
     let ooc_i: Vec<usize> = vals
         .iter()
         .enumerate()
-        .filter(|(_, &v)| v > ucl_i || v < lcl_i)
+        .filter(|(_, &v)| v > ucl_i + 1e-12 || v < lcl_i - 1e-12)
         .map(|(i, _)| i + 1)
         .collect();
     let ooc_mr: Vec<usize> = mrs
         .iter()
         .enumerate()
-        .filter(|(_, &v)| v > ucl_mr)
+        .filter(|(_, &v)| v > ucl_mr + 1e-12)
         .map(|(i, _)| i + 2)
         .collect();
 
@@ -157,6 +159,7 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
             "Individuals chart CL = {x_bar:.2} (LCL = {lcl_i:.2}, UCL = {ucl_i:.2}); Moving Range CL = {mr_bar:.2} (UCL = {ucl_mr:.2})."
         )),
         reject_h0: Some(has_ooc),
+        decision_tone: Some(if has_ooc { "danger" } else { "positive" }.into()),
         tables: vec![StatTable {
             caption: "Control Chart Limits (SPC d₂ = 1.128, D₄ = 3.267)".into(),
             headers: vec!["Chart", "Center (CL)", "Lower Limit (LCL)", "Upper Limit (UCL)", "Out-of-Control Count", "Out-of-Control Points"].into_iter().map(String::from).collect(),
@@ -169,12 +172,26 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
             ChartSpec {
                 title: format!("Individuals (I) Chart — {col}"),
                 chart_type: "control_chart".into(),
-                payload: serde_json::json!({ "x": idx_i, "y": vals, "cl": round4(x_bar), "ucl": round4(ucl_i), "lcl": round4(lcl_i) }),
+                payload: serde_json::json!({
+                    "x": idx_i,
+                    "y": vals.iter().map(|&v| round4(v)).collect::<Vec<_>>(),
+                    "cl": round4(x_bar),
+                    "ucl": round4(ucl_i),
+                    "lcl": round4(lcl_i),
+                    "ooc": ooc_i
+                }),
             },
             ChartSpec {
                 title: format!("Moving Range (MR) Chart — {col}"),
                 chart_type: "control_chart".into(),
-                payload: serde_json::json!({ "x": idx_mr, "y": mrs, "cl": round4(mr_bar), "ucl": round4(ucl_mr), "lcl": 0.0 }),
+                payload: serde_json::json!({
+                    "x": idx_mr,
+                    "y": mrs.iter().map(|&v| round4(v)).collect::<Vec<_>>(),
+                    "cl": round4(mr_bar),
+                    "ucl": round4(ucl_mr),
+                    "lcl": 0.0,
+                    "ooc": ooc_mr
+                }),
             },
         ],
         r_code: format!("qcc::qcc(na.omit(data[[\"{col}\"]]), type = \"xbar.one\")"),
@@ -273,6 +290,7 @@ pub fn time_series_analysis(
             "Linear trend analysis over N = {n} periods yielded slope b = {slope:.4} (p = {p_val:.4}, R² = {r2:.3}, MAPE = {mape:.2}%)."
         )),
         reject_h0: Some(p_val < 0.05),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Trend Model & Accuracy Measures".into(),
@@ -316,6 +334,1248 @@ pub fn time_series_analysis(
         }],
         r_code: format!("y <- na.omit(data[[\"{col}\"]]); t <- seq_along(y)\nfit <- lm(y ~ t); summary(fit)\npredict(fit, newdata = data.frame(t = (length(y)+1):(length(y)+{h})))"),
         spss_syntax: format!("CURVEFIT /VARIABLES={col} /MODEL=LINEAR /PREDICT."),
+        save_columns: None,
+    })
+}
+
+/// ASTM E2587 / Minitab SPC control chart constants for subgroup sizes n = 2..=10.
+/// Returns (A2, D3, D4, d2). For n = 2, d2 = 2 / sqrt(pi) = FRAC_2_SQRT_PI.
+fn spc_constants(n: usize) -> Option<(f64, f64, f64, f64)> {
+    match n {
+        2 => Some((1.880, 0.000, 3.267, std::f64::consts::FRAC_2_SQRT_PI)),
+        3 => Some((1.023, 0.000, 2.574, 1.6925687506)),
+        4 => Some((0.729, 0.000, 2.282, 2.0587507460)),
+        5 => Some((0.577, 0.000, 2.114, 2.3259289473)),
+        6 => Some((0.483, 0.000, 2.004, 2.5344127212)),
+        7 => Some((0.419, 0.076, 1.924, 2.7043567512)),
+        8 => Some((0.373, 0.136, 1.864, 2.8472006121)),
+        9 => Some((0.337, 0.184, 1.816, 2.9700263244)),
+        10 => Some((0.308, 0.223, 1.777, 3.0775054617)),
+        _ => None,
+    }
+}
+
+/// Minitab-style Process Capability Analysis (Normal): Cp, Cpk, CPL, CPU, Pp, Ppk, PPL, PPU, Cpm,
+/// Within/Overall SD, Observed & Expected PPM, true AIAG Z.bench, and Capability Histogram.
+pub fn process_capability(
+    ds: &Dataset,
+    col: &str,
+    lsl: Option<f64>,
+    usl: Option<f64>,
+    target: Option<f64>,
+    subgroup_size: usize,
+) -> Result<AnalysisResult, String> {
+    let vals = ds.numeric_values(col)?;
+    if vals.len() < 4 {
+        return Err("Process Capability requires at least 4 numeric observations.".into());
+    }
+    let lsl = lsl.filter(|v| v.is_finite());
+    let usl = usl.filter(|v| v.is_finite());
+    let target = target.filter(|v| v.is_finite());
+    if lsl.is_none() && usl.is_none() {
+        return Err("Provide at least one specification limit (LSL and/or USL).".into());
+    }
+    if let (Some(lo), Some(hi)) = (lsl, usl) {
+        if lo >= hi {
+            return Err("Lower Spec Limit (LSL) must be strictly less than Upper Spec Limit (USL).".into());
+        }
+    }
+
+    let n = vals.len();
+    let x_bar = mean(&vals);
+    let sd_overall = sample_var(&vals).sqrt();
+    if sd_overall <= 1e-15 {
+        return Err("Process has zero variance (constant column); capability indices are undefined.".into());
+    }
+
+    // Within-subgroup SD estimate (Minitab Rbar / d2 for n=2..=10, or Individuals MRbar / d2 for n<=1)
+    let (sd_within, within_method) = if subgroup_size >= 2 {
+        let (_, _, _, d2) = spc_constants(subgroup_size)
+            .ok_or_else(|| "Subgroup size must be between 1 (Individuals) and 10.".to_string())?;
+        let n_groups = n / subgroup_size;
+        let rem = n % subgroup_size;
+        if n_groups < 2 {
+            return Err(format!(
+                "Need at least {} observations for subgroup size {subgroup_size} (at least 2 full subgroups).",
+                subgroup_size * 2
+            ));
+        }
+        let mut ranges = Vec::with_capacity(n_groups);
+        for g in 0..n_groups {
+            let chunk = &vals[g * subgroup_size..(g + 1) * subgroup_size];
+            let mut mn = f64::INFINITY;
+            let mut mx = f64::NEG_INFINITY;
+            for &v in chunk {
+                if v < mn { mn = v; }
+                if v > mx { mx = v; }
+            }
+            ranges.push(mx - mn);
+        }
+        let r_bar = mean(&ranges);
+        let sw = r_bar / d2;
+        if sw <= 1e-15 {
+            return Err("Within-subgroup range is zero; cannot compute within-subgroup capability.".into());
+        }
+        let rem_note = if rem > 0 { format!(", {rem} trailing obs omitted") } else { String::new() };
+        (sw, format!("R̄/d₂ (Subgroup n = {subgroup_size}, k = {n_groups}{rem_note})"))
+    } else {
+        let mrs: Vec<f64> = vals.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+        let mr_bar = mean(&mrs);
+        let sw = mr_bar / std::f64::consts::FRAC_2_SQRT_PI;
+        if sw <= 1e-15 {
+            return Err("Average moving range is zero; cannot compute within-subgroup capability.".into());
+        }
+        (sw, "MR̄/d₂ (Individuals, d₂ = 1.1284)".to_string())
+    };
+
+    let cp = match (lsl, usl) {
+        (Some(lo), Some(hi)) => Some((hi - lo) / (6.0 * sd_within)),
+        _ => None,
+    };
+    let cpl = lsl.map(|lo| (x_bar - lo) / (3.0 * sd_within));
+    let cpu = usl.map(|hi| (hi - x_bar) / (3.0 * sd_within));
+    let cpk = match (cpl, cpu) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+
+    let pp = match (lsl, usl) {
+        (Some(lo), Some(hi)) => Some((hi - lo) / (6.0 * sd_overall)),
+        _ => None,
+    };
+    let ppl = lsl.map(|lo| (x_bar - lo) / (3.0 * sd_overall));
+    let ppu = usl.map(|hi| (hi - x_bar) / (3.0 * sd_overall));
+    let ppk = match (ppl, ppu) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+
+    let cpm = match (lsl, usl, target) {
+        (Some(lo), Some(hi), Some(t)) => {
+            let denom = 6.0 * (sd_overall * sd_overall + (x_bar - t).powi(2)).sqrt();
+            if denom > 1e-15 { Some((hi - lo) / denom) } else { None }
+        }
+        _ => None,
+    };
+
+    // Observed & Expected PPM out of specification
+    let obs_below = lsl.map(|lo| vals.iter().filter(|&&v| v < lo).count()).unwrap_or(0);
+    let obs_above = usl.map(|hi| vals.iter().filter(|&&v| v > hi).count()).unwrap_or(0);
+    let obs_total = obs_below + obs_above;
+    let obs_ppm_below = obs_below as f64 / n as f64 * 1_000_000.0;
+    let obs_ppm_above = obs_above as f64 / n as f64 * 1_000_000.0;
+    let obs_ppm_total = obs_total as f64 / n as f64 * 1_000_000.0;
+
+    let norm_w = Normal::new(x_bar, sd_within)
+        .map_err(|e| format!("Within Normal model error: {e}"))?;
+    let norm_o = Normal::new(x_bar, sd_overall)
+        .map_err(|e| format!("Overall Normal model error: {e}"))?;
+
+    let p_w_below = lsl.map(|lo| norm_w.cdf(lo)).unwrap_or(0.0);
+    let p_w_above = usl.map(|hi| norm_w.sf(hi)).unwrap_or(0.0);
+    let p_w_total = (p_w_below + p_w_above).clamp(1e-300, 1.0 - 1e-15);
+    let exp_w_below = p_w_below * 1_000_000.0;
+    let exp_w_above = p_w_above * 1_000_000.0;
+    let exp_w_total = (p_w_below + p_w_above) * 1_000_000.0;
+
+    let p_o_below = lsl.map(|lo| norm_o.cdf(lo)).unwrap_or(0.0);
+    let p_o_above = usl.map(|hi| norm_o.sf(hi)).unwrap_or(0.0);
+    let p_o_total = (p_o_below + p_o_above).clamp(1e-300, 1.0 - 1e-15);
+    let exp_o_below = p_o_below * 1_000_000.0;
+    let exp_o_above = p_o_above * 1_000_000.0;
+    let exp_o_total = (p_o_below + p_o_above) * 1_000_000.0;
+
+    let cpk_val = cpk.unwrap_or(0.0);
+    let ppk_val = ppk.unwrap_or(0.0);
+    // True AIAG / Minitab Z.bench = -Phi^-1(P_total) (avoids upper-tail cancellation beyond 7σ)
+    let std_norm = Normal::standard();
+    let z_bench_within = -std_norm.inverse_cdf(p_w_total);
+    let z_bench_overall = -std_norm.inverse_cdf(p_o_total);
+    let rating = if cpk_val >= 1.67 {
+        "Highly Capable (Cpk ≥ 1.67)"
+    } else if cpk_val >= 1.33 {
+        "Capable (Cpk ≥ 1.33)"
+    } else if cpk_val >= 1.00 {
+        "Marginally Capable (1.00 ≤ Cpk < 1.33)"
+    } else {
+        "Not Capable (Cpk < 1.00)"
+    };
+
+    // Build Capability Histogram + Overall & Within Normal Curves
+    let mut data_min = f64::INFINITY;
+    let mut data_max = f64::NEG_INFINITY;
+    for &v in &vals {
+        if v < data_min { data_min = v; }
+        if v > data_max { data_max = v; }
+    }
+    let mut plot_min = data_min.min(x_bar - 3.5 * sd_overall);
+    let mut plot_max = data_max.max(x_bar + 3.5 * sd_overall);
+    if let Some(lo) = lsl { plot_min = plot_min.min(lo - 0.5 * sd_overall); }
+    if let Some(hi) = usl { plot_max = plot_max.max(hi + 0.5 * sd_overall); }
+
+    let n_bins = (n as f64).sqrt().ceil().clamp(8.0, 18.0) as usize;
+    let hist_span = (data_max - data_min).max(1e-9);
+    let bin_w = hist_span / n_bins as f64;
+    let mut bin_counts = vec![0usize; n_bins];
+    for &v in &vals {
+        let bi = (((v - data_min) / bin_w).floor() as isize).clamp(0, (n_bins - 1) as isize) as usize;
+        bin_counts[bi] += 1;
+    }
+    let bars: Vec<[f64; 2]> = bin_counts
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| [round4(data_min + (i as f64 + 0.5) * bin_w), c as f64])
+        .collect();
+
+    // Combine dense peak sampling around x_bar ± 4σ with full-range grid so distant spec limits never flatten the bell curve
+    let mut grid_x: Vec<f64> = Vec::with_capacity(140);
+    for i in 0..60 {
+        grid_x.push(plot_min + (plot_max - plot_min) * (i as f64 / 59.0));
+    }
+    let peak_lo = (x_bar - 4.0 * sd_overall).max(plot_min);
+    let peak_hi = (x_bar + 4.0 * sd_overall).min(plot_max);
+    for i in 0..80 {
+        grid_x.push(peak_lo + (peak_hi - peak_lo) * (i as f64 / 79.0));
+    }
+    grid_x.sort_by(|a, b| a.total_cmp(b));
+    grid_x.dedup_by(|a, b| (*a - *b).abs() < (plot_max - plot_min) * 1e-6);
+
+    let scale_factor = n as f64 * bin_w;
+    let mut overall_curve = Vec::with_capacity(grid_x.len());
+    let mut within_curve = Vec::with_capacity(grid_x.len());
+    for x in grid_x {
+        overall_curve.push([round4(x), round4(norm_o.pdf(x) * scale_factor)]);
+        within_curve.push([round4(x), round4(norm_w.pdf(x) * scale_factor)]);
+    }
+
+    let opt_json = |v: Option<f64>| match v {
+        Some(x) => serde_json::json!(round4(x)),
+        None => serde_json::json!("—"),
+    };
+
+    let lsl_r = lsl.map(|v| format!("{v}")).unwrap_or_else(|| "NA".into());
+    let usl_r = usl.map(|v| format!("{v}")).unwrap_or_else(|| "NA".into());
+    let r_target = target.map(|t| format!(", target = {t}")).unwrap_or_default();
+    let r_code = if subgroup_size >= 2 {
+        format!(
+            "x <- na.omit(data[[\"{col}\"]]); m <- matrix(x[1:(floor(length(x)/{subgroup_size})*{subgroup_size})], ncol = {subgroup_size}, byrow = TRUE)\nq <- qcc::qcc(m, type = \"xbar\", plot = FALSE)\nqcc::process.capability(q, spec.limits = c({lsl_r}, {usl_r}){r_target})"
+        )
+    } else {
+        format!(
+            "q <- qcc::qcc(na.omit(data[[\"{col}\"]]), type = \"xbar.one\", plot = FALSE)\nqcc::process.capability(q, spec.limits = c({lsl_r}, {usl_r}){r_target})"
+        )
+    };
+    let mut minitab_parts = vec![format!("* Minitab equivalent: CAPA '{col}' {}", subgroup_size.max(1))];
+    if let Some(lo) = lsl { minitab_parts.push(format!("LSPEC {lo}")); }
+    if let Some(hi) = usl { minitab_parts.push(format!("USPEC {hi}")); }
+    if let Some(t) = target { minitab_parts.push(format!("TARGET {t}")); }
+    let spss_syntax = format!("{}.", minitab_parts.join("; "));
+
+    Ok(AnalysisResult {
+        title: format!("Process Capability Analysis — {col}"),
+        decision: format!(
+            "{rating} — Cpk = {cpk_val:.3}, Ppk = {ppk_val:.3} (Z.bench within = {z_bench_within:.2}, overall = {z_bench_overall:.2}; Expected Overall PPM = {exp_o_total:.1})."
+        ),
+        apa: Some(format!(
+            "Process capability for {col} (N = {n}, M = {x_bar:.4}, SD_overall = {sd_overall:.4}, SD_within = {sd_within:.4}) yielded Cpk = {cpk_val:.3} and Ppk = {ppk_val:.3} ({rating}; Z.bench within = {z_bench_within:.2}), with expected overall out-of-specification rate of {exp_o_total:.1} PPM."
+        )),
+        reject_h0: Some(cpk_val >= 1.33),
+        decision_tone: Some(
+            if cpk_val >= 1.33 {
+                "positive"
+            } else if cpk_val >= 1.0 {
+                "warning"
+            } else {
+                "danger"
+            }
+            .into(),
+        ),
+        tables: vec![
+            StatTable {
+                caption: "Process Data & Specification Summary".into(),
+                headers: vec!["Metric", "Value"].into_iter().map(String::from).collect(),
+                rows: vec![
+                    vec![serde_json::json!("Sample Size (N)"), serde_json::json!(n)],
+                    vec![serde_json::json!("Sample Mean (x̄)"), serde_json::json!(round4(x_bar))],
+                    vec![serde_json::json!("StDev (Overall)"), serde_json::json!(round4(sd_overall))],
+                    vec![serde_json::json!("StDev (Within)"), serde_json::json!(round4(sd_within))],
+                    vec![serde_json::json!("Within Estimation"), serde_json::json!(within_method)],
+                    vec![serde_json::json!("Lower Spec (LSL)"), opt_json(lsl)],
+                    vec![serde_json::json!("Target (T)"), opt_json(target)],
+                    vec![serde_json::json!("Upper Spec (USL)"), opt_json(usl)],
+                ],
+            },
+            StatTable {
+                caption: "Capability Indices (Potential Within vs. Overall Performance)".into(),
+                headers: vec!["Potential (Within)", "Value", "Overall (Performance)", "Value"].into_iter().map(String::from).collect(),
+                rows: vec![
+                    vec![serde_json::json!("Cp"), opt_json(cp), serde_json::json!("Pp"), opt_json(pp)],
+                    vec![serde_json::json!("CPL"), opt_json(cpl), serde_json::json!("PPL"), opt_json(ppl)],
+                    vec![serde_json::json!("CPU"), opt_json(cpu), serde_json::json!("PPU"), opt_json(ppu)],
+                    vec![serde_json::json!("Cpk"), opt_json(cpk), serde_json::json!("Ppk"), opt_json(ppk)],
+                    vec![serde_json::json!("Z.bench (Within)"), serde_json::json!(round2(z_bench_within)), serde_json::json!("Z.bench (Overall)"), serde_json::json!(round2(z_bench_overall))],
+                    vec![serde_json::json!("3·Cpk Approximation"), serde_json::json!(round2(3.0 * cpk_val)), serde_json::json!("Cpm (Target)"), opt_json(cpm)],
+                ],
+            },
+            StatTable {
+                caption: "Out-of-Specification Performance (PPM & %)".into(),
+                headers: vec!["Category", "Observed PPM", "Expected Within PPM", "Expected Overall PPM"].into_iter().map(String::from).collect(),
+                rows: vec![
+                    vec![serde_json::json!("Below LSL (< LSL)"), serde_json::json!(round2(obs_ppm_below)), serde_json::json!(round2(exp_w_below)), serde_json::json!(round2(exp_o_below))],
+                    vec![serde_json::json!("Above USL (> USL)"), serde_json::json!(round2(obs_ppm_above)), serde_json::json!(round2(exp_w_above)), serde_json::json!(round2(exp_o_above))],
+                    vec![serde_json::json!("Total Out of Spec"), serde_json::json!(round2(obs_ppm_total)), serde_json::json!(round2(exp_w_total)), serde_json::json!(round2(exp_o_total))],
+                    vec![serde_json::json!("Total Out of Spec (%)"), serde_json::json!(round4(obs_ppm_total / 10000.0)), serde_json::json!(round4(exp_w_total / 10000.0)), serde_json::json!(round4(exp_o_total / 10000.0))],
+                ],
+            },
+        ],
+        charts: vec![ChartSpec {
+            title: format!("Process Capability Report — {col} (Cpk = {cpk_val:.2}, Ppk = {ppk_val:.2})"),
+            chart_type: "capability".into(),
+            payload: serde_json::json!({
+                "bars": bars,
+                "overall": overall_curve,
+                "within": within_curve,
+                "lsl": lsl,
+                "usl": usl,
+                "target": target,
+                "mean": round4(x_bar),
+                "x_name": col
+            }),
+        }],
+        r_code,
+        spss_syntax,
+        save_columns: None,
+    })
+}
+
+/// Minitab-style Xbar-R Subgroup Control Chart (ASTM E2587 constants A2, D3, D4, d2 for n = 2..=10).
+pub fn xbar_r_control_chart(
+    ds: &Dataset,
+    col: &str,
+    subgroup_size: usize,
+) -> Result<AnalysisResult, String> {
+    let (a2, d3, d4, d2) = spc_constants(subgroup_size)
+        .ok_or_else(|| "Xbar-R Control Chart requires subgroup size n between 2 and 10.".to_string())?;
+    let vals = ds.numeric_values(col)?;
+    let n_groups = vals.len() / subgroup_size;
+    let rem = vals.len() % subgroup_size;
+    if n_groups < 2 {
+        return Err(format!(
+            "Xbar-R requires at least {} observations (2 full subgroups of size {subgroup_size}).",
+            subgroup_size * 2
+        ));
+    }
+
+    let mut xbars = Vec::with_capacity(n_groups);
+    let mut ranges = Vec::with_capacity(n_groups);
+    for g in 0..n_groups {
+        let chunk = &vals[g * subgroup_size..(g + 1) * subgroup_size];
+        xbars.push(mean(chunk));
+        let mut mn = f64::INFINITY;
+        let mut mx = f64::NEG_INFINITY;
+        for &v in chunk {
+            if v < mn { mn = v; }
+            if v > mx { mx = v; }
+        }
+        ranges.push(mx - mn);
+    }
+
+    let x_dbar = mean(&xbars);
+    let r_bar = mean(&ranges);
+    let sigma_w = r_bar / d2;
+
+    let ucl_x = x_dbar + a2 * r_bar;
+    let lcl_x = x_dbar - a2 * r_bar;
+    let ucl_r = d4 * r_bar;
+    let lcl_r = d3 * r_bar;
+
+    let ooc_x: Vec<usize> = xbars
+        .iter()
+        .enumerate()
+        .filter(|(_, &v)| v > ucl_x + 1e-12 || v < lcl_x - 1e-12)
+        .map(|(i, _)| i + 1)
+        .collect();
+    let ooc_r: Vec<usize> = ranges
+        .iter()
+        .enumerate()
+        .filter(|(_, &v)| v > ucl_r + 1e-12 || v < lcl_r - 1e-12)
+        .map(|(i, _)| i + 1)
+        .collect();
+
+    let has_ooc = !ooc_x.is_empty() || !ooc_r.is_empty();
+    let fmt_pts = |pts: &[usize]| -> String {
+        if pts.is_empty() { "None".into() } else { format!("{pts:?}") }
+    };
+    let idx: Vec<usize> = (1..=n_groups).collect();
+    let xbars_r: Vec<f64> = xbars.iter().map(|&v| round4(v)).collect();
+    let ranges_r: Vec<f64> = ranges.iter().map(|&v| round4(v)).collect();
+    let rem_note = if rem > 0 {
+        format!("; {rem} trailing obs omitted")
+    } else {
+        String::new()
+    };
+
+    Ok(AnalysisResult {
+        title: format!("Xbar-R Control Chart — {col} (n = {subgroup_size})"),
+        decision: if has_ooc {
+            format!(
+                "Out-of-control signal detected across {n_groups} subgroups (n = {subgroup_size}{rem_note}) — Xbar: {}, R: {}.",
+                fmt_pts(&ooc_x),
+                fmt_pts(&ooc_r)
+            )
+        } else {
+            format!(
+                "Process is in statistical control across {n_groups} subgroups (n = {subgroup_size}{rem_note}; 0 points outside 3σ limits)."
+            )
+        },
+        apa: Some(format!(
+            "Xbar-R chart ({n_groups} subgroups of size n = {subgroup_size}) showed X̄̄ = {x_dbar:.4} (LCL = {lcl_x:.4}, UCL = {ucl_x:.4}), R̄ = {r_bar:.4} (LCL = {lcl_r:.4}, UCL = {ucl_r:.4}), and σ̂_within = {sigma_w:.4}."
+        )),
+        reject_h0: Some(has_ooc),
+        decision_tone: Some(if has_ooc { "danger" } else { "positive" }.into()),
+        tables: vec![StatTable {
+            caption: format!("Xbar-R Limits (n = {subgroup_size}: A₂ = {a2:.3}, D₃ = {d3:.3}, D₄ = {d4:.3}, d₂ = {d2:.4}{rem_note})"),
+            headers: vec!["Chart", "Subgroups (k)", "Center (CL)", "Lower Limit (LCL)", "Upper Limit (UCL)", "OOC Count", "OOC Subgroups"].into_iter().map(String::from).collect(),
+            rows: vec![
+                vec![serde_json::json!("X-bar (Mean)"), serde_json::json!(n_groups), serde_json::json!(round4(x_dbar)), serde_json::json!(round4(lcl_x)), serde_json::json!(round4(ucl_x)), serde_json::json!(ooc_x.len()), serde_json::json!(fmt_pts(&ooc_x))],
+                vec![serde_json::json!("Range (R)"), serde_json::json!(n_groups), serde_json::json!(round4(r_bar)), serde_json::json!(round4(lcl_r)), serde_json::json!(round4(ucl_r)), serde_json::json!(ooc_r.len()), serde_json::json!(fmt_pts(&ooc_r))],
+            ],
+        }],
+        charts: vec![
+            ChartSpec {
+                title: format!("X-bar Chart — {col} (n = {subgroup_size})"),
+                chart_type: "control_chart".into(),
+                payload: serde_json::json!({ "x": idx, "y": xbars_r, "cl": round4(x_dbar), "ucl": round4(ucl_x), "lcl": round4(lcl_x), "ooc": ooc_x }),
+            },
+            ChartSpec {
+                title: format!("Range (R) Chart — {col} (n = {subgroup_size})"),
+                chart_type: "control_chart".into(),
+                payload: serde_json::json!({ "x": idx, "y": ranges_r, "cl": round4(r_bar), "ucl": round4(ucl_r), "lcl": round4(lcl_r), "ooc": ooc_r }),
+            },
+        ],
+        r_code: format!("x <- na.omit(data[[\"{col}\"]]); m <- matrix(x[1:(floor(length(x)/{subgroup_size})*{subgroup_size})], ncol = {subgroup_size}, byrow = TRUE)\nqcc::qcc(m, type = \"xbar\"); qcc::qcc(m, type = \"R\")"),
+        spss_syntax: format!("* Minitab equivalent: XBARCHART '{col}' {subgroup_size}; RCHART '{col}' {subgroup_size}.\n* SPSS (requires subgroup index variable): SPCHART /XR={col} BY Subgroup."),
+        save_columns: None,
+    })
+}
+
+fn collect_attribute_pairs(
+    ds: &Dataset,
+    count_col: &str,
+    size_col: Option<&str>,
+    const_size: Option<f64>,
+    require_le_size: bool,
+) -> Result<(Vec<f64>, Vec<f64>), String> {
+    let ci = ds
+        .col_index(count_col)
+        .ok_or_else(|| format!("Column not found: {count_col}"))?;
+    let si = match size_col.filter(|s| !s.trim().is_empty()) {
+        Some(sc) => Some(ds.col_index(sc).ok_or_else(|| format!("Size column not found: {sc}"))?),
+        None => None,
+    };
+    let fixed_n = match (si, const_size) {
+        (Some(_), _) => None,
+        (None, Some(n)) if n.is_finite() && n > 0.0 => Some(n),
+        (None, _) => {
+            return Err("Specify either a Subgroup Size column or a positive constant size (> 0).".into());
+        }
+    };
+
+    let mut counts = Vec::new();
+    let mut sizes = Vec::new();
+    for r in 0..ds.n_rows {
+        let Some(c) = ds.valid_numeric_at(ci, r) else {
+            continue;
+        };
+        let n = match (si, fixed_n) {
+            (Some(s_idx), _) => match ds.valid_numeric_at(s_idx, r) {
+                Some(v) => v,
+                None => continue,
+            },
+            (None, Some(v)) => v,
+            _ => continue,
+        };
+        if c < 0.0 {
+            return Err(format!("Defect/defective count cannot be negative (row {} = {c}).", r + 1));
+        }
+        if n <= 0.0 {
+            return Err(format!("Subgroup size must be > 0 (row {} = {n}).", r + 1));
+        }
+        if require_le_size && c > n + 1e-9 {
+            return Err(format!(
+                "Defective count ({c}) cannot exceed subgroup size ({n}) at row {}.",
+                r + 1
+            ));
+        }
+        counts.push(c);
+        sizes.push(n);
+    }
+    if counts.len() < 2 {
+        return Err("Attribute control chart requires at least 2 valid subgroups.".into());
+    }
+    Ok((counts, sizes))
+}
+
+fn detect_run9(vals: &[f64], cl: f64) -> Vec<usize> {
+    let mut signals = Vec::new();
+    let mut above = 0usize;
+    let mut below = 0usize;
+    for (i, &v) in vals.iter().enumerate() {
+        if v > cl + 1e-12 {
+            above += 1;
+            below = 0;
+        } else if v < cl - 1e-12 {
+            below += 1;
+            above = 0;
+        } else {
+            above = 0;
+            below = 0;
+        }
+        if above >= 9 || below >= 9 {
+            signals.push(i + 1);
+        }
+    }
+    signals
+}
+
+/// Minitab/AIAG p-Chart (Proportion Defective) supporting constant or variable subgroup sizes.
+pub fn p_chart(
+    ds: &Dataset,
+    defectives_col: &str,
+    size_col: Option<&str>,
+    const_size: Option<f64>,
+) -> Result<AnalysisResult, String> {
+    let (d_vals, n_vals) = collect_attribute_pairs(ds, defectives_col, size_col, const_size, true)?;
+    let k = d_vals.len();
+    let total_d: f64 = d_vals.iter().sum();
+    let total_n: f64 = n_vals.iter().sum();
+    let p_bar = (total_d / total_n).clamp(0.0, 1.0);
+
+    let mut raw_props = Vec::with_capacity(k);
+    let mut props = Vec::with_capacity(k);
+    let mut ucls = Vec::with_capacity(k);
+    let mut lcls = Vec::with_capacity(k);
+    let mut ooc_pts = Vec::new();
+
+    for i in 0..k {
+        let pi = d_vals[i] / n_vals[i];
+        let se = (p_bar * (1.0 - p_bar) / n_vals[i]).max(0.0).sqrt();
+        let ucl = (p_bar + 3.0 * se).min(1.0);
+        let lcl = (p_bar - 3.0 * se).max(0.0);
+        if pi > ucl + 1e-12 || pi < lcl - 1e-12 {
+            ooc_pts.push(i + 1);
+        }
+        raw_props.push(pi);
+        props.push(round4(pi));
+        ucls.push(round4(ucl));
+        lcls.push(round4(lcl));
+    }
+
+    let run9 = detect_run9(&raw_props, p_bar);
+    let has_ooc = !ooc_pts.is_empty();
+    let has_signal = has_ooc || !run9.is_empty();
+    let variable_n = n_vals.iter().any(|&v| (v - n_vals[0]).abs() > 1e-9);
+    let n_min = n_vals.iter().copied().fold(f64::INFINITY, f64::min);
+    let n_max = n_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let ucl_min = ucls.iter().copied().fold(f64::INFINITY, f64::min);
+    let ucl_max = ucls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let lcl_min = lcls.iter().copied().fold(f64::INFINITY, f64::min);
+    let lcl_max = lcls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+
+    let fmt_range = |lo: f64, hi: f64| -> String {
+        if (hi - lo).abs() < 1e-6 {
+            format!("{lo:.4}")
+        } else {
+            format!("{lo:.4} – {hi:.4} (variable)")
+        }
+    };
+    let ooc_str = if ooc_pts.is_empty() {
+        "None".to_string()
+    } else {
+        format!("{ooc_pts:?}")
+    };
+    let run_note = if run9.is_empty() {
+        String::new()
+    } else {
+        format!(" Nelson Rule 2 (9+ points on one side of p̄) at subgroup(s) {run9:?}.")
+    };
+
+    let idx: Vec<usize> = (1..=k).collect();
+    let r_code = match size_col.filter(|s| !s.trim().is_empty()) {
+        Some(sc) => format!(
+            "cc <- complete.cases(data[[\"{defectives_col}\"]], data[[\"{sc}\"]])\nqcc::qcc(data[[\"{defectives_col}\"]][cc], sizes = data[[\"{sc}\"]][cc], type = \"p\")"
+        ),
+        None => format!(
+            "d <- na.omit(data[[\"{defectives_col}\"]])\nqcc::qcc(d, sizes = rep({}, length(d)), type = \"p\")",
+            const_size.unwrap_or(100.0)
+        ),
+    };
+    let minitab_size = match size_col.filter(|s| !s.trim().is_empty()) {
+        Some(sc) => format!("'{sc}'"),
+        None => format!("{}", const_size.unwrap_or(100.0)),
+    };
+
+    Ok(AnalysisResult {
+        title: format!("p-Chart (Proportion Defective) — {defectives_col}"),
+        decision: if has_ooc {
+            format!(
+                "Out-of-control signal: {} subgroup(s) outside 3σ limits ({ooc_str}; p̄ = {p_bar:.4}).{run_note}",
+                ooc_pts.len()
+            )
+        } else if !run9.is_empty() {
+            format!(
+                "Special-cause run detected (0 points outside 3σ limits, p̄ = {p_bar:.4}).{run_note}"
+            )
+        } else {
+            format!(
+                "Proportion defective is in statistical control across {k} subgroups (p̄ = {p_bar:.4}, 0 points outside 3σ limits)."
+            )
+        },
+        apa: Some(format!(
+            "A p-chart across {k} subgroups (total inspected N = {total_n:.0}, total defectives = {total_d:.0}) showed an average proportion defective of p̄ = {p_bar:.4} ({:.2}%), with {} out-of-control subgroup(s).",
+            p_bar * 100.0,
+            ooc_pts.len()
+        )),
+        reject_h0: Some(has_signal),
+        decision_tone: Some(
+            if has_ooc {
+                "danger"
+            } else if !run9.is_empty() {
+                "warning"
+            } else {
+                "positive"
+            }
+            .into(),
+        ),
+        tables: vec![StatTable {
+            caption: "p-Chart Summary".into(),
+            headers: vec!["Metric", "Value"].into_iter().map(String::from).collect(),
+            rows: vec![
+                vec![serde_json::json!("Subgroups (k)"), serde_json::json!(k)],
+                vec![serde_json::json!("Subgroup Size (n)"), serde_json::json!(if variable_n { format!("{n_min:.0} – {n_max:.0} (variable)") } else { format!("{n_min:.0} (constant)") })],
+                vec![serde_json::json!("Total Defectives (ΣD)"), serde_json::json!(round2(total_d))],
+                vec![serde_json::json!("Total Inspected (Σn)"), serde_json::json!(round2(total_n))],
+                vec![serde_json::json!("Center Line (p̄)"), serde_json::json!(round4(p_bar))],
+                vec![serde_json::json!("Lower Control Limit (LCL)"), serde_json::json!(fmt_range(lcl_min, lcl_max))],
+                vec![serde_json::json!("Upper Control Limit (UCL)"), serde_json::json!(fmt_range(ucl_min, ucl_max))],
+                vec![serde_json::json!("Out-of-Control Points (Test 1)"), serde_json::json!(format!("{} ({ooc_str})", ooc_pts.len()))],
+            ],
+        }],
+        charts: vec![ChartSpec {
+            title: format!("p-Chart — {defectives_col} (p̄ = {p_bar:.4})"),
+            chart_type: "var_control_chart".into(),
+            payload: serde_json::json!({
+                "x": idx,
+                "y": props,
+                "cl": round4(p_bar),
+                "ucls": ucls,
+                "lcls": lcls,
+                "y_name": "Proportion (p)"
+            }),
+        }],
+        r_code,
+        spss_syntax: format!("* Minitab equivalent: PCHART '{defectives_col}' {minitab_size}."),
+        save_columns: None,
+    })
+}
+
+/// Minitab/AIAG u-Chart (Defects per Unit) supporting constant or variable inspection unit sizes.
+pub fn u_chart(
+    ds: &Dataset,
+    defects_col: &str,
+    size_col: Option<&str>,
+    const_size: Option<f64>,
+) -> Result<AnalysisResult, String> {
+    let (c_vals, n_vals) = collect_attribute_pairs(ds, defects_col, size_col, const_size, false)?;
+    let k = c_vals.len();
+    let total_c: f64 = c_vals.iter().sum();
+    let total_n: f64 = n_vals.iter().sum();
+    let u_bar = (total_c / total_n).max(0.0);
+
+    let mut raw_us = Vec::with_capacity(k);
+    let mut us = Vec::with_capacity(k);
+    let mut ucls = Vec::with_capacity(k);
+    let mut lcls = Vec::with_capacity(k);
+    let mut ooc_pts = Vec::new();
+
+    for i in 0..k {
+        let ui = c_vals[i] / n_vals[i];
+        let se = (u_bar / n_vals[i]).max(0.0).sqrt();
+        let ucl = u_bar + 3.0 * se;
+        let lcl = (u_bar - 3.0 * se).max(0.0);
+        if ui > ucl + 1e-12 || ui < lcl - 1e-12 {
+            ooc_pts.push(i + 1);
+        }
+        raw_us.push(ui);
+        us.push(round4(ui));
+        ucls.push(round4(ucl));
+        lcls.push(round4(lcl));
+    }
+
+    let run9 = detect_run9(&raw_us, u_bar);
+    let has_ooc = !ooc_pts.is_empty();
+    let has_signal = has_ooc || !run9.is_empty();
+    let variable_n = n_vals.iter().any(|&v| (v - n_vals[0]).abs() > 1e-9);
+    let n_min = n_vals.iter().copied().fold(f64::INFINITY, f64::min);
+    let n_max = n_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let ucl_min = ucls.iter().copied().fold(f64::INFINITY, f64::min);
+    let ucl_max = ucls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let lcl_min = lcls.iter().copied().fold(f64::INFINITY, f64::min);
+    let lcl_max = lcls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+
+    let fmt_range = |lo: f64, hi: f64| -> String {
+        if (hi - lo).abs() < 1e-6 {
+            format!("{lo:.4}")
+        } else {
+            format!("{lo:.4} – {hi:.4} (variable)")
+        }
+    };
+    let ooc_str = if ooc_pts.is_empty() {
+        "None".to_string()
+    } else {
+        format!("{ooc_pts:?}")
+    };
+    let run_note = if run9.is_empty() {
+        String::new()
+    } else {
+        format!(" Nelson Rule 2 (9+ points on one side of ū) at subgroup(s) {run9:?}.")
+    };
+
+    let idx: Vec<usize> = (1..=k).collect();
+    let r_code = match size_col.filter(|s| !s.trim().is_empty()) {
+        Some(sc) => format!(
+            "cc <- complete.cases(data[[\"{defects_col}\"]], data[[\"{sc}\"]])\nqcc::qcc(data[[\"{defects_col}\"]][cc], sizes = data[[\"{sc}\"]][cc], type = \"u\")"
+        ),
+        None => format!(
+            "c_def <- na.omit(data[[\"{defects_col}\"]])\nqcc::qcc(c_def, sizes = rep({}, length(c_def)), type = \"u\")",
+            const_size.unwrap_or(1.0)
+        ),
+    };
+    let minitab_size = match size_col.filter(|s| !s.trim().is_empty()) {
+        Some(sc) => format!("'{sc}'"),
+        None => format!("{}", const_size.unwrap_or(1.0)),
+    };
+
+    Ok(AnalysisResult {
+        title: format!("u-Chart (Defects per Unit) — {defects_col}"),
+        decision: if has_ooc {
+            format!(
+                "Out-of-control signal: {} subgroup(s) outside 3σ limits ({ooc_str}; ū = {u_bar:.4} defects/unit).{run_note}",
+                ooc_pts.len()
+            )
+        } else if !run9.is_empty() {
+            format!(
+                "Special-cause run detected (0 points outside 3σ limits, ū = {u_bar:.4} defects/unit).{run_note}"
+            )
+        } else {
+            format!(
+                "Defect rate is in statistical control across {k} subgroups (ū = {u_bar:.4} defects/unit, 0 points outside 3σ limits)."
+            )
+        },
+        apa: Some(format!(
+            "A u-chart across {k} subgroups (total units = {total_n:.2}, total defects = {total_c:.0}) showed an average defect rate of ū = {u_bar:.4} defects per unit, with {} out-of-control subgroup(s).",
+            ooc_pts.len()
+        )),
+        reject_h0: Some(has_signal),
+        decision_tone: Some(
+            if has_ooc {
+                "danger"
+            } else if !run9.is_empty() {
+                "warning"
+            } else {
+                "positive"
+            }
+            .into(),
+        ),
+        tables: vec![StatTable {
+            caption: "u-Chart Summary".into(),
+            headers: vec!["Metric", "Value"].into_iter().map(String::from).collect(),
+            rows: vec![
+                vec![serde_json::json!("Subgroups (k)"), serde_json::json!(k)],
+                vec![serde_json::json!("Sample Units (n)"), serde_json::json!(if variable_n { format!("{n_min:.2} – {n_max:.2} (variable)") } else { format!("{n_min:.2} (constant)") })],
+                vec![serde_json::json!("Total Defects (ΣC)"), serde_json::json!(round2(total_c))],
+                vec![serde_json::json!("Total Units (Σn)"), serde_json::json!(round2(total_n))],
+                vec![serde_json::json!("Center Line (ū)"), serde_json::json!(round4(u_bar))],
+                vec![serde_json::json!("Lower Control Limit (LCL)"), serde_json::json!(fmt_range(lcl_min, lcl_max))],
+                vec![serde_json::json!("Upper Control Limit (UCL)"), serde_json::json!(fmt_range(ucl_min, ucl_max))],
+                vec![serde_json::json!("Out-of-Control Points (Test 1)"), serde_json::json!(format!("{} ({ooc_str})", ooc_pts.len()))],
+            ],
+        }],
+        charts: vec![ChartSpec {
+            title: format!("u-Chart — {defects_col} (ū = {u_bar:.4})"),
+            chart_type: "var_control_chart".into(),
+            payload: serde_json::json!({
+                "x": idx,
+                "y": us,
+                "cl": round4(u_bar),
+                "ucls": ucls,
+                "lcls": lcls,
+                "y_name": "Defects per Unit (u)"
+            }),
+        }],
+        r_code,
+        spss_syntax: format!("* Minitab equivalent: UCHART '{defects_col}' {minitab_size}."),
+        save_columns: None,
+    })
+}
+
+/// AIAG MSA 4th Edition / Minitab Crossed Gage R&R Study (Two-Way Random-Effects ANOVA Method).
+/// Automatically pools Part × Operator interaction into Repeatability when p > 0.25 (AIAG standard).
+pub fn gage_rr_crossed(
+    ds: &Dataset,
+    part_col: &str,
+    operator_col: &str,
+    meas_col: &str,
+    tolerance: Option<f64>,
+) -> Result<AnalysisResult, String> {
+    if part_col == operator_col || part_col == meas_col || operator_col == meas_col {
+        return Err("Part, Operator, and Measurement must be three distinct columns.".into());
+    }
+    if let Some(tol) = tolerance {
+        if !(tol.is_finite() && tol > 0.0) {
+            return Err("Process tolerance (USL - LSL) must be a positive number.".into());
+        }
+    }
+
+    let pi = ds
+        .col_index(part_col)
+        .ok_or_else(|| format!("Part column not found: {part_col}"))?;
+    let oi = ds
+        .col_index(operator_col)
+        .ok_or_else(|| format!("Operator column not found: {operator_col}"))?;
+    let mi = ds
+        .col_index(meas_col)
+        .ok_or_else(|| format!("Measurement column not found: {meas_col}"))?;
+
+    let mut cells: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
+    let mut parts_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut ops_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    for r in 0..ds.n_rows {
+        let Some(mv) = ds.valid_numeric_at(mi, r) else {
+            continue;
+        };
+        let p_raw = ds.columns[pi].raw_string(r).trim().to_string();
+        let o_raw = ds.columns[oi].raw_string(r).trim().to_string();
+        if p_raw.is_empty()
+            || o_raw.is_empty()
+            || ds.variables[pi].is_missing_code(&p_raw)
+            || ds.variables[oi].is_missing_code(&o_raw)
+        {
+            continue;
+        }
+        let p_lbl = ds.variables[pi]
+            .format_label(&p_raw)
+            .map(String::from)
+            .unwrap_or(p_raw);
+        let o_lbl = ds.variables[oi]
+            .format_label(&o_raw)
+            .map(String::from)
+            .unwrap_or(o_raw);
+        parts_set.insert(p_lbl.clone());
+        ops_set.insert(o_lbl.clone());
+        cells.entry((p_lbl, o_lbl)).or_default().push(mv);
+    }
+
+    let parts: Vec<String> = parts_set.into_iter().collect();
+    let ops: Vec<String> = ops_set.into_iter().collect();
+    let a = parts.len();
+    let b = ops.len();
+    if a < 2 || b < 2 {
+        return Err(format!(
+            "Crossed Gage R&R requires at least 2 Parts and 2 Operators (found {a} part(s), {b} operator(s))."
+        ));
+    }
+
+    // Verify balanced crossed design (every Part x Operator has equal replicate count n >= 2)
+    let mut rep_opt: Option<usize> = None;
+    for p in &parts {
+        for o in &ops {
+            let cnt = cells.get(&(p.clone(), o.clone())).map(|v| v.len()).unwrap_or(0);
+            if cnt < 2 {
+                return Err(format!(
+                    "Crossed Gage R&R (ANOVA) requires at least 2 replicates per Part × Operator cell (Part '{p}' × Operator '{o}' has {cnt})."
+                ));
+            }
+            match rep_opt {
+                None => rep_opt = Some(cnt),
+                Some(expected) if expected != cnt => {
+                    return Err(format!(
+                        "Crossed Gage R&R (ANOVA) requires a balanced design (expected {expected} replicates per cell, found {cnt} in Part '{p}' × Operator '{o}')."
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    let n_rep = rep_opt.unwrap_or(2);
+    let af = a as f64;
+    let bf = b as f64;
+    let nf = n_rep as f64;
+    let total_n = a * b * n_rep;
+
+    // Means (computed in matrix form)
+    let mut cell_means = vec![vec![0.0_f64; b]; a];
+    let mut part_means = vec![0.0_f64; a];
+    let mut op_means = vec![0.0_f64; b];
+    let mut all_vals = Vec::with_capacity(total_n);
+
+    for (i, p) in parts.iter().enumerate() {
+        for (j, o) in ops.iter().enumerate() {
+            if let Some(vs) = cells.get(&(p.clone(), o.clone())) {
+                let cm = mean(vs);
+                cell_means[i][j] = cm;
+                all_vals.extend_from_slice(vs);
+            }
+        }
+    }
+    let grand = mean(&all_vals);
+    for i in 0..a {
+        part_means[i] = mean(&cell_means[i]);
+    }
+    for j in 0..b {
+        let col_j: Vec<f64> = (0..a).map(|i| cell_means[i][j]).collect();
+        op_means[j] = mean(&col_j);
+    }
+
+    // Two-Way ANOVA Sums of Squares
+    let ss_part = bf * nf * part_means.iter().map(|&m| (m - grand).powi(2)).sum::<f64>();
+    let ss_op = af * nf * op_means.iter().map(|&m| (m - grand).powi(2)).sum::<f64>();
+    let mut ss_int = 0.0_f64;
+    for i in 0..a {
+        for j in 0..b {
+            let d = cell_means[i][j] - part_means[i] - op_means[j] + grand;
+            ss_int += nf * d * d;
+        }
+    }
+    let mut ss_equip = 0.0_f64;
+    for (i, p) in parts.iter().enumerate() {
+        for (j, o) in ops.iter().enumerate() {
+            if let Some(vs) = cells.get(&(p.clone(), o.clone())) {
+                let cm = cell_means[i][j];
+                for &y in vs {
+                    ss_equip += (y - cm).powi(2);
+                }
+            }
+        }
+    }
+    let ss_total = ss_part + ss_op + ss_int + ss_equip;
+
+    let df_part = (a - 1) as f64;
+    let df_op = (b - 1) as f64;
+    let df_int = df_part * df_op;
+    let df_equip = (a * b * (n_rep - 1)) as f64;
+
+    let ms_part = ss_part / df_part;
+    let ms_op = ss_op / df_op;
+    let ms_int = ss_int / df_int;
+    let ms_equip = ss_equip / df_equip;
+
+    let f_ratio_p = |ms_num: f64, ms_den: f64, d1: f64, d2: f64| -> (f64, f64) {
+        if ms_den > 1e-15 {
+            let fv = ms_num / ms_den;
+            let pv = FisherSnedecor::new(d1, d2)
+                .map(|d| (1.0 - d.cdf(fv)).clamp(0.0, 1.0))
+                .unwrap_or(1.0);
+            (fv, pv)
+        } else if ms_num > 1e-15 {
+            (f64::INFINITY, 0.0)
+        } else {
+            (0.0, 1.0)
+        }
+    };
+    let fmt_f_cell = |fv: f64| -> serde_json::Value {
+        if fv.is_infinite() {
+            serde_json::json!("∞")
+        } else {
+            serde_json::json!(round4(fv))
+        }
+    };
+
+    let (f_int, p_int) = f_ratio_p(ms_int, ms_equip, df_int, df_equip);
+
+    // AIAG MSA 4th Ed. / Minitab pooling threshold (alpha_pool = 0.25)
+    let pooled = p_int > 0.25;
+    let (var_repeat, var_op, var_int, var_part, f_part, p_part, f_op, p_op, df_err_used, ms_err_used) =
+        if pooled {
+            let df_pool = df_equip + df_int;
+            let ms_pool = (ss_equip + ss_int) / df_pool;
+            let (fp, pp) = f_ratio_p(ms_part, ms_pool, df_part, df_pool);
+            let (fo, po) = f_ratio_p(ms_op, ms_pool, df_op, df_pool);
+            (
+                ms_pool.max(0.0),
+                ((ms_op - ms_pool) / (af * nf)).max(0.0),
+                0.0,
+                ((ms_part - ms_pool) / (bf * nf)).max(0.0),
+                fp,
+                pp,
+                fo,
+                po,
+                df_pool,
+                ms_pool,
+            )
+        } else {
+            let (fp, pp) = f_ratio_p(ms_part, ms_int, df_part, df_int);
+            let (fo, po) = f_ratio_p(ms_op, ms_int, df_op, df_int);
+            (
+                ms_equip.max(0.0),
+                ((ms_op - ms_int) / (af * nf)).max(0.0),
+                ((ms_int - ms_equip) / nf).max(0.0),
+                ((ms_part - ms_int) / (bf * nf)).max(0.0),
+                fp,
+                pp,
+                fo,
+                po,
+                df_equip,
+                ms_equip,
+            )
+        };
+
+    let var_reprod = var_op + var_int;
+    let var_grr = var_repeat + var_reprod;
+    let var_total = var_grr + var_part;
+    if var_total <= 1e-18 {
+        return Err("Total variation is zero; all measurements are identical.".into());
+    }
+
+    let sd_repeat = var_repeat.sqrt();
+    let sd_op = var_op.sqrt();
+    let sd_int = var_int.sqrt();
+    let sd_reprod = var_reprod.sqrt();
+    let sd_grr = var_grr.sqrt();
+    let sd_part = var_part.sqrt();
+    let sd_total = var_total.sqrt();
+
+    let pct_contrib = |v: f64| -> f64 { (v / var_total) * 100.0 };
+    let pct_sv = |sd: f64| -> f64 { (sd / sd_total) * 100.0 };
+    let grr_pct_sv = pct_sv(sd_grr);
+    let grr_pct_tol = tolerance.map(|t| (6.0 * sd_grr / t) * 100.0);
+
+    // AIAG 4th Ed. Number of Distinct Categories: floor(1.41 * SD_part / SD_grr), minimum 1
+    let ndc = if sd_grr > 1e-15 {
+        ((std::f64::consts::SQRT_2 * (sd_part / sd_grr)).floor() as usize).max(1)
+    } else {
+        999
+    };
+
+    let primary_metric = grr_pct_tol.unwrap_or(grr_pct_sv);
+    let rating = if primary_metric < 10.0 && ndc >= 5 {
+        "Acceptable measurement system (AIAG < 10% & ndc ≥ 5)"
+    } else if primary_metric < 10.0 {
+        "Marginal measurement system (< 10% Gage R&R, but ndc < 5 — insufficient part-to-part resolution)"
+    } else if primary_metric <= 30.0 {
+        "Marginal measurement system (10%–30% — may be acceptable depending on cost/risk)"
+    } else {
+        "Unacceptable measurement system (> 30% — measurement system improvement required)"
+    };
+
+    // ANOVA table
+    let mut anova_rows = vec![
+        vec![
+            serde_json::json!(part_col),
+            serde_json::json!(df_part as usize),
+            serde_json::json!(round4(ss_part)),
+            serde_json::json!(round4(ms_part)),
+            fmt_f_cell(f_part),
+            serde_json::json!(round4(p_part)),
+        ],
+        vec![
+            serde_json::json!(operator_col),
+            serde_json::json!(df_op as usize),
+            serde_json::json!(round4(ss_op)),
+            serde_json::json!(round4(ms_op)),
+            fmt_f_cell(f_op),
+            serde_json::json!(round4(p_op)),
+        ],
+    ];
+    if !pooled {
+        anova_rows.push(vec![
+            serde_json::json!(format!("{part_col} × {operator_col}")),
+            serde_json::json!(df_int as usize),
+            serde_json::json!(round4(ss_int)),
+            serde_json::json!(round4(ms_int)),
+            fmt_f_cell(f_int),
+            serde_json::json!(round4(p_int)),
+        ]);
+    }
+    anova_rows.push(vec![
+        serde_json::json!(if pooled { "Repeatability (Pooled)" } else { "Repeatability" }),
+        serde_json::json!(df_err_used as usize),
+        serde_json::json!(round4(if pooled { ss_equip + ss_int } else { ss_equip })),
+        serde_json::json!(round4(ms_err_used)),
+        serde_json::json!("—"),
+        serde_json::json!("—"),
+    ]);
+    anova_rows.push(vec![
+        serde_json::json!("Total"),
+        serde_json::json!(total_n - 1),
+        serde_json::json!(round4(ss_total)),
+        serde_json::json!("—"),
+        serde_json::json!("—"),
+        serde_json::json!("—"),
+    ]);
+
+    // Variance Components & Gage Evaluation table
+    let mut eval_headers = vec![
+        "Source".to_string(),
+        "VarComp".to_string(),
+        "%Contribution".to_string(),
+        "StdDev (SD)".to_string(),
+        "Study Var (6×SD)".to_string(),
+        "%Study Var".to_string(),
+    ];
+    if tolerance.is_some() {
+        eval_headers.push("%Tolerance".to_string());
+    }
+
+    let make_row = |label: &str, vc: f64, sd: f64| -> Vec<serde_json::Value> {
+        let mut r = vec![
+            serde_json::json!(label),
+            serde_json::json!(round4(vc)),
+            serde_json::json!(round2(pct_contrib(vc))),
+            serde_json::json!(round4(sd)),
+            serde_json::json!(round4(6.0 * sd)),
+            serde_json::json!(round2(pct_sv(sd))),
+        ];
+        if let Some(tol) = tolerance {
+            r.push(serde_json::json!(round2((6.0 * sd / tol) * 100.0)));
+        }
+        r
+    };
+
+    let mut eval_rows = vec![
+        make_row("Total Gage R&R", var_grr, sd_grr),
+        make_row("  Repeatability", var_repeat, sd_repeat),
+        make_row("  Reproducibility", var_reprod, sd_reprod),
+        make_row(&format!("    {operator_col}"), var_op, sd_op),
+    ];
+    if !pooled {
+        eval_rows.push(make_row(&format!("    {part_col} × {operator_col}"), var_int, sd_int));
+    }
+    eval_rows.push(make_row("Part-to-Part", var_part, sd_part));
+    eval_rows.push(make_row("Total Variation", var_total, sd_total));
+
+    // Chart 1: Components of Variation grouped bar
+    let mut comp_series = vec![
+        serde_json::json!({
+            "name": "%Contribution (VarComp)",
+            "data": [
+                round2(pct_contrib(var_grr)),
+                round2(pct_contrib(var_repeat)),
+                round2(pct_contrib(var_reprod)),
+                round2(pct_contrib(var_part))
+            ]
+        }),
+        serde_json::json!({
+            "name": "%Study Var (6×SD)",
+            "data": [
+                round2(pct_sv(sd_grr)),
+                round2(pct_sv(sd_repeat)),
+                round2(pct_sv(sd_reprod)),
+                round2(pct_sv(sd_part))
+            ]
+        }),
+    ];
+    if let Some(tol) = tolerance {
+        comp_series.push(serde_json::json!({
+            "name": "%Tolerance",
+            "data": [
+                round2((6.0 * sd_grr / tol) * 100.0),
+                round2((6.0 * sd_repeat / tol) * 100.0),
+                round2((6.0 * sd_reprod / tol) * 100.0),
+                round2((6.0 * sd_part / tol) * 100.0)
+            ]
+        }));
+    }
+
+    // Chart 2: Operator x Part Interaction Plot
+    let interaction_series: Vec<serde_json::Value> = ops
+        .iter()
+        .enumerate()
+        .map(|(j, o)| {
+            let vals: Vec<f64> = (0..a).map(|i| round4(cell_means[i][j])).collect();
+            serde_json::json!({ "name": o, "data": vals })
+        })
+        .collect();
+
+    let tol_summary = grr_pct_tol
+        .map(|pt| format!(", %Tolerance = {pt:.2}%"))
+        .unwrap_or_default();
+    let pool_note = if pooled {
+        format!(" Interaction pooled into Repeatability (p_int = {p_int:.4} > 0.25).")
+    } else {
+        format!(" Interaction retained in model (p_int = {p_int:.4} ≤ 0.25).")
+    };
+
+    let r_tol = tolerance.map(|t| format!(", tolerance = {t}")).unwrap_or_default();
+
+    Ok(AnalysisResult {
+        title: format!("Gage R&R Study (Crossed ANOVA) — {meas_col}"),
+        decision: format!(
+            "{rating} — Total Gage R&R = {grr_pct_sv:.2}% Study Var{tol_summary}, %Contribution = {:.2}%, ndc = {ndc}.{pool_note}",
+            pct_contrib(var_grr)
+        ),
+        apa: Some(format!(
+            "A crossed Gage R&R ANOVA study ({a} parts × {b} operators × {n_rep} replicates, N = {total_n}) yielded Total Gage R&R = {grr_pct_sv:.2}% of Study Variation ({:.2}% of Variance{tol_summary}) with ndc = {ndc} ({rating}).",
+            pct_contrib(var_grr)
+        )),
+        reject_h0: Some(primary_metric >= 10.0 || ndc < 5),
+        decision_tone: Some(
+            if primary_metric < 10.0 && ndc >= 5 {
+                "positive"
+            } else if primary_metric <= 30.0 {
+                "warning"
+            } else {
+                "danger"
+            }
+            .into(),
+        ),
+        tables: vec![
+            StatTable {
+                caption: format!("Gage R&R Variance Components & Study Variation (ndc = {ndc})"),
+                headers: eval_headers,
+                rows: eval_rows,
+            },
+            StatTable {
+                caption: format!(
+                    "Two-Way ANOVA Table ({})",
+                    if pooled { "Without Interaction — Pooled p > 0.25" } else { "With Interaction" }
+                ),
+                headers: vec!["Source", "df", "SS", "MS", "F", "p-value"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                rows: anova_rows,
+            },
+        ],
+        charts: vec![
+            ChartSpec {
+                title: format!("Components of Variation — {meas_col}"),
+                chart_type: "grouped_bar".into(),
+                payload: serde_json::json!({
+                    "labels": ["Gage R&R", "Repeatability", "Reproducibility", "Part-to-Part"],
+                    "series": comp_series
+                }),
+            },
+            ChartSpec {
+                title: format!("{part_col} × {operator_col} Interaction Plot — {meas_col}"),
+                chart_type: "line_multi".into(),
+                payload: serde_json::json!({
+                    "labels": parts,
+                    "series": interaction_series
+                }),
+            },
+        ],
+        r_code: format!(
+            "SixSigma::ss.rr(var = `{meas_col}`, part = `{part_col}`, appr = `{operator_col}`, data = data{r_tol})"
+        ),
+        spss_syntax: format!(
+            "* Minitab equivalent: GAGE '{meas_col}' '{part_col}' '{operator_col}'; ANOVA."
+        ),
         save_columns: None,
     })
 }

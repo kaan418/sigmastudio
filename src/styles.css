@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   /* GRAPHITE COBALT — LIGHT WORKBENCH */
   --rail-bg: #151821;
   --rail-border: #232836;
@@ -39,6 +40,7 @@
 }
 
 body.dark {
+  color-scheme: dark;
   /* GRAPHITE COBALT — DARK WORKBENCH */
   --rail-bg: #0c0e14;
   --rail-border: #1e2433;
@@ -278,7 +280,9 @@ html, body, #root {
 .out-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 11px; }
 
 .decision-box { padding: 9px 13px; border-radius: 7px; border-left: 3px solid var(--primary); background: var(--primary-soft); font-size: 12.5px; line-height: 1.45; }
-.decision-box.reject { border-left-color: var(--ok-fg); background: var(--ok-bg); }
+.decision-box.reject, .decision-box.positive { border-left-color: var(--ok-fg); background: var(--ok-bg); }
+.decision-box.warning { border-left-color: var(--warn-fg); background: var(--warn-bg); }
+.decision-box.danger, .decision-box.error { border-left-color: var(--danger); background: rgba(220, 38, 38, 0.1); color: var(--text); }
 
 .assumption-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .assump-badge {
@@ -441,3 +445,5 @@ html, body, #root {
   border: 1px solid #2b3245; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
 }
 .toast.err { background: var(--danger); border-color: #ef4444; }
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.spin { animation: spin 0.9s linear infinite; }

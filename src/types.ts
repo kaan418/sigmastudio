@@ -69,6 +69,7 @@ export interface AnalysisResult {
   decision: string;
   apa?: string | null;
   reject_h0?: boolean | null;
+  decision_tone?: "positive" | "warning" | "danger" | "neutral" | null;
   tables: StatTable[];
   charts: ChartSpec[];
   r_code: string;
@@ -101,6 +102,8 @@ export type DialogKind =
   | "paired_t"
   | "one_way_anova"
   | "two_way_anova"
+  | "repeated_anova"
+  | "ancova"
   | "one_proportion"
   | "two_proportions"
   | "one_variance"
@@ -123,6 +126,12 @@ export type DialogKind =
   | "probability"
   | "power"
   | "imr_chart"
+  | "xbar_r_chart"
+  | "p_chart"
+  | "u_chart"
+  | "gage_rr"
+  | "process_capability"
+  | "kaplan_meier"
   | "time_series"
   | "g_histogram"
   | "g_boxplot"
@@ -135,8 +144,10 @@ export type DialogKind =
   | "g_qq"
   | "d_split_file"
   | "d_select_cases"
+  | "d_merge_external"
   | "t_compute"
   | "t_recode"
+  | "t_reverse_code"
   | "t_sort"
   | "t_filter"
   | "t_standardize"

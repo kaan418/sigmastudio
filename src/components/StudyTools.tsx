@@ -131,8 +131,12 @@ export function WhichTestWizard({ open, onClose, onPick }: WizardProps) {
                 <strong>2 Categorical Factors (Interaction)</strong>
                 <span>Two-Way ANOVA + Interaction Profile Plot.</span>
               </button>
+              <button className="wiz-card" onClick={() => choose("repeated_anova")}>
+                <strong>3+ Repeated Measurements (Normal)</strong>
+                <span>Repeated Measures ANOVA + Greenhouse-Geisser ε &amp; Bonferroni.</span>
+              </button>
               <button className="wiz-card" onClick={() => choose("friedman")}>
-                <strong>3+ Repeated Measurements</strong>
+                <strong>3+ Repeated Measurements (Non-Normal)</strong>
                 <span>Friedman Test + Kendall's W.</span>
               </button>
             </div>
@@ -193,6 +197,14 @@ export function WhichTestWizard({ open, onClose, onPick }: WizardProps) {
               <button className="wiz-card" onClick={() => choose("imr_chart")}>
                 <strong>Process Stability (SPC)</strong>
                 <span>I-MR Control Chart with 3σ UCL/LCL limits.</span>
+              </button>
+              <button className="wiz-card" onClick={() => choose("process_capability")}>
+                <strong>Process Capability (Six Sigma)</strong>
+                <span>Cp, Cpk, Pp, Ppk, and Expected PPM vs LSL / USL.</span>
+              </button>
+              <button className="wiz-card" onClick={() => choose("kaplan_meier")}>
+                <strong>Time-to-Event / Survival</strong>
+                <span>Kaplan-Meier Survival Curve S(t) + Mantel-Cox Log-Rank.</span>
               </button>
               <button className="wiz-card" onClick={() => choose("power")}>
                 <strong>How Many Samples Do I Need?</strong>

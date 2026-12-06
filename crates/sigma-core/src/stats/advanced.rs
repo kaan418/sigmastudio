@@ -3,7 +3,7 @@ use crate::stats::{
     mean, round2, round4, sample_var, AnalysisResult, ChartSpec, StatTable,
 };
 use nalgebra::{DMatrix, DVector, SymmetricEigen};
-use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal};
+use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn ols_rss(x_rows: &[Vec<f64>], y: &[f64]) -> Result<f64, String> {
@@ -179,6 +179,7 @@ pub fn two_way_anova(
             "Two-way ANOVA: {factor1} F({df_a}, {df_err}) = {f_a:.2}, p = {p_a:.4}; {factor2} F({df_b}, {df_err}) = {f_b:.2}, p = {p_b:.4}; Interaction F({df_ab}, {df_err}) = {f_ab:.2}, p = {p_ab:.4}."
         )),
         reject_h0: Some(reject_int || p_a < alpha || p_b < alpha),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Tests of Between-Subjects Effects (Type II SS)".into(),
@@ -277,6 +278,7 @@ pub fn two_variances_test(
             x1.len() + x2.len() - 2, x1.len() - 1, x2.len() - 1
         )),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Group Standard Deviations & Variances".into(),
@@ -492,6 +494,7 @@ pub fn logistic_regression(
             if reject { "statistically significant" } else { "not statistically significant" }
         )),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Model Fit Summary".into(),
@@ -606,6 +609,7 @@ pub fn reliability_cronbach(ds: &Dataset, cols: &[String]) -> Result<AnalysisRes
         decision: format!("Cronbach's α = {alpha_val:.4} ({k} items, N = {n}) → Internal consistency: {interp}."),
         apa: Some(format!("The {k}-item scale showed Cronbach's α = {alpha_val:.3} (N = {n}).")),
         reject_h0: Some(alpha_val >= 0.70),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Reliability Statistics".into(),
@@ -800,6 +804,7 @@ pub fn factor_pca(
         decision: format!("KMO = {kmo:.3} ({kmo_lbl}), Bartlett p = {bartlett_p:.4}. {k_keep} factor(s) explain {explained:.1}% of total variance."),
         apa: Some(format!("PCA with {} rotation retained {k_keep} factors explaining {explained:.1}% of variance (KMO = {kmo:.3}, Bartlett χ²({bartlett_df}) = {bartlett_chi2:.2}, p = {bartlett_p:.4}).", if use_varimax { "Varimax" } else { "no" })),
         reject_h0: Some(bartlett_p < 0.05 && kmo >= 0.6),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "KMO and Bartlett's Test".into(),
@@ -1006,6 +1011,7 @@ pub fn kmeans_clustering(
         decision: format!("Partitioned {n} observations into {k} clusters (Silhouette = {silhouette:.3})."),
         apa: Some(format!("K-means clustering (K = {k}, N = {n}) achieved a mean Silhouette score of {silhouette:.3}.")),
         reject_h0: Some(silhouette >= 0.25),
+        decision_tone: None,
         tables: vec![StatTable {
             caption: "Final Cluster Centers (Original Scale)".into(),
             headers,
@@ -1019,5 +1025,1215 @@ pub fn kmeans_clustering(
         r_code: format!("km <- kmeans(scale(na.omit(data[, c({})])), centers = {k}, nstart = 25)", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         spss_syntax: format!("QUICK CLUSTER {} /CRITERIA=CLUSTER({k}) /SAVE=CLUSTER.", cols.join(" ")),
         save_columns,
+    })
+}
+
+/// One-Way Repeated Measures ANOVA (Within-Subjects) with Greenhouse-Geisser ε correction,
+/// Partial η², Bonferroni pairwise paired t-tests, and dynamic CI profile plot.
+pub fn repeated_measures_anova(
+    ds: &Dataset,
+    cols: &[String],
+    alpha: f64,
+) -> Result<AnalysisResult, String> {
+    if !(alpha.is_finite() && alpha > 0.0 && alpha < 1.0) {
+        return Err("Significance level α must be strictly between 0 and 1.".into());
+    }
+    let k = cols.len();
+    if k < 2 {
+        return Err("Repeated Measures ANOVA requires at least 2 repeated measurement columns.".into());
+    }
+    let uniq: BTreeSet<&str> = cols.iter().map(|s| s.as_str()).collect();
+    if uniq.len() != k {
+        return Err("Repeated Measures ANOVA columns must be distinct (duplicate column selected).".into());
+    }
+    let idxs: Vec<usize> = cols
+        .iter()
+        .map(|c| ds.col_index(c).ok_or_else(|| format!("Column not found: {c}")))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut matrix: Vec<Vec<f64>> = Vec::new();
+    for r in 0..ds.n_rows {
+        let mut row_vals = Vec::with_capacity(k);
+        let mut ok = true;
+        for &ci in &idxs {
+            match ds.valid_numeric_at(ci, r) {
+                Some(v) => row_vals.push(v),
+                None => { ok = false; break; }
+            }
+        }
+        if ok {
+            matrix.push(row_vals);
+        }
+    }
+    let n = matrix.len();
+    if n < 3 {
+        return Err(format!(
+            "Repeated Measures ANOVA requires at least 3 complete subjects (found {n})."
+        ));
+    }
+
+    let nf = n as f64;
+    let kf = k as f64;
+    let ci_pct_raw = (1.0 - alpha) * 100.0;
+    let ci_lbl = if (ci_pct_raw - ci_pct_raw.round()).abs() < 1e-6 {
+        format!("{}%", ci_pct_raw.round() as i64)
+    } else {
+        format!("{ci_pct_raw:.1}%")
+    };
+
+    let mut cond_means = vec![0.0_f64; k];
+    let mut cond_sds = vec![0.0_f64; k];
+    let mut cond_lowers = vec![0.0_f64; k];
+    let mut cond_uppers = vec![0.0_f64; k];
+    let t_ci = StudentsT::new(0.0, 1.0, nf - 1.0)
+        .map(|d| d.inverse_cdf(1.0 - alpha / 2.0))
+        .unwrap_or(1.96);
+
+    for j in 0..k {
+        let col_v: Vec<f64> = matrix.iter().map(|row| row[j]).collect();
+        let m = mean(&col_v);
+        let sd = sample_var(&col_v).sqrt();
+        let se = sd / nf.sqrt();
+        cond_means[j] = m;
+        cond_sds[j] = sd;
+        cond_lowers[j] = m - t_ci * se;
+        cond_uppers[j] = m + t_ci * se;
+    }
+
+    let grand_mean = mean(&cond_means);
+    let subj_means: Vec<f64> = matrix.iter().map(|row| mean(row)).collect();
+
+    let ss_cond: f64 = nf * cond_means.iter().map(|&m| (m - grand_mean).powi(2)).sum::<f64>();
+    let ss_subj: f64 = kf * subj_means.iter().map(|&m| (m - grand_mean).powi(2)).sum::<f64>();
+    // Direct interaction residual sum of squares (cancellation-free on high-offset data)
+    let mut ss_err = 0.0_f64;
+    for (i, row) in matrix.iter().enumerate() {
+        for (j, &x) in row.iter().enumerate() {
+            let resid = (x - subj_means[i]) - (cond_means[j] - grand_mean);
+            ss_err += resid * resid;
+        }
+    }
+
+    let df1 = (k - 1) as f64;
+    let df_subj = (n - 1) as f64;
+    let df2 = df_subj * df1;
+
+    let ms_cond = ss_cond / df1;
+    let ms_subj = ss_subj / df_subj;
+    let ms_err = ss_err / df2;
+    if ms_err <= 1e-15 {
+        return Err("Within-subjects error variance is zero; F statistic is undefined.".into());
+    }
+    let f_stat = ms_cond / ms_err;
+    let p_val = FisherSnedecor::new(df1, df2)
+        .map(|d| (1.0 - d.cdf(f_stat)).clamp(0.0, 1.0))
+        .unwrap_or(1.0);
+    let partial_eta2 = if (ss_cond + ss_err) > 0.0 {
+        ss_cond / (ss_cond + ss_err)
+    } else {
+        0.0
+    };
+
+    // Greenhouse-Geisser epsilon from double-centered sample covariance matrix S
+    let mut s_mat = vec![vec![0.0_f64; k]; k];
+    for a in 0..k {
+        for b in 0..k {
+            let mut cov = 0.0;
+            for row in &matrix {
+                cov += (row[a] - cond_means[a]) * (row[b] - cond_means[b]);
+            }
+            s_mat[a][b] = cov / (nf - 1.0);
+        }
+    }
+    let row_means: Vec<f64> = (0..k).map(|a| s_mat[a].iter().sum::<f64>() / kf).collect();
+    let s_grand: f64 = row_means.iter().sum::<f64>() / kf;
+    let mut trace_c = 0.0_f64;
+    let mut sum_c2 = 0.0_f64;
+    for a in 0..k {
+        for b in 0..k {
+            let c_ab = s_mat[a][b] - row_means[a] - row_means[b] + s_grand;
+            if a == b {
+                trace_c += c_ab;
+            }
+            sum_c2 += c_ab * c_ab;
+        }
+    }
+    let gg_eps = if k <= 2 || sum_c2 <= 1e-18 {
+        1.0
+    } else {
+        ((trace_c * trace_c) / (df1 * sum_c2)).clamp(1.0 / df1, 1.0)
+    };
+    let df1_gg = df1 * gg_eps;
+    let df2_gg = df2 * gg_eps;
+    let ms_cond_gg = ss_cond / df1_gg.max(1e-6);
+    let ms_err_gg = ss_err / df2_gg.max(1e-6);
+    let p_gg = FisherSnedecor::new(df1_gg.max(1e-6), df2_gg.max(1e-6))
+        .map(|d| (1.0 - d.cdf(f_stat)).clamp(0.0, 1.0))
+        .unwrap_or(p_val);
+
+    // Condition descriptive table
+    let mut desc_rows = Vec::with_capacity(k);
+    for j in 0..k {
+        desc_rows.push(vec![
+            serde_json::json!(cols[j]),
+            serde_json::json!(n),
+            serde_json::json!(round4(cond_means[j])),
+            serde_json::json!(round4(cond_sds[j])),
+            serde_json::json!(round4(cond_sds[j] / nf.sqrt())),
+            serde_json::json!(format!("[{:.3}, {:.3}]", cond_lowers[j], cond_uppers[j])),
+        ]);
+    }
+
+    // Bonferroni pairwise paired t-tests (handles zero-variance constant shifts cleanly)
+    let n_pairs = k * (k - 1) / 2;
+    let mut pair_rows = Vec::with_capacity(n_pairs);
+    let t_dist = StudentsT::new(0.0, 1.0, nf - 1.0);
+    for a in 0..k {
+        for b in (a + 1)..k {
+            let diffs: Vec<f64> = matrix.iter().map(|r| r[a] - r[b]).collect();
+            let md = mean(&diffs);
+            let sd_d = sample_var(&diffs).sqrt();
+            let se_d = sd_d / nf.sqrt();
+            let (t_cell, p_raw) = if se_d > 1e-15 {
+                let tv = md / se_d;
+                let pr = match &t_dist {
+                    Ok(d) => (2.0 * (1.0 - d.cdf(tv.abs()))).clamp(0.0, 1.0),
+                    Err(_) => 1.0,
+                };
+                (serde_json::json!(round4(tv)), pr)
+            } else if md.abs() > 1e-15 {
+                (serde_json::json!(if md > 0.0 { "∞" } else { "-∞" }), 0.0)
+            } else {
+                (serde_json::json!(0.0), 1.0)
+            };
+            let p_adj = (p_raw * n_pairs as f64).min(1.0);
+            pair_rows.push(vec![
+                serde_json::json!(format!("{} − {}", cols[a], cols[b])),
+                serde_json::json!(round4(md)),
+                serde_json::json!(round4(se_d)),
+                t_cell,
+                serde_json::json!(round4(p_raw)),
+                serde_json::json!(round4(p_adj)),
+                serde_json::json!(if p_adj < alpha { "Significant" } else { "Not Sig." }),
+            ]);
+        }
+    }
+
+    let reject = p_gg < alpha;
+    let r_cols = cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
+
+    Ok(AnalysisResult {
+        title: format!("Repeated Measures ANOVA ({k} Conditions, N = {n})"),
+        decision: if reject {
+            format!(
+                "Reject H₀ — Significant within-subjects effect: F({:.2}, {:.2}) = {f_stat:.3}, p = {p_val:.4} (Greenhouse-Geisser F({df1_gg:.2}, {df2_gg:.2}) = {f_stat:.3}, p = {p_gg:.4}, ε = {gg_eps:.3}, partial η² = {partial_eta2:.3}).",
+                df1, df2
+            )
+        } else {
+            format!(
+                "Fail to reject H₀ — No significant difference across repeated conditions: F({:.2}, {:.2}) = {f_stat:.3}, p = {p_val:.4} (GG p = {p_gg:.4}, partial η² = {partial_eta2:.3}).",
+                df1, df2
+            )
+        },
+        apa: Some(format!(
+            "A one-way repeated measures ANOVA (N = {n}) showed {} effect of condition, F({df1_gg:.2}, {df2_gg:.2}) = {f_stat:.2}, p = {p_gg:.4}, partial η² = {partial_eta2:.3} (Greenhouse-Geisser ε = {gg_eps:.3}).",
+            if reject { "a statistically significant" } else { "no statistically significant" }
+        )),
+        reject_h0: Some(reject),
+        decision_tone: None,
+        tables: vec![
+            StatTable {
+                caption: "Tests of Within-Subjects Effects (Sphericity Assumed & Greenhouse-Geisser)".into(),
+                headers: vec!["Source", "Type III SS", "df", "Mean Square", "F", "p-value", "Partial η²"].into_iter().map(String::from).collect(),
+                rows: vec![
+                    vec![serde_json::json!("Condition (Sphericity Assumed)"), serde_json::json!(round4(ss_cond)), serde_json::json!(df1), serde_json::json!(round4(ms_cond)), serde_json::json!(round4(f_stat)), serde_json::json!(round4(p_val)), serde_json::json!(round4(partial_eta2))],
+                    vec![serde_json::json!(format!("Condition (Greenhouse-Geisser, ε = {gg_eps:.3})")), serde_json::json!(round4(ss_cond)), serde_json::json!(round2(df1_gg)), serde_json::json!(round4(ms_cond_gg)), serde_json::json!(round4(f_stat)), serde_json::json!(round4(p_gg)), serde_json::json!(round4(partial_eta2))],
+                    vec![serde_json::json!("Error (Sphericity Assumed)"), serde_json::json!(round4(ss_err)), serde_json::json!(df2), serde_json::json!(round4(ms_err)), serde_json::json!("—"), serde_json::json!("—"), serde_json::json!("—")],
+                    vec![serde_json::json!("Error (Greenhouse-Geisser)"), serde_json::json!(round4(ss_err)), serde_json::json!(round2(df2_gg)), serde_json::json!(round4(ms_err_gg)), serde_json::json!("—"), serde_json::json!("—"), serde_json::json!("—")],
+                    vec![serde_json::json!("Subjects (Between)"), serde_json::json!(round4(ss_subj)), serde_json::json!(df_subj), serde_json::json!(round4(ms_subj)), serde_json::json!("—"), serde_json::json!("—"), serde_json::json!("—")],
+                ],
+            },
+            StatTable {
+                caption: format!("Within-Subjects Descriptives ({ci_lbl} Confidence Intervals)"),
+                headers: vec!["Condition".into(), "N".into(), "Mean".into(), "SD".into(), "SE".into(), format!("{ci_lbl} CI")],
+                rows: desc_rows,
+            },
+            StatTable {
+                caption: "Pairwise Comparisons (Bonferroni Adjusted Paired t-Tests)".into(),
+                headers: vec!["Comparison", "Mean Diff", "SE", "t", "Raw p", "Bonferroni p", "Decision"].into_iter().map(String::from).collect(),
+                rows: pair_rows,
+            },
+        ],
+        charts: vec![ChartSpec {
+            title: format!("Repeated Measures Profile Plot (Means & {ci_lbl} CI)"),
+            chart_type: "interval_plot".into(),
+            payload: serde_json::json!({
+                "labels": cols,
+                "means": cond_means.iter().map(|&v| round4(v)).collect::<Vec<_>>(),
+                "lowers": cond_lowers.iter().map(|&v| round4(v)).collect::<Vec<_>>(),
+                "uppers": cond_uppers.iter().map(|&v| round4(v)).collect::<Vec<_>>(),
+            }),
+        }],
+        r_code: format!(
+            "sub <- na.omit(data[, c({r_cols})]); sub$id <- factor(seq_len(nrow(sub)))\nlong <- tidyr::pivot_longer(sub, -id, names_to = \"cond\", values_to = \"y\")\nsummary(aov(y ~ cond + Error(id/cond), data = long))"
+        ),
+        spss_syntax: format!("GLM {} /WSFACTOR=Condition {k} Polynomial /EMMEANS=TABLES(Condition) COMPARE ADJ(BONFERRONI).", cols.join(" ")),
+        save_columns: None,
+    })
+}
+
+/// Kaplan-Meier Survival Analysis with Greenwood SE, Median Survival, RMST (up to group max τ),
+/// O(N log N) sweep, exact multi-group Mantel-Cox Log-Rank test, and step survival curve.
+pub fn kaplan_meier_survival(
+    ds: &Dataset,
+    time_col: &str,
+    event_col: &str,
+    event_val: &str,
+    grp_col: Option<&str>,
+    alpha: f64,
+) -> Result<AnalysisResult, String> {
+    if !(alpha.is_finite() && alpha > 0.0 && alpha < 1.0) {
+        return Err("Significance level α must be strictly between 0 and 1.".into());
+    }
+    let ti = ds.col_index(time_col).ok_or_else(|| format!("Time column not found: {time_col}"))?;
+    let ei = ds.col_index(event_col).ok_or_else(|| format!("Event column not found: {event_col}"))?;
+    let gi = match grp_col.filter(|s| !s.trim().is_empty()) {
+        Some(g) => Some(ds.col_index(g).ok_or_else(|| format!("Group column not found: {g}"))?),
+        None => None,
+    };
+    let target_ev = event_val.trim();
+    if target_ev.is_empty() {
+        return Err("Specify the Event value (e.g., 1 or Yes).".into());
+    }
+
+    let ci_pct_raw = (1.0 - alpha) * 100.0;
+    let ci_lbl = if (ci_pct_raw - ci_pct_raw.round()).abs() < 1e-6 {
+        format!("{}%", ci_pct_raw.round() as i64)
+    } else {
+        format!("{ci_pct_raw:.1}%")
+    };
+
+    // Collect valid (time, is_event, group_label)
+    let mut records: Vec<(f64, bool, String)> = Vec::new();
+    for r in 0..ds.n_rows {
+        let Some(t) = ds.valid_numeric_at(ti, r) else { continue };
+        if t < 0.0 {
+            return Err("Survival time values must be non-negative (t ≥ 0).".into());
+        }
+        let raw_e = ds.columns[ei].raw_string(r);
+        if raw_e.is_empty() || ds.variables[ei].is_missing_code(&raw_e) {
+            continue;
+        }
+        let is_ev = raw_e.trim() == target_ev
+            || ds.variables[ei]
+                .format_label(&raw_e)
+                .is_some_and(|l| l.trim() == target_ev)
+            || raw_e
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .zip(target_ev.parse::<f64>().ok())
+                .is_some_and(|(a, b)| (a - b).abs() < 1e-9);
+        let grp_lbl = if let Some(g_idx) = gi {
+            let raw_g = ds.columns[g_idx].raw_string(r);
+            if raw_g.is_empty() || ds.variables[g_idx].is_missing_code(&raw_g) {
+                continue;
+            }
+            ds.variables[g_idx]
+                .format_label(&raw_g)
+                .map(String::from)
+                .unwrap_or(raw_g)
+        } else {
+            "Overall".to_string()
+        };
+        records.push((t, is_ev, grp_lbl));
+    }
+
+    if records.len() < 3 {
+        return Err("Kaplan-Meier Survival Analysis requires at least 3 valid observations.".into());
+    }
+
+    let total_events_all = records.iter().filter(|(_, e, _)| *e).count();
+
+    let mut group_map: BTreeMap<String, Vec<(f64, bool)>> = BTreeMap::new();
+    for (t, ev, g) in &records {
+        group_map.entry(g.clone()).or_default().push((*t, *ev));
+    }
+    let group_names: Vec<String> = group_map.keys().cloned().collect();
+    let n_groups = group_names.len();
+    let per_group_cap = (120 / n_groups.max(1)).max(15);
+
+    let z_crit = Normal::standard().inverse_cdf(1.0 - alpha / 2.0);
+    let mut summary_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+    let mut km_table_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+    let mut total_km_event_rows = 0usize;
+    let mut chart_series: Vec<serde_json::Value> = Vec::new();
+
+    // O(N log N) single-pass sweep per group
+    for g_name in &group_names {
+        let Some(obs_ref) = group_map.get(g_name) else { continue };
+        let mut obs = obs_ref.clone();
+        obs.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let total_n = obs.len();
+        let total_ev = obs.iter().filter(|(_, e)| *e).count();
+        let total_cens = total_n - total_ev;
+        let max_t = obs.last().map(|x| x.0).unwrap_or(0.0);
+
+        let mut surv = 1.0_f64;
+        let mut gw_sum = 0.0_f64;
+        let mut median_t: Option<f64> = None;
+        let mut rmst = 0.0_f64;
+        let mut prev_t = 0.0_f64;
+
+        let mut step_pts: Vec<[f64; 2]> = vec![[0.0, 1.0]];
+        let mut cens_pts: Vec<[f64; 2]> = Vec::new();
+        let mut group_rows_added = 0usize;
+
+        let mut idx = 0usize;
+        let mut n_risk = total_n;
+        while idx < total_n {
+            let t = obs[idx].0;
+            let mut d_ev = 0usize;
+            let mut c_cnt = 0usize;
+            while idx < total_n && (obs[idx].0 - t).abs() < 1e-12 {
+                if obs[idx].1 {
+                    d_ev += 1;
+                } else {
+                    c_cnt += 1;
+                }
+                idx += 1;
+            }
+
+            rmst += surv * (t - prev_t);
+            prev_t = t;
+
+            if d_ev > 0 && n_risk > 0 {
+                surv *= 1.0 - (d_ev as f64 / n_risk as f64);
+                if n_risk > d_ev {
+                    gw_sum += (d_ev as f64) / ((n_risk as f64) * ((n_risk - d_ev) as f64));
+                }
+                let se = surv * gw_sum.sqrt();
+                let ci_lo = (surv - z_crit * se).clamp(0.0, 1.0);
+                let ci_hi = (surv + z_crit * se).clamp(0.0, 1.0);
+                if median_t.is_none() && surv <= 0.5 + 1e-12 {
+                    median_t = Some(t);
+                }
+                step_pts.push([round4(t), round4(surv)]);
+                total_km_event_rows += 1;
+                if group_rows_added < per_group_cap {
+                    km_table_rows.push(vec![
+                        serde_json::json!(g_name),
+                        serde_json::json!(round4(t)),
+                        serde_json::json!(n_risk),
+                        serde_json::json!(d_ev),
+                        serde_json::json!(c_cnt),
+                        serde_json::json!(round4(surv)),
+                        serde_json::json!(round4(se)),
+                        serde_json::json!(format!("[{:.3}, {:.3}]", ci_lo, ci_hi)),
+                    ]);
+                    group_rows_added += 1;
+                }
+            }
+            if c_cnt > 0 {
+                cens_pts.push([round4(t), round4(surv)]);
+                if d_ev == 0 {
+                    step_pts.push([round4(t), round4(surv)]);
+                }
+            }
+
+            n_risk = n_risk.saturating_sub(d_ev + c_cnt);
+        }
+
+        summary_rows.push(vec![
+            serde_json::json!(g_name),
+            serde_json::json!(total_n),
+            serde_json::json!(total_ev),
+            serde_json::json!(total_cens),
+            serde_json::json!(round2(total_cens as f64 / total_n as f64 * 100.0)),
+            match median_t {
+                Some(mt) => serde_json::json!(round4(mt)),
+                None => serde_json::json!("Not Reached"),
+            },
+            serde_json::json!(round4(rmst)),
+            serde_json::json!(round4(max_t)),
+        ]);
+
+        chart_series.push(serde_json::json!({
+            "name": g_name,
+            "steps": step_pts,
+            "censored": cens_pts,
+        }));
+    }
+
+    let mut tables = vec![StatTable {
+        caption: "Kaplan-Meier Group Summary (Median Survival & RMST up to Group Max τ)".into(),
+        headers: vec!["Group", "Total N", "Events", "Censored", "Censored %", "Median Survival", "Restricted Mean (RMST)", "Max Time (τ)"].into_iter().map(String::from).collect(),
+        rows: summary_rows,
+    }];
+
+    // Exact O(N log N) Multi-Group Mantel-Cox Log-Rank Test if >= 2 groups and >= 1 event
+    let mut logrank_info: Option<(f64, usize, f64)> = None;
+    if n_groups >= 2 && total_events_all > 0 {
+        let g_index: BTreeMap<&str, usize> = group_names
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.as_str(), i))
+            .collect();
+
+        let mut all_sorted: Vec<(f64, bool, usize)> = records
+            .iter()
+            .filter_map(|(t, e, g)| g_index.get(g.as_str()).map(|&gi_idx| (*t, *e, gi_idx)))
+            .collect();
+        all_sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut n_g = vec![0usize; n_groups];
+        for &(_, _, gi_idx) in &all_sorted {
+            n_g[gi_idx] += 1;
+        }
+
+        let mut obs_vec = vec![0.0_f64; n_groups];
+        let mut exp_vec = vec![0.0_f64; n_groups];
+        let mut v_mat = DMatrix::<f64>::zeros(n_groups, n_groups);
+
+        let mut idx = 0usize;
+        while idx < all_sorted.len() {
+            let t = all_sorted[idx].0;
+            let mut d_g = vec![0usize; n_groups];
+            let mut c_g = vec![0usize; n_groups];
+            while idx < all_sorted.len() && (all_sorted[idx].0 - t).abs() < 1e-12 {
+                let (_, is_ev, gi_idx) = all_sorted[idx];
+                if is_ev {
+                    d_g[gi_idx] += 1;
+                } else {
+                    c_g[gi_idx] += 1;
+                }
+                idx += 1;
+            }
+
+            let d_tot_u: usize = d_g.iter().sum();
+            let n_tot_u: usize = n_g.iter().sum();
+            if d_tot_u > 0 && n_tot_u > 0 {
+                let d_tot = d_tot_u as f64;
+                let n_tot = n_tot_u as f64;
+                // Always accumulate O and E (including terminal single-subject events where n_tot == 1)
+                for a in 0..n_groups {
+                    obs_vec[a] += d_g[a] as f64;
+                    exp_vec[a] += (n_g[a] as f64) * (d_tot / n_tot);
+                }
+                // Hypergeometric variance term is defined for n_tot > 1
+                if n_tot > 1.0 {
+                    let factor = d_tot * (n_tot - d_tot) / (n_tot * n_tot * (n_tot - 1.0));
+                    for a in 0..n_groups {
+                        let na = n_g[a] as f64;
+                        for b in 0..n_groups {
+                            let nb = n_g[b] as f64;
+                            if a == b {
+                                v_mat[(a, a)] += na * (n_tot - na) * factor;
+                            } else {
+                                v_mat[(a, b)] -= na * nb * factor;
+                            }
+                        }
+                    }
+                }
+            }
+
+            for a in 0..n_groups {
+                n_g[a] = n_g[a].saturating_sub(d_g[a] + c_g[a]);
+            }
+        }
+
+        let k_red = n_groups - 1;
+        let diff_red = DVector::from_fn(k_red, |i, _| obs_vec[i] - exp_vec[i]);
+        let v_red = v_mat.view((0, 0), (k_red, k_red)).into_owned();
+        let svd = v_red.svd(true, true);
+        let max_sv = svd.singular_values.iter().copied().fold(0.0_f64, f64::max);
+        let tol = (max_sv * 1e-10).max(1e-12);
+        let eff_df = svd.singular_values.iter().filter(|&&s| s > tol).count();
+        let (chi2, df, p_val) = if eff_df > 0 {
+            let c2 = svd
+                .solve(&diff_red, tol)
+                .map(|sol| diff_red.dot(&sol).max(0.0))
+                .unwrap_or(0.0);
+            let pv = ChiSquared::new(eff_df as f64)
+                .map(|d| (1.0 - d.cdf(c2)).clamp(0.0, 1.0))
+                .unwrap_or(1.0);
+            (c2, eff_df, pv)
+        } else {
+            (0.0, k_red, 1.0)
+        };
+        logrank_info = Some((chi2, df, p_val));
+
+        let mut lr_rows = Vec::new();
+        for (i, g_name) in group_names.iter().enumerate() {
+            lr_rows.push(vec![
+                serde_json::json!(g_name),
+                serde_json::json!(round2(obs_vec[i])),
+                serde_json::json!(round2(exp_vec[i])),
+                serde_json::json!(round2(obs_vec[i] - exp_vec[i])),
+            ]);
+        }
+        tables.push(StatTable {
+            caption: format!("Log-Rank (Mantel-Cox) Test: χ²({df}) = {chi2:.4}, p = {p_val:.4}"),
+            headers: vec!["Group", "Observed Events (O)", "Expected Events (E)", "O − E"].into_iter().map(String::from).collect(),
+            rows: lr_rows,
+        });
+    }
+
+    if !km_table_rows.is_empty() {
+        let trunc_note = if km_table_rows.len() < total_km_event_rows {
+            format!(" — showing {} of {total_km_event_rows} event times", km_table_rows.len())
+        } else {
+            String::new()
+        };
+        tables.push(StatTable {
+            caption: format!("Kaplan-Meier Survival Table (Event Times, Greenwood SE & {ci_lbl} CI{trunc_note})"),
+            headers: vec![
+                "Group".into(),
+                "Time (t)".into(),
+                "At Risk (n)".into(),
+                "Events (d)".into(),
+                "Tied Censored".into(),
+                "Survival S(t)".into(),
+                "Greenwood SE".into(),
+                format!("{ci_lbl} CI"),
+            ],
+            rows: km_table_rows,
+        });
+    }
+
+    let (decision, apa, reject_h0) = if total_events_all == 0 {
+        let dec = format!(
+            "No events matched '{event_col} = {target_ev}' across N = {} observations (100% censored; S(t) = 1.0 throughout). Verify your Event Code.",
+            records.len()
+        );
+        (dec, None, None)
+    } else if let Some((chi2, df, p_val)) = logrank_info {
+        let rej = p_val < alpha;
+        let dec = if rej {
+            format!("Reject H₀ — Survival distributions differ significantly across groups (Log-Rank χ²({df}) = {chi2:.3}, p = {p_val:.4}).")
+        } else {
+            format!("Fail to reject H₀ — No significant survival difference across groups (Log-Rank χ²({df}) = {chi2:.3}, p = {p_val:.4}).")
+        };
+        let apa_s = format!(
+            "Kaplan-Meier survival analysis with a Mantel-Cox log-rank test (N = {}) revealed {} difference between groups, χ²({df}) = {chi2:.2}, p = {p_val:.4}.",
+            records.len(),
+            if rej { "a statistically significant" } else { "no statistically significant" }
+        );
+        (dec, Some(apa_s), Some(rej))
+    } else {
+        let dec = format!(
+            "Estimated Kaplan-Meier survival curve for N = {} cases ({total_events_all} events).",
+            records.len()
+        );
+        let apa_s = format!(
+            "Kaplan-Meier survival estimation was performed on N = {} observations ({total_events_all} events; {event_col} = {target_ev}).",
+            records.len()
+        );
+        (dec, Some(apa_s), None)
+    };
+
+    let spss_ev_code = if target_ev.parse::<f64>().is_ok() {
+        target_ev.to_string()
+    } else {
+        format!("'{target_ev}'")
+    };
+    let (r_code, spss_syntax) = if let Some(g) = grp_col.filter(|s| !s.trim().is_empty()) {
+        if n_groups >= 2 {
+            (
+                format!("library(survival)\nfit <- survfit(Surv(`{time_col}`, `{event_col}` == \"{target_ev}\") ~ `{g}`, data = data)\nsummary(fit); survdiff(Surv(`{time_col}`, `{event_col}` == \"{target_ev}\") ~ `{g}`, data = data)"),
+                format!("KM {time_col} BY {g} /STATUS={event_col}({spss_ev_code}) /TEST LOGRANK /PLOT SURVIVAL."),
+            )
+        } else {
+            (
+                format!("library(survival)\nfit <- survfit(Surv(`{time_col}`, `{event_col}` == \"{target_ev}\") ~ 1, data = data)\nsummary(fit)"),
+                format!("KM {time_col} /STATUS={event_col}({spss_ev_code}) /PLOT SURVIVAL."),
+            )
+        }
+    } else {
+        (
+            format!("library(survival)\nfit <- survfit(Surv(`{time_col}`, `{event_col}` == \"{target_ev}\") ~ 1, data = data)\nsummary(fit)"),
+            format!("KM {time_col} /STATUS={event_col}({spss_ev_code}) /PLOT SURVIVAL."),
+        )
+    };
+
+    Ok(AnalysisResult {
+        title: format!(
+            "Kaplan-Meier Survival Analysis — {time_col}{}",
+            grp_col.filter(|s| !s.trim().is_empty()).map(|g| format!(" by {g}")).unwrap_or_default()
+        ),
+        decision,
+        apa,
+        reject_h0,
+        decision_tone: None,
+        tables,
+        charts: vec![ChartSpec {
+            title: format!("Kaplan-Meier Survival Curve — {time_col}"),
+            chart_type: "km_curve".into(),
+            payload: serde_json::json!({
+                "series": chart_series,
+                "x_name": time_col,
+                "y_name": "Survival Probability S(t)"
+            }),
+        }],
+        r_code,
+        spss_syntax,
+        save_columns: None,
+    })
+}
+
+/// One-Way ANCOVA (Type III Sum of Squares) with Estimated Marginal Means (adjusted at covariate means),
+/// Partial η², and Homogeneity of Regression Slopes (Factor × Covariate interaction) diagnostic.
+pub fn ancova_one_way(
+    ds: &Dataset,
+    val_col: &str,
+    factor_col: &str,
+    cov_cols: &[String],
+    alpha: f64,
+) -> Result<AnalysisResult, String> {
+    if !(alpha.is_finite() && alpha > 0.0 && alpha < 1.0) {
+        return Err("Significance level α must be strictly between 0 and 1.".into());
+    }
+    if cov_cols.is_empty() {
+        return Err("ANCOVA requires at least 1 continuous covariate.".into());
+    }
+    let uniq_cov: BTreeSet<&str> = cov_cols.iter().map(|s| s.as_str()).collect();
+    if uniq_cov.len() != cov_cols.len() {
+        return Err("Covariate columns must be distinct (duplicate column selected).".into());
+    }
+    if cov_cols.iter().any(|c| c == val_col || c == factor_col) || val_col == factor_col {
+        return Err("Dependent variable, factor, and covariates must be distinct columns.".into());
+    }
+
+    let yi = ds
+        .col_index(val_col)
+        .ok_or_else(|| format!("Column not found: {val_col}"))?;
+    let fi = ds
+        .col_index(factor_col)
+        .ok_or_else(|| format!("Column not found: {factor_col}"))?;
+    let c_idxs: Vec<usize> = cov_cols
+        .iter()
+        .map(|c| ds.col_index(c).ok_or_else(|| format!("Column not found: {c}")))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut ys: Vec<f64> = Vec::new();
+    let mut facs: Vec<String> = Vec::new();
+    let mut covs: Vec<Vec<f64>> = Vec::new();
+    let mut level_set: BTreeSet<String> = BTreeSet::new();
+
+    for r in 0..ds.n_rows {
+        let Some(yv) = ds.valid_numeric_at(yi, r) else {
+            continue;
+        };
+        let f_raw = ds.columns[fi].raw_string(r).trim().to_string();
+        if f_raw.is_empty() || ds.variables[fi].is_missing_code(&f_raw) {
+            continue;
+        }
+        let f_lbl = ds.variables[fi]
+            .format_label(&f_raw)
+            .map(String::from)
+            .unwrap_or(f_raw);
+
+        let mut c_row = Vec::with_capacity(c_idxs.len());
+        let mut ok = true;
+        for &ci in &c_idxs {
+            match ds.valid_numeric_at(ci, r) {
+                Some(v) => c_row.push(v),
+                None => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            level_set.insert(f_lbl.clone());
+            ys.push(yv);
+            facs.push(f_lbl);
+            covs.push(c_row);
+        }
+    }
+
+    let levels: Vec<String> = level_set.into_iter().collect();
+    let k = levels.len();
+    let q = cov_cols.len();
+    let n = ys.len();
+    if k < 2 {
+        return Err("ANCOVA requires at least 2 distinct factor groups.".into());
+    }
+    if n <= k + q + 1 {
+        return Err(format!(
+            "Insufficient complete observations (N = {n}) for {k} groups and {q} covariate(s)."
+        ));
+    }
+
+    let lvl_map: BTreeMap<&str, usize> = levels
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.as_str(), i))
+        .collect();
+    let g_idx: Vec<usize> = facs.iter().map(|s| lvl_map[s.as_str()]).collect();
+
+    // Check every group has at least 2 observations
+    let mut grp_counts = vec![0usize; k];
+    for &g in &g_idx {
+        grp_counts[g] += 1;
+    }
+    if grp_counts.iter().any(|&c| c < 2) {
+        return Err("Each factor group in ANCOVA must have at least 2 complete observations.".into());
+    }
+
+    // Center & standardize covariates for numerically stable SVD conditioning across arbitrary scales
+    let mut cov_means = vec![0.0_f64; q];
+    let mut cov_scales = vec![1.0_f64; q];
+    for j in 0..q {
+        let col_v: Vec<f64> = covs.iter().map(|r| r[j]).collect();
+        cov_means[j] = mean(&col_v);
+        let sd = sample_var(&col_v).sqrt();
+        if !sd.is_finite() || sd <= 1e-15 {
+            return Err(format!(
+                "Covariate '{}' has zero variance across complete observations.",
+                cov_cols[j]
+            ));
+        }
+        cov_scales[j] = sd;
+    }
+    let covs_s: Vec<Vec<f64>> = covs
+        .iter()
+        .map(|r| (0..q).map(|j| (r[j] - cov_means[j]) / cov_scales[j]).collect())
+        .collect();
+
+    // Full ANCOVA design matrix (cell-means parameterization: k group indicators + q standardized covariates)
+    let p_full = k + q;
+    let mut full_rows: Vec<Vec<f64>> = Vec::with_capacity(n);
+    for i in 0..n {
+        let mut row = vec![0.0; p_full];
+        row[g_idx[i]] = 1.0;
+        row[k..(k + q)].copy_from_slice(&covs_s[i][..q]);
+        full_rows.push(row);
+    }
+
+    let mut x_flat = Vec::with_capacity(n * p_full);
+    for r in &full_rows {
+        x_flat.extend_from_slice(r);
+    }
+    let xm = DMatrix::from_row_slice(n, p_full, &x_flat);
+    let yv = DVector::from_column_slice(&ys);
+    let svd = xm.clone().svd(true, true);
+    let max_sv = svd.singular_values.iter().copied().fold(0.0_f64, f64::max);
+    let min_sv = svd.singular_values.iter().copied().fold(f64::INFINITY, f64::min);
+    if max_sv <= 1e-12 || min_sv / max_sv < 1e-10 {
+        return Err(
+            "Design matrix is rank-deficient (collinear covariate or constant predictor).".into(),
+        );
+    }
+    let beta_s = svd
+        .solve(&yv, 1e-12)
+        .map_err(|e| format!("ANCOVA OLS solve failed: {e}"))?;
+    let resid = &yv - &xm * &beta_s;
+    let ss_err: f64 = resid.iter().map(|e| e * e).sum();
+    let df_err = (n - p_full) as f64;
+    let ms_err = ss_err / df_err;
+    if ms_err <= 1e-15 {
+        return Err("Residual error variance is zero; ANCOVA F statistics are undefined.".into());
+    }
+
+    // (X_s^T X_s)^-1 directly from SVD: V * Sigma^-2 * V^T (avoids squaring condition number)
+    let v_t = svd
+        .v_t
+        .as_ref()
+        .ok_or_else(|| "ANCOVA SVD did not produce V^T matrix.".to_string())?;
+    let mut xtx_s_inv_diag = vec![0.0_f64; p_full];
+    for col_j in 0..p_full {
+        let mut acc = 0.0_f64;
+        for r_idx in 0..p_full {
+            let sv = svd.singular_values[r_idx];
+            if sv > 1e-12 * max_sv {
+                let v_ji = v_t[(r_idx, col_j)];
+                acc += (v_ji * v_ji) / (sv * sv);
+            }
+        }
+        xtx_s_inv_diag[col_j] = acc.max(0.0);
+    }
+
+    // Back-transform standardized slopes to original covariate units (EMMs 0..k are invariant)
+    let mut beta = vec![0.0_f64; p_full];
+    for g in 0..k {
+        beta[g] = beta_s[g];
+    }
+    for j in 0..q {
+        beta[k + j] = beta_s[k + j] / cov_scales[j];
+    }
+
+    let y_grand = mean(&ys);
+    let ss_total: f64 = ys.iter().map(|&y| (y - y_grand).powi(2)).sum();
+    let ss_model = (ss_total - ss_err).max(0.0);
+    let df_model = (p_full - 1) as f64;
+    let r2 = if ss_total > 0.0 {
+        (ss_model / ss_total).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let adj_r2 = 1.0 - (1.0 - r2) * ((n - 1) as f64 / df_err);
+
+    // Type III SS for Factor A: RSS(1 + all standardized covariates) - RSS(full)
+    let no_fac_rows: Vec<Vec<f64>> = (0..n)
+        .map(|i| {
+            let mut row = Vec::with_capacity(1 + q);
+            row.push(1.0);
+            row.extend_from_slice(&covs_s[i]);
+            row
+        })
+        .collect();
+    let rss_no_fac = ols_rss(&no_fac_rows, &ys)?;
+    let ss_fac = (rss_no_fac - ss_err).max(0.0);
+    let df_fac = (k - 1) as f64;
+    let ms_fac = ss_fac / df_fac;
+    let f_fac = ms_fac / ms_err;
+    let p_fac = FisherSnedecor::new(df_fac, df_err)
+        .map(|d| (1.0 - d.cdf(f_fac)).clamp(0.0, 1.0))
+        .unwrap_or(1.0);
+    let eta_fac = ss_fac / (ss_fac + ss_err);
+
+    let ms_model = ss_model / df_model;
+    let f_model = ms_model / ms_err;
+    let p_model = FisherSnedecor::new(df_model, df_err)
+        .map(|d| (1.0 - d.cdf(f_model)).clamp(0.0, 1.0))
+        .unwrap_or(1.0);
+
+    // Type III SS for each covariate
+    let mut anova_rows: Vec<Vec<serde_json::Value>> = vec![vec![
+        serde_json::json!("Corrected Model"),
+        serde_json::json!(round4(ss_model)),
+        serde_json::json!(df_model as usize),
+        serde_json::json!(round4(ms_model)),
+        serde_json::json!(round4(f_model)),
+        serde_json::json!(round4(p_model)),
+        serde_json::json!(round4(r2)),
+    ]];
+
+    for (j, cov_name) in cov_cols.iter().enumerate() {
+        let drop_rows: Vec<Vec<f64>> = (0..n)
+            .map(|i| {
+                let mut row = vec![0.0; k + q - 1];
+                row[g_idx[i]] = 1.0;
+                let mut pos = k;
+                for (m, &val) in covs_s[i].iter().enumerate().take(q) {
+                    if m != j {
+                        row[pos] = val;
+                        pos += 1;
+                    }
+                }
+                row
+            })
+            .collect();
+        let rss_drop = ols_rss(&drop_rows, &ys)?;
+        let ss_c = (rss_drop - ss_err).max(0.0);
+        let f_c = ss_c / ms_err;
+        let p_c = FisherSnedecor::new(1.0, df_err)
+            .map(|d| (1.0 - d.cdf(f_c)).clamp(0.0, 1.0))
+            .unwrap_or(1.0);
+        let eta_c = ss_c / (ss_c + ss_err);
+        anova_rows.push(vec![
+            serde_json::json!(format!("{cov_name} (Covariate)")),
+            serde_json::json!(round4(ss_c)),
+            serde_json::json!(1),
+            serde_json::json!(round4(ss_c)),
+            serde_json::json!(round4(f_c)),
+            serde_json::json!(round4(p_c)),
+            serde_json::json!(round4(eta_c)),
+        ]);
+    }
+
+    anova_rows.push(vec![
+        serde_json::json!(format!("{factor_col} (Factor)")),
+        serde_json::json!(round4(ss_fac)),
+        serde_json::json!(df_fac as usize),
+        serde_json::json!(round4(ms_fac)),
+        serde_json::json!(round4(f_fac)),
+        serde_json::json!(round4(p_fac)),
+        serde_json::json!(round4(eta_fac)),
+    ]);
+    anova_rows.push(vec![
+        serde_json::json!("Error"),
+        serde_json::json!(round4(ss_err)),
+        serde_json::json!(df_err as usize),
+        serde_json::json!(round4(ms_err)),
+        serde_json::json!("—"),
+        serde_json::json!("—"),
+        serde_json::json!("—"),
+    ]);
+    anova_rows.push(vec![
+        serde_json::json!("Corrected Total"),
+        serde_json::json!(round4(ss_total)),
+        serde_json::json!(n - 1),
+        serde_json::json!("—"),
+        serde_json::json!("—"),
+        serde_json::json!("—"),
+        serde_json::json!("—"),
+    ]);
+
+    // Homogeneity of Regression Slopes (Factor x Covariates interaction test with SVD effective rank)
+    let p_int_cols = p_full + (k - 1) * q;
+    let slopes_row = if n > p_full + 1 {
+        let mut int_flat = Vec::with_capacity(n * p_int_cols);
+        for i in 0..n {
+            int_flat.extend_from_slice(&full_rows[i]);
+            for g in 1..k {
+                for &val in covs_s[i].iter().take(q) {
+                    int_flat.push(if g_idx[i] == g { val } else { 0.0 });
+                }
+            }
+        }
+        let xm_int = DMatrix::from_row_slice(n, p_int_cols, &int_flat);
+        let svd_int = xm_int.clone().svd(true, true);
+        let max_s_int = svd_int
+            .singular_values
+            .iter()
+            .copied()
+            .fold(0.0_f64, f64::max);
+        let eff_rank = svd_int
+            .singular_values
+            .iter()
+            .filter(|&&s| s > 1e-10 * max_s_int)
+            .count();
+        let df_int_eff = eff_rank.saturating_sub(p_full);
+        let df_e_int_eff = n.saturating_sub(eff_rank);
+        if df_int_eff >= 1 && df_e_int_eff >= 1 {
+            if let Ok(beta_int) = svd_int.solve(&yv, 1e-10 * max_s_int) {
+                let resid_int = &yv - &xm_int * &beta_int;
+                let rss_int: f64 = resid_int.iter().map(|e| e * e).sum();
+                let d1 = df_int_eff as f64;
+                let d2 = df_e_int_eff as f64;
+                let ms_e_int = rss_int / d2;
+                if ms_e_int > 1e-15 {
+                    let ss_int = (ss_err - rss_int).max(0.0);
+                    let f_int = (ss_int / d1) / ms_e_int;
+                    let p_int = FisherSnedecor::new(d1, d2)
+                        .map(|d| (1.0 - d.cdf(f_int)).clamp(0.0, 1.0))
+                        .unwrap_or(1.0);
+                    Some((f_int, d1, d2, p_int))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // Estimated Marginal Means (Adjusted Means at Covariate Means)
+    let t_crit = StudentsT::new(0.0, 1.0, df_err)
+        .map(|d| d.inverse_cdf(1.0 - alpha / 2.0))
+        .unwrap_or(1.96);
+    let ci_pct_raw = (1.0 - alpha) * 100.0;
+    let ci_lbl = if (ci_pct_raw - ci_pct_raw.round()).abs() < 1e-6 {
+        format!("{}%", ci_pct_raw.round() as i64)
+    } else {
+        format!("{ci_pct_raw:.1}%")
+    };
+    let mut emm_rows = Vec::with_capacity(k);
+    let mut emm_means = Vec::with_capacity(k);
+    let mut emm_lowers = Vec::with_capacity(k);
+    let mut emm_uppers = Vec::with_capacity(k);
+
+    for g in 0..k {
+        let raw_g: Vec<f64> = (0..n).filter(|&i| g_idx[i] == g).map(|i| ys[i]).collect();
+        let raw_m = mean(&raw_g);
+        let adj_m = beta[g];
+        let se = (ms_err * xtx_s_inv_diag[g]).sqrt();
+        let lo = adj_m - t_crit * se;
+        let hi = adj_m + t_crit * se;
+        emm_means.push(round4(adj_m));
+        emm_lowers.push(round4(lo));
+        emm_uppers.push(round4(hi));
+        emm_rows.push(vec![
+            serde_json::json!(levels[g]),
+            serde_json::json!(raw_g.len()),
+            serde_json::json!(round4(raw_m)),
+            serde_json::json!(round4(adj_m)),
+            serde_json::json!(round4(se)),
+            serde_json::json!(format!("[{:.3}, {:.3}]", lo, hi)),
+        ]);
+    }
+
+    // Covariate slopes table
+    let mut slope_rows = Vec::with_capacity(q);
+    for j in 0..q {
+        let b = beta[k + j];
+        let se = (ms_err * xtx_s_inv_diag[k + j]).sqrt() / cov_scales[j];
+        let t_v = if se > 1e-15 { b / se } else { 0.0 };
+        let p_v = StudentsT::new(0.0, 1.0, df_err)
+            .map(|d| (2.0 * (1.0 - d.cdf(t_v.abs()))).clamp(0.0, 1.0))
+            .unwrap_or(1.0);
+        slope_rows.push(vec![
+            serde_json::json!(cov_cols[j]),
+            serde_json::json!(round4(cov_means[j])),
+            serde_json::json!(round4(b)),
+            serde_json::json!(round4(se)),
+            serde_json::json!(round4(t_v)),
+            serde_json::json!(round4(p_v)),
+        ]);
+    }
+
+    let slope_note = match slopes_row {
+        Some((fi_v, d1, d2, pi_v)) => {
+            if pi_v < alpha {
+                format!(
+                    " Warning: Homogeneity of regression slopes violated (F({:.0}, {:.0}) = {fi_v:.3}, p = {pi_v:.4}); interpret adjusted means cautiously.",
+                    d1, d2
+                )
+            } else {
+                format!(
+                    " Homogeneity of regression slopes met (F({:.0}, {:.0}) = {fi_v:.3}, p = {pi_v:.4}).",
+                    d1, d2
+                )
+            }
+        }
+        None => String::new(),
+    };
+
+    let reject = p_fac < alpha;
+    let decision = if reject {
+        format!(
+            "Reject H₀ — After controlling for {}, {} has a significant effect on {} (F({:.0}, {:.0}) = {f_fac:.3}, p = {p_fac:.4}, partial η² = {eta_fac:.3}; R² = {r2:.3}).{slope_note}",
+            cov_cols.join(", "),
+            factor_col,
+            val_col,
+            df_fac,
+            df_err
+        )
+    } else {
+        format!(
+            "Fail to reject H₀ — After controlling for {}, {} shows no significant difference on {} (F({:.0}, {:.0}) = {f_fac:.3}, p = {p_fac:.4}, partial η² = {eta_fac:.3}; R² = {r2:.3}).{slope_note}",
+            cov_cols.join(", "),
+            factor_col,
+            val_col,
+            df_fac,
+            df_err
+        )
+    };
+
+    let apa = Some(format!(
+        "A one-way ANCOVA controlling for {} showed a {} effect of {} on {}, F({:.0}, {:.0}) = {f_fac:.2}, p = {p_fac:.4}, partial η² = {eta_fac:.3} (R² = {r2:.3}, Adj. R² = {adj_r2:.3}).",
+        cov_cols.join(", "),
+        if reject { "statistically significant" } else { "non-significant" },
+        factor_col,
+        val_col,
+        df_fac,
+        df_err
+    ));
+
+    let mut tables = vec![
+        StatTable {
+            caption: format!("Tests of Between-Subjects Effects (Type III SS — R² = {r2:.4}, Adj. R² = {adj_r2:.4})"),
+            headers: vec!["Source", "Type III SS", "df", "MS", "F", "p-value", "Partial η²"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows: anova_rows,
+        },
+        StatTable {
+            caption: format!("Estimated Marginal Means (Adjusted at Covariate Means, {ci_lbl} CI)"),
+            headers: vec!["Group", "N", "Unadjusted Mean", "Adjusted Mean (EMM)", "SE", &format!("{ci_lbl} CI")]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows: emm_rows,
+        },
+        StatTable {
+            caption: "Covariate Slopes (Common Within-Group Regression)".into(),
+            headers: vec!["Covariate", "Mean", "Slope (B)", "SE", "t", "p-value"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows: slope_rows,
+        },
+    ];
+
+    if let Some((fi_v, d1, d2, pi_v)) = slopes_row {
+        tables.push(StatTable {
+            caption: "Assumption Check: Homogeneity of Regression Slopes".into(),
+            headers: vec!["Interaction Term", "F", "df1", "df2", "p-value", "Status"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows: vec![vec![
+                serde_json::json!(format!("{factor_col} × ({})", cov_cols.join(" + "))),
+                serde_json::json!(round4(fi_v)),
+                serde_json::json!(d1 as usize),
+                serde_json::json!(d2 as usize),
+                serde_json::json!(round4(pi_v)),
+                serde_json::json!(if pi_v < alpha { "Violated (p < α)" } else { "Met (p ≥ α)" }),
+            ]],
+        });
+    }
+
+    // Build parallel-slopes ANCOVA chart against the first covariate (all other covariates held at mean)
+    let x0_min = covs.iter().map(|r| r[0]).fold(f64::INFINITY, f64::min);
+    let x0_max = covs.iter().map(|r| r[0]).fold(f64::NEG_INFINITY, f64::max);
+    let slope0 = beta[k];
+    let mut ancova_groups = Vec::with_capacity(k);
+    for g in 0..k {
+        let pts: Vec<[f64; 2]> = (0..n)
+            .filter(|&i| g_idx[i] == g)
+            .map(|i| [round4(covs[i][0]), round4(ys[i])])
+            .collect();
+        let y_lo = beta[g] + slope0 * (x0_min - cov_means[0]);
+        let y_hi = beta[g] + slope0 * (x0_max - cov_means[0]);
+        ancova_groups.push(serde_json::json!({
+            "name": levels[g],
+            "points": pts,
+            "line": [[round4(x0_min), round4(y_lo)], [round4(x0_max), round4(y_hi)]]
+        }));
+    }
+
+    let r_covs = cov_cols
+        .iter()
+        .map(|c| format!("`{c}`"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let r_code = format!(
+        "fit <- lm(`{val_col}` ~ factor(`{factor_col}`) + {r_covs}, data = data)\ncar::Anova(fit, type = \"III\")\nemmeans::emmeans(fit, ~ `{factor_col}`)"
+    );
+    let spss_syntax = format!(
+        "UNIANOVA {val_col} BY {factor_col} WITH {}\n  /METHOD=SSTYPE(3)\n  /EMMEANS=TABLES({factor_col})\n  /PRINT=ETASQ DESCRIPTIVE.",
+        cov_cols.join(" ")
+    );
+
+    Ok(AnalysisResult {
+        title: format!("One-Way ANCOVA — {val_col} by {factor_col} (Cov: {})", cov_cols.join(", ")),
+        decision,
+        apa,
+        reject_h0: Some(reject),
+        decision_tone: None,
+        tables,
+        charts: vec![
+            ChartSpec {
+                title: format!("Estimated Marginal Means ({ci_lbl} CI) — {val_col}"),
+                chart_type: "interval_plot".into(),
+                payload: serde_json::json!({
+                    "labels": levels,
+                    "means": emm_means,
+                    "lowers": emm_lowers,
+                    "uppers": emm_uppers
+                }),
+            },
+            ChartSpec {
+                title: format!("ANCOVA Regression Lines: {val_col} vs {} by {factor_col}", cov_cols[0]),
+                chart_type: "ancova_plot".into(),
+                payload: serde_json::json!({
+                    "x_name": cov_cols[0],
+                    "y_name": val_col,
+                    "groups": ancova_groups
+                }),
+            },
+        ],
+        r_code,
+        spss_syntax,
+        save_columns: None,
     })
 }

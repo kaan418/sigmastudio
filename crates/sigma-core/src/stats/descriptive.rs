@@ -54,6 +54,7 @@ pub fn descriptives(ds: &Dataset, cols: &[String]) -> Result<AnalysisResult, Str
         decision: format!("Computed descriptive statistics for {} variable(s).", cols.len()),
         apa: None,
         reject_h0: None,
+        decision_tone: None,
         tables: vec![StatTable {
             caption: "Descriptive Statistics".into(),
             headers: vec![
@@ -145,6 +146,7 @@ pub fn frequencies(ds: &Dataset, cols: &[String], chart_type: &str) -> Result<An
         decision: format!("Generated frequency distributions for {} variable(s).", cols.len()),
         apa: None,
         reject_h0: None,
+        decision_tone: None,
         tables,
         charts,
         r_code: cols
@@ -327,6 +329,7 @@ pub fn normality(ds: &Dataset, col: &str, alpha: f64) -> Result<AnalysisResult, 
             "Normality of {col} was assessed via Shapiro-Wilk (W = {sw_w:.4}, p = {sw_p:.4}) and Anderson-Darling (A² = {ad_a2:.4}, p = {ad_p:.4})."
         )),
         reject_h0: Some(!(sw_ok && ad_ok)),
+        decision_tone: Some(if sw_ok && ad_ok { "positive" } else { "warning" }.into()),
         tables: vec![StatTable {
             caption: "Tests of Normality".into(),
             headers: vec!["Test", "Statistic", "df", "p-value", "Result"]
@@ -402,6 +405,7 @@ pub fn graphical_summary(ds: &Dataset, col: &str, alpha: f64) -> Result<Analysis
             mean_ci.0, mean_ci.1
         )),
         reject_h0: Some(ad_p < alpha),
+        decision_tone: Some(if ad_p >= alpha { "positive" } else { "warning" }.into()),
         tables: vec![StatTable {
             caption: format!("Graphical Summary — {col}"),
             headers: vec!["Metric".into(), "Value".into()],
@@ -504,6 +508,7 @@ pub fn ratio_stats(
         decision: format!("Computed ratio dispersion statistics (PRD, COD, Median COV) across {} observations.", all_pairs.len()),
         apa: None,
         reject_h0: None,
+        decision_tone: None,
         tables: vec![StatTable {
             caption: format!("Ratio Statistics ({num_col} / {den_col})"),
             headers: vec!["Group", "N", "Mean", "Weighted Mean", "Median", "PRD", "COD (%)", "Median COV (%)"]
@@ -604,6 +609,7 @@ pub fn means_report(ds: &Dataset, val_col: &str, grp_col: &str) -> Result<Analys
         decision: format!("Computed group means for {val_col} across {} groups (η² = {eta_sq:.4}).", k),
         apa: None,
         reject_h0: None,
+        decision_tone: None,
         tables,
         charts: vec![ChartSpec {
             title: format!("Group Means: {val_col} by {grp_col}"),
@@ -652,6 +658,7 @@ pub fn descriptives_grouped(
         ),
         apa: None,
         reject_h0: None,
+        decision_tone: None,
         tables: all_tables,
         charts: all_charts,
         r_code: format!(
@@ -789,6 +796,7 @@ pub fn descriptives_custom(
         decision,
         apa: None,
         reject_h0: None,
+        decision_tone: None,
         tables,
         charts: vec![],
         r_code: format!("summary(data[, c({c_list}), drop = FALSE])"),
@@ -874,6 +882,7 @@ pub fn frequencies_custom(
         decision: format!("Generated frequency analysis for {} variable(s).", cols.len()),
         apa: None,
         reject_h0: None,
+        decision_tone: None,
         tables: all_tables,
         charts: all_charts,
         r_code: cols.iter().map(|c| format!("table(data[[\"{c}\"]])")).collect::<Vec<_>>().join("\n"),

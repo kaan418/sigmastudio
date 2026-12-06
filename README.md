@@ -12,7 +12,7 @@
 [![CI](https://github.com/kaan418/sigmastudio/actions/workflows/ci.yml/badge.svg)](https://github.com/kaan418/sigmastudio/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/kaan418/sigmastudio?color=2563EB)](https://github.com/kaan418/sigmastudio/releases)
 [![NIST StRD](https://img.shields.io/badge/NIST%20StRD-10%2F10%20Certified-10B981.svg)](VALIDATION.md)
-[![Tests](https://img.shields.io/badge/Tests-41%2F41%20Passing-10B981.svg)](VALIDATION.md)
+[![Tests](https://img.shields.io/badge/Tests-59%2F59%20Passing-10B981.svg)](VALIDATION.md)
 [![Zero Panic](https://img.shields.io/badge/Production%20Unwrap-0-0F172A.svg)](METHODOLOGY.md)
 
 </div>
@@ -56,9 +56,9 @@ Traditional statistical desktop suites are either expensive, proprietary, or shi
 |---|---:|---:|---:|---:|
 | **License & Cost** | **MIT (Free & Open Source)** | Proprietary (Paid) | Proprietary (Paid) | GPL / AGPL (Free) |
 | **Core Engine** | **100% Pure Rust (`f64`)** | C++ / Java | C++ | R runtime bundled |
-| **Installer / Portable Size** | **~3.7-5.6 MB installer** (~29 MB portable `.exe`) | 2+ GB | 1+ GB | 1.5 – 4 GB |
+| **Installer Size** | **~3.7–5.6 MB** (Windows `.exe`/`.msi`, macOS `.dmg`, Linux `.deb`) | 2+ GB | 1+ GB | 1.5 – 4 GB |
 | **Cold Startup Time** | **< 1 second** | 10–25 seconds | 5–15 seconds | 5–12 seconds |
-| **Academic + Quality (SPC)** | **Both (30+ tests + I-MR + Summarized Tests)** | Academic focus | Quality/SPC focus | Academic focus |
+| **Academic + Quality (SPC)** | **Both (35+ tests, SPC/Capability, Survival, RM-ANOVA)** | Academic focus | Quality/SPC focus | Academic focus |
 | **Native `.sav` Read & Write** | **Pure Rust (Modes 0, 1, 2/ZLIB)** | Native | Import only | Read only (ReadStat) |
 | **Reproducible `.sigma` + Re-run All** | **Yes (1-click refresh all outputs)** | Syntax scripts | Project file | Yes |
 | **Offline & Privacy** | **100% Offline · Strict CSP · Zero Telemetry** | License server | License server | Offline |
@@ -67,12 +67,12 @@ Traditional statistical desktop suites are either expensive, proprietary, or shi
 
 ## Highlights
 
-- **30+ Statistical Procedures (Pure Rust):**
+- **35+ Statistical Procedures (Pure Rust):**
   - **Descriptive & Exploration:** Descriptives (15 selectable metrics + Group By), Frequencies (`Display frequency tables`, Bar/Pie/Histogram, 13 optional stats), Normality (Shapiro–Wilk AS R94, Anderson–Darling, K–S + Q-Q Plot), Minitab Graphical Summary, Ratio Statistics (PRD/COD), Means & Eta ($\eta^2$).
-  - **Compare Means, Proportions & Variances:** One-Sample $t$, Independent Samples $t$ (Brown–Forsythe Levene + Student & Welch), Paired $t$, One-Way ANOVA (Welch + Tukey HSD, Bonferroni, Games–Howell), Two-Way ANOVA (Type II SS + Interaction Plot), 1/2-Proportions, 1/2-Variances, and 6 Minitab Summarized Hypothesis Tests (no raw data needed).
+  - **Compare Means, Proportions & Variances:** One-Sample $t$, Independent Samples $t$ (Brown–Forsythe Levene + Student & Welch), Paired $t$, One-Way ANOVA (Welch + Tukey HSD, Bonferroni, Games–Howell), Two-Way ANOVA (Type II SS + Interaction Plot), **Repeated Measures ANOVA** (Within-Subjects + Greenhouse–Geisser $\varepsilon$ + Bonferroni), 1/2-Proportions, 1/2-Variances, and 6 Minitab Summarized Hypothesis Tests (no raw data needed).
   - **Relationships & Multivariate:** Pearson / Spearman / Kendall Correlation Matrix + Heatmap, Partial Correlation, Multiple Linear Regression (centered/scaled SVD OLS, VIF, Durbin–Watson, `PRE_`/`RES_` saving), Binary Logistic Regression (IRLS + Odds Ratios), Crosstabs Chi-Square & Cramér's $V$, Goodness-of-Fit, Cronbach's $\alpha$, Factor Analysis / PCA (KMO, Bartlett, Varimax, Scree), K-Means + Silhouette.
-  - **Nonparametric, Quality (SPC) & Time Series:** Mann–Whitney $U$, Wilcoxon Signed-Rank, Kruskal–Wallis $H$ (+ Dunn), Friedman (+ Kendall's $W$), McNemar, Probability Calculator (6 distributions), Power & Sample Size, I-MR Control Chart ($d_2=1.128, D_4=3.267$), Time Series (Trend, MA, ACF, Forecast).
-- **14 Data & Transform Tools:** Compute Variable (recursive-descent parser with scientific notation & functions), Recode, Sort, Filter / Select Cases, Split File, Standardize (Z-Score), Missing Imputation, Find & Replace (`Ctrl+H`), Remove Duplicates, Clean Empty Rows, Rank Cases, `ln` / `√x`, Stack / Unstack, Aggregate by Group.
+  - **Nonparametric, Quality (SPC), Survival & Time Series:** Mann–Whitney $U$, Wilcoxon Signed-Rank, Kruskal–Wallis $H$ (+ Dunn), Friedman (+ Kendall's $W$), McNemar, Probability Calculator (6 distributions), Power & Sample Size, I-MR & **Xbar-R Control Charts** (ASTM E2587), **Process Capability (`Cp, Cpk, Pp, Ppk, Cpm`, PPM)**, **Kaplan–Meier Survival Analysis (+ Exact Mantel–Cox Log-Rank)**, Time Series (Trend, MA, ACF, Forecast).
+- **15 Data & Transform Tools:** Compute Variable (recursive-descent parser with scientific notation & functions), Recode, **Likert Reverse Code** (`1–5`/`1–7`/custom), Sort, Filter / Select Cases, Split File, Standardize (Z-Score), Missing Imputation, Find & Replace (`Ctrl+H`), Remove Duplicates, Clean Empty Rows, Rank Cases, `ln` / `√x`, Stack / Unstack, Aggregate by Group.
 - **Built-in First-10-Seconds Experience:** Ships with **3 ready-to-analyze built-in datasets** under **File → Sample Datasets**:
   1. *Insurance Claims & Policy Risk* (80 rows — Regression, ANOVA, Logistic, Crosstabs)
   2. *Manufacturing Quality Control (SPC)* (60 batches — I-MR Control Chart, Pareto, Two-Way ANOVA)
@@ -84,11 +84,12 @@ Traditional statistical desktop suites are either expensive, proprietary, or shi
 
 ## Mathematical Validation
 
-SigmaStudio is validated automatically on every build against three independent benchmarks (see [VALIDATION.md](VALIDATION.md) and [METHODOLOGY.md](METHODOLOGY.md)):
+SigmaStudio is validated automatically on every build against four independent benchmarks (see [VALIDATION.md](VALIDATION.md) and [METHODOLOGY.md](METHODOLOGY.md)):
 
 1. **10 Official NIST StRD Datasets** (`NumAcc1`–`NumAcc4`, `SiRstv`, `AtmWtAg`, `Norris`, `Pontius`, `Longley`, `Wampler1`) — matching NIST's 500-digit certified values to **6–14 significant digits** (e.g., `Longley` intercept `-3482258.634596` matches NIST to 13 significant digits via centered/scaled SVD).
 2. **36 Frozen SciPy & Statsmodels Reference Fixtures** (`crates/sigma-core/tests/golden.rs`).
 3. **12 Edge-Case, Zero-Panic & ReadStat `.sav` Interop Tests** (`crates/sigma-core/tests/edge_cases.rs`), with **0 `.unwrap()`** and **0 `.expect()`** in production Rust code.
+4. **v0.2.0 Quality, Repeated-Measures, Survival & Likert Verification Suite** (`crates/sigma-core/tests/v02_features.rs`) cross-checked against SciPy, AIAG, ASTM E2587, and exact Mantel–Cox reference values.
 
 ---
 
@@ -113,7 +114,7 @@ SigmaStudio is an independent open-source project without a paid code-signing ce
 
 ### Commands
 ```bash
-# 1. Run all 41 Rust statistical & NIST StRD certification tests (~0.05s)
+# 1. Run all 59 Rust statistical & NIST StRD certification tests (~0.06s)
 cargo test -p sigma-core
 
 # 2. Install frontend dependencies and start desktop dev mode
@@ -128,14 +129,16 @@ npm run tauri build
 
 ## Roadmap
 
-- **v0.2.0:**
+- **v0.2.0 (Current):**
+  - Process Capability Analysis ($C_p, C_{pk}, P_p, P_{pk}, C_{pm}$, AIAG $Z_{\text{bench}}$, PPM), Xbar-R Subgroup Control Charts (ASTM E2587), Attribute Control Charts ($p$-chart, $u$-chart), and Crossed Gage R&R ANOVA (AIAG MSA / `ndc`)
+  - One-Way ANCOVA (Type III SS, EMMs, Homogeneity of Slopes), Repeated Measures ANOVA (Greenhouse–Geisser $\varepsilon$ + Bonferroni), and Kaplan–Meier Survival Analysis (Greenwood SE, RMST, exact Mantel–Cox Log-Rank)
+  - Data Prep: Merge / Join External File (Left/Inner Join & Append Rows) and Likert Scale Reverse Coding
+  - Embedded high-DPI ECharts PNGs inside exported `.docx` and `.html` reports
+  - Small-sample exact permutation $p$-values for Mann–Whitney $U$ and Wilcoxon Signed-Rank ($n \le 25$)
   - Opt-in in-app **Check for Updates** (`tauri-plugin-updater` with signed GitHub Releases)
-  - Embedded ECharts PNG images inside exported `.docx` and `.html` reports
-  - Exact permutation $p$-values for small-sample Mann–Whitney $U$ and Wilcoxon Signed-Rank ($n \le 25$)
-  - Enhanced Assumption Diagnostics (one-click switch to recommended robust/nonparametric alternatives)
 - **v0.3.0+:**
-  - **Local MCP (Model Context Protocol) Bridge (`sigma-mcp`):** Let local AI agents call `sigma-core`'s NIST-validated Rust engine directly instead of hallucinating arithmetic
-  - Process Capability ($C_p, C_{pk}, P_p, P_{pk}$) and Survival Analysis (Kaplan–Meier)
+  - Advanced SPSS & Minitab models: MANOVA, Mixed Models (HLM), Cox Proportional Hazards, Design of Experiments (DoE), and Reliability / Weibull
+  - Browser WASM live demo of `sigma-core` and reproducible mini-syntax runner
 
 ---
 

@@ -33,6 +33,7 @@ import { AnalysisDialogModal, CommandPalette } from "./components/AnalysisDialog
 import { EChartBox } from "./components/EChartBox";
 import { SigmaLogo } from "./components/SigmaLogo";
 import { AssumptionBadges, ColumnPeekBar, WhichTestWizard } from "./components/StudyTools";
+import { UpdaterModal } from "./components/UpdaterModal";
 import type {
   AnalysisResult,
   ColumnPeek,
@@ -60,6 +61,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [updaterOpen, setUpdaterOpen] = useState(false);
   const [addVarModal, setAddVarModal] = useState<{ isText: boolean; name: string } | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
@@ -76,10 +78,18 @@ export default function App() {
 
   const sliceStartRef = useRef(0);
   const fetchingWindowRef = useRef(false);
+  const pendingWindowStartRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const notify = useCallback((msg: string, err = false) => {
     setToast({ msg, err });
-    setTimeout(() => setToast(null), 3600);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3600);
   }, []);
 
   const safeRun = useCallback(
@@ -98,6 +108,10 @@ export default function App() {
       try {
         const m = await api.getDatasetMeta();
         setMeta(m);
+        setSelectedCell((prev) => ({
+          r: Math.min(prev.r, Math.max(0, m.total_rows - 1)),
+          c: Math.min(prev.c, Math.max(0, m.total_cols - 1)),
+        }));
         const maxStart = Math.max(0, m.total_rows - GRID_WINDOW_SIZE);
         const start = keepWindow ? Math.min(sliceStartRef.current, maxStart) : 0;
         sliceStartRef.current = start;
@@ -182,18 +196,34 @@ export default function App() {
     const winEnd = slice.row_start + slice.rows.length;
     const nearTop = firstVis < winStart + GRID_WINDOW_BUFFER && winStart > 0;
     const nearBottom = lastVis > winEnd - GRID_WINDOW_BUFFER && winEnd < meta.total_rows;
-    if ((nearTop || nearBottom) && !fetchingWindowRef.current) {
+    if (!nearTop && !nearBottom) return;
+
+    const nextStart = Math.max(0, Math.min(meta.total_rows - GRID_WINDOW_SIZE, firstVis - GRID_WINDOW_BUFFER));
+    if (fetchingWindowRef.current) {
+      pendingWindowStartRef.current = nextStart;
+      return;
+    }
+
+    const total = meta.total_rows;
+    const fetchWindow = (start: number) => {
       fetchingWindowRef.current = true;
-      const nextStart = Math.max(0, Math.min(meta.total_rows - GRID_WINDOW_SIZE, firstVis - GRID_WINDOW_BUFFER));
-      sliceStartRef.current = nextStart;
+      sliceStartRef.current = start;
       api
-        .getGridSlice(nextStart, Math.min(GRID_WINDOW_SIZE, meta.total_rows - nextStart), showLabels)
+        .getGridSlice(start, Math.min(GRID_WINDOW_SIZE, total - start), showLabels)
         .then((s) => setSlice(s))
         .catch((e) => notify(String(e), true))
         .finally(() => {
-          fetchingWindowRef.current = false;
+          const queued = pendingWindowStartRef.current;
+          pendingWindowStartRef.current = null;
+          if (queued !== null && queued !== start) {
+            fetchWindow(queued);
+          } else {
+            fetchingWindowRef.current = false;
+          }
         });
-    }
+    };
+
+    fetchWindow(nextStart);
   }, [firstVis, lastVis, meta, slice, showLabels, notify]);
 
   const getRowAt = useCallback(
@@ -212,13 +242,24 @@ export default function App() {
       const mod = e.ctrlKey || e.metaKey;
       const keyLower = e.key.toLowerCase();
 
+      if (e.key === "Escape") {
+        if (openMenu) { setOpenMenu(null); return; }
+        if (paletteOpen) { setPaletteOpen(false); return; }
+        if (wizardOpen) { setWizardOpen(false); return; }
+        if (aboutOpen) { setAboutOpen(false); return; }
+        if (addVarModal) { setAddVarModal(null); return; }
+        if (dialog) { setDialog(null); return; }
+      }
+      if (updaterOpen) return;
       if (mod && keyLower === "k") {
+        if (dialog || wizardOpen || aboutOpen || addVarModal) return;
         e.preventDefault();
         setOpenMenu(null);
         setPaletteOpen((p) => !p);
         return;
       }
       if (mod && keyLower === "h") {
+        if (paletteOpen || wizardOpen || aboutOpen || addVarModal) return;
         e.preventDefault();
         setOpenMenu(null);
         setDialog("t_find_replace");
@@ -227,7 +268,7 @@ export default function App() {
 
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       const inInput = tag === "input" || tag === "textarea" || tag === "select";
-      if (inInput || dialog || paletteOpen || wizardOpen || aboutOpen || addVarModal) return;
+      if (inInput || dialog || paletteOpen || wizardOpen || aboutOpen || updaterOpen || addVarModal) return;
 
       // Global Undo / Redo
       if (mod && keyLower === "z" && !e.shiftKey) {
@@ -276,32 +317,36 @@ export default function App() {
       }
       if (e.key === "Enter" || e.key === "F2") {
         e.preventDefault();
-        const curRaw = getRowAt(selectedCell.r)?.[selectedCell.c]?.raw ?? "";
+        const loadedRow = getRowAt(selectedCell.r);
+        if (!loadedRow) return;
+        const curRaw = loadedRow[selectedCell.c]?.raw ?? "";
         setEditing({ r: selectedCell.r, c: selectedCell.c, val: curRaw });
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
+        if (!getRowAt(selectedCell.r)) return;
         await safeRun(async () => {
           await api.setCell(selectedCell.r, selectedCell.c, "");
           await refreshData();
         });
         return;
       }
-      // Direct typing starts editing immediately with that character
+      // Direct typing starts editing immediately with that character (only on loaded rows)
       if (!mod && !e.altKey && e.key.length === 1) {
         e.preventDefault();
+        if (!getRowAt(selectedCell.r)) return;
         setEditing({ r: selectedCell.r, c: selectedCell.c, val: e.key });
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, dialog, paletteOpen, wizardOpen, aboutOpen, addVarModal, editing, selectedCell, getRowAt, meta, refreshData, notify, safeRun, rowVirtualizer]);
+  }, [view, openMenu, dialog, paletteOpen, wizardOpen, aboutOpen, updaterOpen, addVarModal, editing, selectedCell, getRowAt, meta, refreshData, notify, safeRun, rowVirtualizer]);
 
   // Multi-cell Ctrl+V paste in Data View / Split View
   useEffect(() => {
     const onPaste = async (e: ClipboardEvent) => {
-      if ((view !== "data" && view !== "split") || dialog || paletteOpen || wizardOpen || aboutOpen || addVarModal || editing) return;
+      if ((view !== "data" && view !== "split") || dialog || paletteOpen || wizardOpen || aboutOpen || updaterOpen || addVarModal || editing) return;
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
       const text = e.clipboardData?.getData("text/plain");
@@ -315,7 +360,7 @@ export default function App() {
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [view, dialog, paletteOpen, wizardOpen, aboutOpen, addVarModal, editing, selectedCell, refreshData, notify, safeRun]);
+  }, [view, dialog, paletteOpen, wizardOpen, aboutOpen, updaterOpen, addVarModal, editing, selectedCell, refreshData, notify, safeRun]);
 
   const allVars = meta?.variables ?? [];
   const openDialog = (kind: DialogKind) => {
@@ -360,6 +405,9 @@ export default function App() {
           o.id === item.id ? { ...o, result: fresh, time: new Date().toLocaleTimeString() } : o
         )
       );
+      if (fresh.save_columns && fresh.save_columns.length > 0) {
+        await refreshData();
+      }
       notify(`Re-ran "${fresh.title}" on latest data`);
     } catch (e) {
       notify(String(e), true);
@@ -374,10 +422,12 @@ export default function App() {
     }
     let okCount = 0;
     let errCount = 0;
+    let anySaved = false;
     const updatedMap = new Map<string, OutputItem>();
     for (const item of targets) {
       try {
         const fresh = await api.runAnalysis(item.request!);
+        if (fresh.save_columns && fresh.save_columns.length > 0) anySaved = true;
         updatedMap.set(item.id, { ...item, result: fresh, time: new Date().toLocaleTimeString() });
         okCount++;
       } catch {
@@ -385,6 +435,7 @@ export default function App() {
       }
     }
     setOutputs((prev) => prev.map((o) => updatedMap.get(o.id) ?? o));
+    if (anySaved) await refreshData();
     if (errCount === 0) {
       notify(`Re-ran all ${okCount} analyses on latest data`);
     } else {
@@ -437,12 +488,19 @@ export default function App() {
   };
 
   const exportMarkdown = (item: OutputItem) => {
+    const escMd = (v: string | number | null | undefined) =>
+      String(v ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
     const r = item.result;
     const lines = [`# ${r.title}`, "", `> ${r.decision}`, ""];
     if (r.apa) lines.push(`**APA 7:** ${r.apa}`, "");
     for (const t of r.tables) {
-      lines.push(`## ${t.caption}`, "", `| ${t.headers.join(" | ")} |`, `| ${t.headers.map(() => "---").join(" | ")} |`);
-      for (const row of t.rows) lines.push(`| ${row.map((v) => v ?? "").join(" | ")} |`);
+      lines.push(
+        `## ${t.caption}`,
+        "",
+        `| ${t.headers.map(escMd).join(" | ")} |`,
+        `| ${t.headers.map(() => "---").join(" | ")} |`
+      );
+      for (const row of t.rows) lines.push(`| ${row.map(escMd).join(" | ")} |`);
       lines.push("");
     }
     if (r.r_code) lines.push("## Equivalent R Code", "", "```r", r.r_code, "```", "");
@@ -578,7 +636,7 @@ export default function App() {
             <div style={{ display: "flex", justifyContent: "center" }}><SigmaLogo size={42} /></div>
             <h3>Ready to Analyze</h3>
             <p>
-              Run any statistical test from <strong>Analyze</strong>, press <strong>Ctrl+K</strong> to search 58 commands,
+              Run any statistical test from <strong>Analyze</strong>, press <strong>Ctrl+K</strong> to search 68 commands,
               or drop a <strong>.sav / .xlsx / .csv</strong> file anywhere onto this window.
             </p>
             <div className="welcome-chips">
@@ -618,7 +676,15 @@ export default function App() {
               </div>
             </div>
             <div className="out-body">
-              <div className={`decision-box ${item.result.reject_h0 ? "reject" : ""}`}>
+              <div
+                className={`decision-box ${
+                  item.result.decision_tone
+                    ? item.result.decision_tone
+                    : item.result.reject_h0
+                      ? "reject"
+                      : ""
+                }`}
+              >
                 <strong>Interpretation:</strong> {item.result.decision}
               </div>
 
@@ -774,6 +840,7 @@ export default function App() {
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); safeRun(async () => { const m = await api.saveFileDialog("csv"); if (m) notify(m); }); }}><span>Export CSV (.csv)...</span>{hint("Plain text")}</button>
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); safeRun(async () => { const m = await api.saveProjectDialog(outputs); if (m) notify(m); }); }}><span>Save Project (.sigma)...</span>{hint("Data + Analyses")}</button>
                   <div className="drop-sep" />
+                  <button className="drop-btn" onClick={() => { setOpenMenu(null); setUpdaterOpen(true); }}><span>Check for Updates...</span>{hint("Signed releases")}</button>
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); setAboutOpen(true); }}><span>About SigmaStudio &amp; License...</span>{hint("MIT / Legal")}</button>
                 </div>
               )}
@@ -785,6 +852,7 @@ export default function App() {
                 <div className="dropdown">
                   <button className="drop-btn" onClick={() => openDialog("d_split_file")}><span>Split File...</span>{hint("Group-by all")}</button>
                   <button className="drop-btn" onClick={() => openDialog("d_select_cases")}><span>Select Cases (Filter)...</span>{hint("Active subset")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("d_merge_external")}><span>Merge / Join External File...</span>{hint("Join / Append")}</button>
                   <div className="drop-sep" />
                   <button className="drop-btn" onClick={() => openDialog("t_sort")}><span>Sort Cases...</span>{hint("Asc / Desc")}</button>
                   <button className="drop-btn" onClick={() => openDialog("t_find_replace")}><span>Find &amp; Replace...</span>{hint("Ctrl+H")}</button>
@@ -808,6 +876,7 @@ export default function App() {
                 <div className="dropdown">
                   <button className="drop-btn" onClick={() => openDialog("t_compute")}><span>Compute Variable...</span>{hint("Formula")}</button>
                   <button className="drop-btn" onClick={() => openDialog("t_recode")}><span>Recode into Different...</span>{hint("Range → Group")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("t_reverse_code")}><span>Reverse Code (Likert)...</span>{hint("1–5 / 1–7 flip")}</button>
                   <button className="drop-btn" onClick={() => openDialog("t_rank")}><span>Rank Cases...</span>{hint("RANK_var")}</button>
                   <div className="drop-sep" />
                   <button className="drop-btn" onClick={() => openDialog("t_standardize")}><span>Standardize (Z-Score)...</span>{hint("Z_var")}</button>
@@ -838,6 +907,8 @@ export default function App() {
                   <button className="drop-btn" onClick={() => openDialog("paired_t")}><span>Paired-Samples t-Test...</span>{hint("Before / After")}</button>
                   <button className="drop-btn" onClick={() => openDialog("one_way_anova")}><span>One-Way ANOVA...</span>{hint("Welch + Post-Hoc")}</button>
                   <button className="drop-btn" onClick={() => openDialog("two_way_anova")}><span>Two-Way ANOVA...</span>{hint("Interaction")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("repeated_anova")}><span>Repeated Measures ANOVA...</span>{hint("Within-Subj + GG ε")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("ancova")}><span>One-Way ANCOVA...</span>{hint("Type III + EMM")}</button>
                   <button className="drop-btn" onClick={() => openDialog("one_proportion")}><span>1-Proportion Test...</span>{hint("Exact Binomial")}</button>
                   <button className="drop-btn" onClick={() => openDialog("two_proportions")}><span>2-Proportions Test...</span>{hint("Pooled z")}</button>
                   <button className="drop-btn" onClick={() => openDialog("one_variance")}><span>1-Variance Test...</span>{hint("vs σ₀")}</button>
@@ -869,6 +940,12 @@ export default function App() {
                   <button className="drop-btn" onClick={() => openDialog("kmeans")}><span>K-Means Clustering...</span>{hint("Silhouette")}</button>
                   <button className="drop-btn" onClick={() => openDialog("power")}><span>Power &amp; Sample Size...</span>{hint("Required N")}</button>
                   <button className="drop-btn" onClick={() => openDialog("imr_chart")}><span>I-MR Control Chart...</span>{hint("SPC 3σ limits")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("xbar_r_chart")}><span>Xbar-R Control Chart...</span>{hint("Subgroup SPC")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("p_chart")}><span>p-Chart (Proportion Defective)...</span>{hint("Attribute SPC")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("u_chart")}><span>u-Chart (Defects per Unit)...</span>{hint("Poisson SPC")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("gage_rr")}><span>Gage R&amp;R (Crossed ANOVA)...</span>{hint("AIAG MSA / ndc")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("process_capability")}><span>Process Capability (Cp/Cpk)...</span>{hint("Six Sigma PPM")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("kaplan_meier")}><span>Kaplan-Meier Survival...</span>{hint("Log-Rank + S(t)")}</button>
                   <button className="drop-btn" onClick={() => openDialog("time_series")}><span>Time Series &amp; Forecast...</span>{hint("Trend + MA + ACF")}</button>
                 </div>
               )}
@@ -1147,7 +1224,7 @@ export default function App() {
               onClick={() => setAboutOpen(true)}
               title="About SigmaStudio"
             >
-              SigmaStudio v0.1.0
+              SigmaStudio v0.2.0
             </button>
             <span className="status-mono">
               {meta
@@ -1166,7 +1243,7 @@ export default function App() {
           <div className="drop-box">
             <Upload size={34} strokeWidth={1.6} color="var(--primary)" />
             <h3 style={{ margin: "10px 0 4px" }}>Drop Dataset to Open</h3>
-            <p style={{ margin: 0, color: "var(--text-muted)" }}>Supports .sav (SPSS), .xlsx, .csv, and .sigmastudio</p>
+            <p style={{ margin: 0, color: "var(--text-muted)" }}>Supports .sigma, .sav (SPSS), .xlsx, .csv, and .sigmastudio</p>
           </div>
         </div>
       )}
@@ -1267,7 +1344,7 @@ export default function App() {
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                 <SigmaLogo size={44} />
                 <div>
-                  <strong style={{ fontSize: 15 }}>SigmaStudio Desktop v0.1.0</strong>
+                  <strong style={{ fontSize: 15 }}>SigmaStudio Desktop v0.2.0</strong>
                   <div style={{ color: "var(--text-muted)", fontSize: 12 }}>
                     100% Pure-Rust Statistical Workbench · Tauri v2 · Apache ECharts
                   </div>
@@ -1287,12 +1364,23 @@ export default function App() {
                 respective owners.
               </p>
               <div className="modal-foot">
+                <button
+                  className="tb-btn"
+                  onClick={() => {
+                    setAboutOpen(false);
+                    setUpdaterOpen(true);
+                  }}
+                >
+                  Check for Updates
+                </button>
                 <button className="tb-btn primary" onClick={() => setAboutOpen(false)}>Close</button>
               </div>
             </div>
           </div>
         </div>
       )}
+
+      <UpdaterModal open={updaterOpen} currentVersion="0.2.0" onClose={() => setUpdaterOpen(false)} />
 
       {toast && <div className={`toast ${toast.err ? "err" : ""}`}>{toast.msg}</div>}
     </div>

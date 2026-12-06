@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { renderChartToPngBase64 } from "./components/EChartBox";
 import type {
   AnalysisResult,
   ColumnPeek,
@@ -14,6 +15,13 @@ export interface OpenedProjectDto {
   meta: DatasetMetaDto;
   outputs: OutputItem[];
   transform_history: string[];
+}
+
+export interface ExternalFileInfo {
+  path: string;
+  file_name: string;
+  n_rows: number;
+  variables: string[];
 }
 
 export const api = {
@@ -46,6 +54,30 @@ export const api = {
     invoke<TransformResponse>("run_transform", { request }),
   runAnalysis: (request: Record<string, unknown>) =>
     invoke<AnalysisResult>("run_analysis", { request }),
+  pickExternalFileForMerge: async (): Promise<ExternalFileInfo | null> => {
+    const selected = await open({
+      multiple: false,
+      filters: [
+        { name: "Data Files", extensions: ["csv", "xlsx", "xls", "sav", "sigma", "sigmastudio", "json"] },
+      ],
+    });
+    if (typeof selected === "string") {
+      return invoke<ExternalFileInfo>("inspect_external_file", { path: selected });
+    }
+    return null;
+  },
+  mergeExternalFile: (
+    path: string,
+    mode: "left_join" | "inner_join" | "append",
+    leftKey: string | null,
+    rightKey: string | null
+  ) =>
+    invoke<TransformResponse>("merge_external_file", {
+      path,
+      mode,
+      leftKey,
+      rightKey,
+    }),
 
   openFileDialog: async (): Promise<{ kind: "project"; project: OpenedProjectDto } | { kind: "data"; meta: DatasetMetaDto } | null> => {
     const selected = await open({
@@ -94,7 +126,11 @@ export const api = {
       filters: [{ name: ext === "docx" ? "Word Document (.docx)" : "HTML Report (.html)", extensions: [ext] }],
     });
     if (target) {
-      return invoke<string>("export_report_file", { items, path: target });
+      const richItems = items.map((item) => ({
+        ...item,
+        chart_images: (item.charts ?? []).map((ch) => renderChartToPngBase64(ch)),
+      }));
+      return invoke<string>("export_report_file", { items: richItems, path: target });
     }
     return null;
   },

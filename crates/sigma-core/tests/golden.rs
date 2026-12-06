@@ -645,7 +645,7 @@ fn transform_sav_and_docx_roundtrip() {
     let res = descriptives(&ds, &["Yas".into(), "Hasar_Tutari".into()]).unwrap();
     let docx_path = tmp.join("sigmastudio_test_report.docx");
     let html_path = tmp.join("sigmastudio_test_report.html");
-    export_report_docx(&[res.clone()], &docx_path).expect("docx ok");
+    export_report_docx(std::slice::from_ref(&res), &docx_path).expect("docx ok");
     export_report_html(&[res], &html_path).expect("html ok");
     assert!(fs::metadata(&docx_path).unwrap().len() > 400);
     assert!(fs::read_to_string(&html_path).unwrap().contains("SigmaStudio"));

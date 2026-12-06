@@ -173,7 +173,7 @@ pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
             3 => {
                 // Value labels record
                 let count = cur.read_i32()?.max(0) as usize;
-                let mut pairs: Vec<([u8; 8], String)> = Vec::with_capacity(count);
+                let mut pairs: Vec<([u8; 8], String)> = Vec::with_capacity(count.min(1024));
                 for _ in 0..count {
                     let val_bytes: [u8; 8] = cur
                         .read_bytes(8)?
@@ -217,14 +217,19 @@ pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
             6 => {
                 // Document record: n_lines * 80 bytes
                 let n_lines = cur.read_i32()?.max(0) as usize;
-                cur.skip(n_lines * 80)?;
+                let skip_bytes = n_lines
+                    .checked_mul(80)
+                    .ok_or_else(|| "Corrupt document record size in .sav file.".to_string())?;
+                cur.skip(skip_bytes)?;
             }
             7 => {
                 // Extension record
                 let subtype = cur.read_i32()?;
                 let elem_size = cur.read_i32()?.max(0) as usize;
                 let elem_count = cur.read_i32()?.max(0) as usize;
-                let total = elem_size * elem_count;
+                let total = elem_size
+                    .checked_mul(elem_count)
+                    .ok_or_else(|| "Corrupt extension record size in .sav file.".to_string())?;
                 let payload = cur.read_bytes(total)?;
 
                 match subtype {
@@ -337,10 +342,19 @@ pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
         let decompressed_buf: Vec<u8>;
         let big_end = cur.big_endian;
         let mut stream_cur = if compression == 2 {
+            const MAX_ZSAV_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
             let _zheader_ofs = cur.read_i64()?;
-            let ztrailer_ofs = cur.read_i64()? as usize;
+            let ztrailer_ofs_raw = cur.read_i64()?;
             let _ztrailer_len = cur.read_i64()?;
-            if ztrailer_ofs + 24 > bytes.len() {
+            if ztrailer_ofs_raw < 0 {
+                return Err("Corrupt ZLIB trailer offset in .sav file.".into());
+            }
+            let ztrailer_ofs = usize::try_from(ztrailer_ofs_raw)
+                .map_err(|_| "Corrupt ZLIB trailer offset in .sav file.".to_string())?;
+            let trailer_end = ztrailer_ofs
+                .checked_add(24)
+                .ok_or_else(|| "Corrupt ZLIB trailer offset in .sav file.".to_string())?;
+            if trailer_end > bytes.len() {
                 return Err("Corrupt ZLIB trailer offset in .sav file.".into());
             }
             let mut tcur = Cursor { buf: &bytes, pos: ztrailer_ofs, big_endian: big_end };
@@ -351,15 +365,30 @@ pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
             let mut out_raw = Vec::new();
             for _ in 0..n_blocks {
                 let _uncomp_ofs = tcur.read_i64()?;
-                let comp_ofs = tcur.read_i64()? as usize;
+                let comp_ofs_raw = tcur.read_i64()?;
                 let _uncomp_sz = tcur.read_i32()?;
                 let comp_sz = tcur.read_i32()?.max(0) as usize;
-                if comp_ofs + comp_sz > bytes.len() {
+                if comp_ofs_raw < 0 {
                     return Err("Corrupt ZLIB block bounds in .sav file.".into());
                 }
-                let mut dec = ZlibDecoder::new(&bytes[comp_ofs..comp_ofs + comp_sz]);
-                dec.read_to_end(&mut out_raw)
+                let comp_ofs = usize::try_from(comp_ofs_raw)
+                    .map_err(|_| "Corrupt ZLIB block bounds in .sav file.".to_string())?;
+                let comp_end = comp_ofs
+                    .checked_add(comp_sz)
+                    .ok_or_else(|| "Corrupt ZLIB block bounds in .sav file.".to_string())?;
+                if comp_end > bytes.len() {
+                    return Err("Corrupt ZLIB block bounds in .sav file.".into());
+                }
+                let remaining_budget = MAX_ZSAV_DECOMPRESSED_BYTES.saturating_sub(out_raw.len());
+                let dec = ZlibDecoder::new(&bytes[comp_ofs..comp_end]);
+                dec.take((remaining_budget as u64).saturating_add(1))
+                    .read_to_end(&mut out_raw)
                     .map_err(|e| format!("ZLIB decompression failed: {e}"))?;
+                if out_raw.len() > MAX_ZSAV_DECOMPRESSED_BYTES {
+                    return Err(
+                        "Decompressed .zsav stream exceeds 512 MB safety limit.".into(),
+                    );
+                }
             }
             decompressed_buf = out_raw;
             Cursor { buf: &decompressed_buf, pos: 0, big_endian: big_end }

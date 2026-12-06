@@ -27,6 +27,73 @@ fn tie_correction_sum(sorted_vals: &[f64]) -> f64 {
     sum
 }
 
+/// Exact two-sided permutation p-value for Mann-Whitney U (rank-sum) using DP over doubled ranks.
+/// Handles both untied and tied samples exactly for total N = n1 + n2 <= 25 in < 0.2 ms.
+fn mann_whitney_exact_p(ranks: &[f64], n1: usize, r1_obs: f64) -> Option<f64> {
+    let n = ranks.len();
+    if n == 0 || n > 25 || n1 == 0 || n1 >= n {
+        return None;
+    }
+    let doubled: Vec<usize> = ranks.iter().map(|&r| (r * 2.0).round() as usize).collect();
+    let total_sum: usize = doubled.iter().sum();
+    let mut dp = vec![vec![0u128; total_sum + 1]; n1 + 1];
+    dp[0][0] = 1;
+    let mut cur_max = 0usize;
+    for (idx, &w) in doubled.iter().enumerate() {
+        let max_c = (idx + 1).min(n1);
+        for c in (1..=max_c).rev() {
+            for s in (0..=cur_max).rev() {
+                let cnt = dp[c - 1][s];
+                if cnt > 0 {
+                    dp[c][s + w] += cnt;
+                }
+            }
+        }
+        cur_max += w;
+    }
+
+    let total_ways: u128 = dp[n1].iter().sum();
+    if total_ways == 0 {
+        return None;
+    }
+    let mu_2r1 = (n1 as f64) * (total_sum as f64) / (n as f64);
+    let obs_dev = ((r1_obs * 2.0) - mu_2r1).abs();
+    let mut extreme: u128 = 0;
+    for (s, &cnt) in dp[n1].iter().enumerate() {
+        if cnt > 0 && ((s as f64) - mu_2r1).abs() + 1e-9 >= obs_dev {
+            extreme += cnt;
+        }
+    }
+    Some(((extreme as f64) / (total_ways as f64)).clamp(0.0, 1.0))
+}
+
+/// Exact two-sided permutation p-value for Wilcoxon Signed-Rank test using DP over doubled ranks.
+/// Handles both untied and tied |d| ranks exactly for non-zero count n <= 25 in < 0.1 ms.
+fn wilcoxon_exact_p(ranks: &[f64], w_obs: f64) -> Option<f64> {
+    let n = ranks.len();
+    if n == 0 || n > 25 {
+        return None;
+    }
+    let doubled: Vec<usize> = ranks.iter().map(|&r| (r * 2.0).round() as usize).collect();
+    let max_sum: usize = doubled.iter().sum();
+    let mut dp = vec![0u128; max_sum + 1];
+    dp[0] = 1;
+    let mut cur_max = 0usize;
+    for &w in &doubled {
+        for s in (0..=cur_max).rev() {
+            let cnt = dp[s];
+            if cnt > 0 {
+                dp[s + w] += cnt;
+            }
+        }
+        cur_max += w;
+    }
+    let total_ways = 1u128 << n;
+    let obs_2w = (w_obs * 2.0).round() as usize;
+    let low_tail: u128 = dp.iter().take(obs_2w + 1).sum();
+    Some(((2.0 * (low_tail as f64)) / (total_ways as f64)).clamp(0.0, 1.0))
+}
+
 pub fn mann_whitney_test(
     ds: &Dataset,
     val_col: &str,
@@ -65,7 +132,12 @@ pub fn mann_whitney_test(
     let tie = tie_correction_sum(&combined);
     let sigma_u = ((n1 * n2 / 12.0) * ((n + 1.0) - tie / (n * (n - 1.0)))).max(1e-12).sqrt();
     let z = ((u1 - mu_u).abs() - 0.5).max(0.0) / sigma_u;
-    let p_val = 2.0 * (1.0 - Normal::standard().cdf(z));
+    let p_asymp = (2.0 * (1.0 - Normal::standard().cdf(z))).clamp(0.0, 1.0);
+    let exact_p = mann_whitney_exact_p(&ranks, s1.len(), r1);
+    let (p_val, method_lbl) = match exact_p {
+        Some(pe) => (pe, "Exact Permutation (N ≤ 25)"),
+        None => (p_asymp, "Asymptotic Normal"),
+    };
     let reject = p_val < alpha;
     let name1 = gm.format_label(g1).unwrap_or(g1).to_string();
     let name2 = gm.format_label(g2).unwrap_or(g2).to_string();
@@ -75,9 +147,10 @@ pub fn mann_whitney_test(
 
     Ok(AnalysisResult {
         title: format!("Mann-Whitney U Test — {val_col} by {grp_col}"),
-        decision: format!("U = {u1:.2}, p = {p_val:.4} → {}.", if reject { "Reject H₀; groups differ significantly" } else { "Fail to reject H₀" }),
-        apa: Some(format!("Mann-Whitney U = {u1:.1}, p = {p_val:.4}.")),
+        decision: format!("U = {u1:.2}, p = {p_val:.4} ({method_lbl}) → {}.", if reject { "Reject H₀; groups differ significantly" } else { "Fail to reject H₀" }),
+        apa: Some(format!("Mann-Whitney U = {u1:.1}, p = {p_val:.4} ({method_lbl}).")),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Group Medians".into(),
@@ -89,12 +162,12 @@ pub fn mann_whitney_test(
             },
             StatTable {
                 caption: "Test Statistics".into(),
-                headers: vec!["Test", "U Statistic", "z", "p-value"].into_iter().map(String::from).collect(),
-                rows: vec![vec![serde_json::json!("Mann-Whitney U"), serde_json::json!(round4(u1)), serde_json::json!(round4(z)), serde_json::json!(round4(p_val))]],
+                headers: vec!["Test", "U Statistic", "z", "p-value", "Method", "Asymptotic p"].into_iter().map(String::from).collect(),
+                rows: vec![vec![serde_json::json!("Mann-Whitney U"), serde_json::json!(round4(u1)), serde_json::json!(round4(z)), serde_json::json!(round4(p_val)), serde_json::json!(method_lbl), serde_json::json!(round4(p_asymp))]],
             },
         ],
         charts: vec![],
-        r_code: format!("wilcox.test(`{val_col}` ~ `{grp_col}`, data = data)"),
+        r_code: format!("wilcox.test(`{val_col}` ~ `{grp_col}`, data = data, exact = {})", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
         spss_syntax: format!("NPAR TESTS /M-W= {val_col} BY {grp_col}('{g1}' '{g2}')."),
         save_columns: None,
     })
@@ -128,14 +201,20 @@ pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result
     let tie = tie_correction_sum(&abs_d);
     let sd = ((nf * (nf + 1.0) * (2.0 * nf + 1.0) - 0.5 * tie) / 24.0).max(1e-12).sqrt();
     let z = (w - mu).abs() / sd;
-    let p_val = 2.0 * (1.0 - Normal::standard().cdf(z));
+    let p_asymp = (2.0 * (1.0 - Normal::standard().cdf(z))).clamp(0.0, 1.0);
+    let exact_p = wilcoxon_exact_p(&ranks, w);
+    let (p_val, method_lbl) = match exact_p {
+        Some(pe) => (pe, "Exact Permutation (n ≤ 25)"),
+        None => (p_asymp, "Asymptotic Normal"),
+    };
     let reject = p_val < alpha;
 
     Ok(AnalysisResult {
         title: format!("Wilcoxon Signed-Rank Test — {col1} vs {col2}"),
-        decision: format!("W = {w:.2}, p = {p_val:.4} → {}.", if reject { "Reject H₀; significant paired difference" } else { "Fail to reject H₀" }),
-        apa: Some(format!("Wilcoxon signed-rank test: W = {w:.1}, p = {p_val:.4}.")),
+        decision: format!("W = {w:.2}, p = {p_val:.4} ({method_lbl}) → {}.", if reject { "Reject H₀; significant paired difference" } else { "Fail to reject H₀" }),
+        apa: Some(format!("Wilcoxon signed-rank test: W = {w:.1}, p = {p_val:.4} ({method_lbl}).")),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Paired Medians".into(),
@@ -147,12 +226,12 @@ pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result
             },
             StatTable {
                 caption: "Test Statistics".into(),
-                headers: vec!["Test", "W Statistic", "z", "p-value"].into_iter().map(String::from).collect(),
-                rows: vec![vec![serde_json::json!("Wilcoxon Signed-Rank"), serde_json::json!(round4(w)), serde_json::json!(round4(z)), serde_json::json!(round4(p_val))]],
+                headers: vec!["Test", "W Statistic", "z", "p-value", "Method", "Asymptotic p"].into_iter().map(String::from).collect(),
+                rows: vec![vec![serde_json::json!("Wilcoxon Signed-Rank"), serde_json::json!(round4(w)), serde_json::json!(round4(z)), serde_json::json!(round4(p_val)), serde_json::json!(method_lbl), serde_json::json!(round4(p_asymp))]],
             },
         ],
         charts: vec![],
-        r_code: format!("wilcox.test(data[[\"{col1}\"]], data[[\"{col2}\"]], paired = TRUE)"),
+        r_code: format!("wilcox.test(data[[\"{col1}\"]], data[[\"{col2}\"]], paired = TRUE, exact = {})", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
         spss_syntax: format!("NPAR TESTS /WILCOXON={col1} WITH {col2} (PAIRED)."),
         save_columns: None,
     })
@@ -247,6 +326,7 @@ pub fn kruskal_wallis_test(
         decision: format!("H({}) = {h_stat:.4}, p = {p_val:.4} → {}.", k - 1, if reject { "Reject H₀; groups differ significantly" } else { "Fail to reject H₀" }),
         apa: Some(format!("Kruskal-Wallis H({}) = {h_stat:.2}, p = {p_val:.4}.", k - 1)),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables,
         charts: vec![],
         r_code: format!("kruskal.test(`{val_col}` ~ as.factor(`{grp_col}`), data = data)"),
@@ -301,6 +381,7 @@ pub fn friedman_test(ds: &Dataset, cols: &[String], alpha: f64) -> Result<Analys
         decision: format!("χ²({}) = {chi2:.4}, p = {p_val:.4}, Kendall's W = {kendall_w:.3} → {}.", k - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
         apa: Some(format!("Friedman χ²({}) = {chi2:.2}, p = {p_val:.4}, W = {kendall_w:.3}.", k - 1)),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable { caption: "Ranks Summary".into(), headers: vec!["Measurement", "N", "Median", "Mean Rank"].into_iter().map(String::from).collect(), rows: group_rows },
             StatTable { caption: "Friedman Test Statistics".into(), headers: vec!["N", "χ²", "df", "Kendall's W", "p-value"].into_iter().map(String::from).collect(), rows: vec![vec![serde_json::json!(n), serde_json::json!(round4(chi2)), serde_json::json!(k - 1), serde_json::json!(round4(kendall_w)), serde_json::json!(round4(p_val))]] },
@@ -351,6 +432,7 @@ pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<
         decision: format!("Discordant pairs: {b} vs {c}. Exact p = {exact_p:.4} → {}.", if reject { "Reject H₀; significant change" } else { "Fail to reject H₀" }),
         apa: Some(format!("McNemar's test exact p = {exact_p:.4} (χ² = {chi2_cc:.2}).")),
         reject_h0: Some(reject),
+        decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "2×2 Paired Crosstabulation".into(),
@@ -530,6 +612,7 @@ pub fn probability_calc(
         decision: format!("Computed {} distribution ({mode}) at {value}.", dist_name.to_uppercase()),
         apa: None,
         reject_h0: None,
+        decision_tone: None,
         tables: vec![StatTable { caption: "Distribution Results".into(), headers: vec!["Calculation".into(), "Value".into()], rows }],
         charts: vec![ChartSpec {
             title: format!("{} Distribution", dist_name.to_uppercase()),

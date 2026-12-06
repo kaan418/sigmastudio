@@ -233,13 +233,18 @@ fn build_dataset_from_strings(headers: Vec<String>, rows: Vec<Vec<String>>) -> D
     let mut columns = Vec::with_capacity(n_cols);
 
     for (c, header) in headers.iter().enumerate() {
+        let comma_hint = Dataset::infer_column_comma_is_thousands(
+            rows.iter()
+                .map(|row| row.get(c).map(|x| x.trim()).unwrap_or(""))
+                .filter(|s| !is_missing_token(s)),
+        );
         let mut non_missing = 0usize;
         let mut numeric_ok = 0usize;
         for row in &rows {
             let s = row.get(c).map(|x| x.trim()).unwrap_or("");
             if !is_missing_token(s) {
                 non_missing += 1;
-                if Dataset::parse_number(s).is_some() {
+                if Dataset::parse_number_with_hint(s, comma_hint).is_some() {
                     numeric_ok += 1;
                 }
             }
@@ -255,7 +260,7 @@ fn build_dataset_from_strings(headers: Vec<String>, rows: Vec<Vec<String>>) -> D
                     if is_missing_token(s) {
                         None
                     } else {
-                        Dataset::parse_number(s)
+                        Dataset::parse_number_with_hint(s, comma_hint)
                     }
                 })
                 .collect();

@@ -225,8 +225,8 @@ fn nist_ols_wampler1_degree5_polynomial() {
     }
     assert_eq!(ys.len(), 21);
     let fit = ols_fit_core(&ys, &x_cols).expect("Wampler1 OLS");
-    for j in 0..6 {
-        assert_rel_close(fit.beta[j], 1.0, 1e-6, &format!("Wampler1.B{j}"));
+    for (j, &b) in fit.beta.iter().enumerate().take(6) {
+        assert_rel_close(b, 1.0, 1e-6, &format!("Wampler1.B{j}"));
     }
     assert_rel_close(fit.r_squared, 1.0, 1e-12, "Wampler1.R2");
     assert!(fit.residual_sd < 1e-6, "Wampler1.ResSD expected ~0, got {}", fit.residual_sd);

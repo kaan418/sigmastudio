@@ -41,6 +41,7 @@ pub fn standalone_graph(
                 decision: format!("N = {}, Mean = {m:.4}, SD = {sd:.4}, Range = [{min:.2}, {max:.2}].", vals.len()),
                 apa: None,
                 reject_h0: None,
+                decision_tone: None,
                 tables: vec![],
                 charts: vec![ChartSpec {
                     title: format!("Histogram of {x_col} (Normal Overlay)"),
@@ -86,6 +87,7 @@ pub fn standalone_graph(
                 decision: format!("Displayed boxplot across {} group(s).", groups_json.len()),
                 apa: None,
                 reject_h0: None,
+                decision_tone: None,
                 tables: vec![StatTable {
                     caption: "Boxplot Summary".into(),
                     headers: vec!["Group", "N", "Mean", "Median", "SD"].into_iter().map(String::from).collect(),
@@ -131,6 +133,7 @@ pub fn standalone_graph(
                 decision: format!("N = {} pairs. Linear fit: {yc} = {intercept:.3} + {slope:.4}·{x_col}.", xs.len()),
                 apa: None,
                 reject_h0: None,
+                decision_tone: None,
                 tables: vec![],
                 charts: vec![ChartSpec {
                     title: format!("{yc} vs {x_col}"),
@@ -156,7 +159,7 @@ pub fn standalone_graph(
                 return Ok(AnalysisResult {
                     title: format!("Bar Chart — Mean of {yc} by {x_col}"),
                     decision: format!("Plotted group means of {yc} across {} categories of {x_col}.", labels.len()),
-                    apa: None, reject_h0: None, tables: vec![],
+                    apa: None, reject_h0: None, decision_tone: None, tables: vec![],
                     charts: vec![ChartSpec {
                         title: format!("Mean {yc} by {x_col}"),
                         chart_type: "bar".into(),
@@ -177,7 +180,7 @@ pub fn standalone_graph(
             Ok(AnalysisResult {
                 title: format!("Bar Chart — {x_col}"),
                 decision: format!("Plotted frequency counts across {} categories of {x_col}.", labels.len()),
-                apa: None, reject_h0: None, tables: vec![],
+                apa: None, reject_h0: None, decision_tone: None, tables: vec![],
                 charts: vec![ChartSpec {
                     title: format!("Counts of {x_col}"),
                     chart_type: "bar".into(),
@@ -226,7 +229,7 @@ pub fn standalone_graph(
             Ok(AnalysisResult {
                 title: format!("Interval Plot ({pct}% CI) — {x_col} by {gc}"),
                 decision: format!("Computed {pct}% confidence intervals for group means of {x_col} across {} groups.", labels.len()),
-                apa: None, reject_h0: None,
+                apa: None, reject_h0: None, decision_tone: None,
                 tables: vec![StatTable {
                     caption: format!("Group Means & {pct}% Confidence Intervals"),
                     headers: vec!["Group".into(), "N".into(), "Mean".into(), "SD".into(), format!("{pct}% CI Lower"), format!("{pct}% CI Upper")],
@@ -260,7 +263,7 @@ pub fn standalone_graph(
             Ok(AnalysisResult {
                 title: format!("Dotplot — {x_col}"),
                 decision: format!("Stacked dotplot for N = {} observations of {x_col}.", vals.len()),
-                apa: None, reject_h0: None, tables: vec![],
+                apa: None, reject_h0: None, decision_tone: None, tables: vec![],
                 charts: vec![ChartSpec {
                     title: format!("Dotplot of {x_col}"),
                     chart_type: "dotplot".into(),
@@ -298,7 +301,7 @@ pub fn standalone_graph(
             Ok(AnalysisResult {
                 title: format!("Pareto Chart (80/20) — {x_col}"),
                 decision: format!("Sorted {} categories by descending frequency (Total N = {}).", labels.len(), total as usize),
-                apa: None, reject_h0: None,
+                apa: None, reject_h0: None, decision_tone: None,
                 tables: vec![StatTable {
                     caption: "Pareto Frequency Table".into(),
                     headers: vec!["Category", "Count", "Percent (%)", "Cumulative (%)"].into_iter().map(String::from).collect(),
@@ -328,7 +331,7 @@ pub fn standalone_graph(
             Ok(AnalysisResult {
                 title: format!("Normal P-P Plot — {x_col}"),
                 decision: format!("Compared observed cumulative probabilities against Normal(μ={m:.2}, σ={sd:.2}) for N={n}."),
-                apa: None, reject_h0: None, tables: vec![],
+                apa: None, reject_h0: None, decision_tone: None, tables: vec![],
                 charts: vec![ChartSpec {
                     title: format!("Normal P-P Plot of {x_col}"),
                     chart_type: "qq".into(),
@@ -352,7 +355,7 @@ pub fn standalone_graph(
             Ok(AnalysisResult {
                 title: format!("Normal Q-Q Plot — {x_col}"),
                 decision: format!("Compared observed quantiles against theoretical Normal quantiles for N={n}."),
-                apa: None, reject_h0: None, tables: vec![],
+                apa: None, reject_h0: None, decision_tone: None, tables: vec![],
                 charts: vec![ChartSpec {
                     title: format!("Normal Q-Q Plot of {x_col}"),
                     chart_type: "qq".into(),

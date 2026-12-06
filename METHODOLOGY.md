@@ -64,6 +64,17 @@ SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust
   - Within-process standard deviation estimate: $\hat{\sigma}_{\text{within}} = \overline{MR} / d_2$ with **$d_2 = 1.128$** (subgroup size $n = 2$).
   - Individuals chart: $\text{CL} = \bar{x}$, $\text{UCL}/\text{LCL} = \bar{x} \pm 3\hat{\sigma}_{\text{within}}$.
   - Moving Range chart: $\text{CL} = \overline{MR}$, $\text{UCL} = D_4 \cdot \overline{MR}$ with **$D_4 = 3.267$**, $\text{LCL} = 0$.
+- **Xbar-R Subgroup Control Charts (ASTM E2587):**
+  - Consecutive subgroups of size $n \in \{2,\dots,10\}$ using exact ASTM/Minitab factors $(A_2, D_3, D_4, d_2)$: $\text{UCL}_{\bar{X}} = \overline{\bar{X}} + A_2 \bar{R}$, $\text{LCL}_{\bar{X}} = \overline{\bar{X}} - A_2 \bar{R}$, $\text{UCL}_R = D_4 \bar{R}$, $\text{LCL}_R = D_3 \bar{R}$, $\hat{\sigma}_{\text{within}} = \bar{R} / d_2$. Any trailing remainder $n_{\text{obs}} \bmod n$ is noted in the output caption.
+- **Process Capability Analysis (Normal, AIAG / Minitab Convention):**
+  - Potential (within): $C_p = (\text{USL} - \text{LSL})/(6\hat{\sigma}_w)$, $C_{pk} = \min\!\big((\bar{x}-\text{LSL})/(3\hat{\sigma}_w),\ (\text{USL}-\bar{x})/(3\hat{\sigma}_w)\big)$ using $\overline{MR}/d_2$ ($n=1$) or $\bar{R}/d_2$ ($n=2\dots10$).
+  - Performance (overall): $P_p, P_{pk}$ using sample SD $s$ ($ddof = 1$).
+  - Target index $C_{pm}$ uses the plug-in denominator $6\sqrt{s^2 + (\bar{x} - T)^2}$.
+  - Benchmark Z-score follows AIAG/Minitab $Z_{\text{bench}} = \Phi^{-1}(1 - P_{\text{total}})$ for both within and overall tail probabilities.
+- **Repeated Measures ANOVA (One-Way Within-Subjects):**
+  - Cancellation-free residual sum of squares $SS_{\text{err}} = \sum_{i,j}\big((x_{ij} - \bar{x}_{i\cdot}) - (\bar{x}_{\cdot j} - \bar{x}_{\cdot\cdot})\big)^2$, Partial $\eta^2 = SS_{\text{cond}}/(SS_{\text{cond}} + SS_{\text{err}})$, Greenhouse–Geisser $\hat{\varepsilon} = (\operatorname{tr}(C))^2 / \big((k-1)\sum_{a,b} C_{ab}^2\big)$ from the double-centered sample covariance matrix $C$, and Bonferroni-adjusted pairwise paired $t$-tests.
+- **Kaplan–Meier Survival Analysis & Log-Rank Test:**
+  - Single-pass $O(N \log N)$ product-limit estimator $\hat{S}(t) = \prod_{t_j \le t}(1 - d_j / n_j)$, Greenwood standard error $\text{SE}(\hat{S}(t)) = \hat{S}(t)\sqrt{\sum d_j / (n_j(n_j - d_j))}$, **Median Survival** defined as the earliest event time $t_j$ where $\hat{S}(t_j) \le 0.50$ (SPSS `KM` convention; note that R's `survfit` averages $t_j$ with the next event time when $\hat{S}(t)$ lands identically on $0.50$), Restricted Mean Survival Time (RMST) integrated up to each group's maximum observed time $\tau_g$ (SPSS convention), and multi-group Mantel–Cox Log-Rank $\chi^2 = (O - E)^T V^+ (O - E)$ via SVD pseudoinverse with effective rank degrees of freedom.
 - **Time Series:** Linear OLS trend, centered/trailing moving average, lag-$k$ autocorrelation function (ACF), and multi-step trend forecast.
 
 ---

@@ -1,10 +1,11 @@
 # Mathematical Validation Report
 
-SigmaStudio's statistical core (`sigma-core`) is verified continuously by **41 automated Rust integration tests** spanning three independent verification pillars:
+SigmaStudio's statistical core (`sigma-core`) is verified continuously by **59 automated Rust integration tests** spanning four independent verification pillars:
 
 1. **NIST StRD (15-Digit Certified Reference Benchmarks)** — `crates/sigma-core/tests/nist.rs`
 2. **SciPy & Statsmodels Cross-Validation (36 Frozen Fixtures)** — `crates/sigma-core/tests/golden.rs`
 3. **Edge-Case, Zero-Panic & ReadStat (`.sav`) Interoperability Suite** — `crates/sigma-core/tests/edge_cases.rs` & `tests/golden.rs`
+4. **v0.2.0 Quality, ANCOVA, Repeated-Measures, Survival, Merge/Join, Rich Report & Exact Permutation Suite** — `crates/sigma-core/tests/v02_features.rs` (18 tests covering AIAG Process Capability, ASTM E2587 Xbar-R, p-Chart & u-Chart, AIAG Crossed Gage R&R ANOVA, One-Way ANCOVA Type III + EMM, SciPy Repeated Measures ANOVA + Greenhouse-Geisser $\varepsilon$, exact Mantel-Cox Kaplan-Meier Log-Rank, Likert Reverse Coding, Merge/Join + Append, DOCX/HTML embedded PNG charts, small-sample exact permutation $p$-values, and independent audit regressions)
 
 All tests execute locally in **< 0.15 seconds** via `cargo test -p sigma-core` with zero network access and zero external runtimes.
 
@@ -75,4 +76,4 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
 cargo test -p sigma-core
 ```
 
-Expected result: **41 passed; 0 failed** (`tests/nist.rs`: 7 tests covering 10 NIST StRD datasets; `tests/golden.rs`: 22 test functions covering 36 SciPy/Statsmodels fixtures; `tests/edge_cases.rs`: 12 edge-case & regression tests).
+Expected result: **59 passed; 0 failed** (`tests/nist.rs`: 7 tests covering 10 NIST StRD datasets; `tests/golden.rs`: 22 test functions covering 36 SciPy/Statsmodels fixtures; `tests/edge_cases.rs`: 12 edge-case & regression tests; `tests/v02_features.rs`: 18 tests covering Process Capability, Xbar-R, p/u-Charts, Gage R&R, ANCOVA, Repeated Measures ANOVA, Kaplan-Meier + Log-Rank, Likert Reverse Coding, Merge/Join, embedded PNG DOCX/HTML reports, exact permutation $p$-values, and audit regressions).
