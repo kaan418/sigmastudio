@@ -74,11 +74,15 @@ struct SavVarSlot {
     measure: Measure,
 }
 
-/// Pure-Rust reader for SPSS System Files (.sav) following the open PSPP/SPSS specification.
-/// Supports uncompressed (compression=0) and bytecode-compressed (compression=1) files,
-/// long variable names (subtype 13), value labels (records 3/4), and display measure (subtype 11).
 pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
     let bytes = fs::read(path).map_err(|e| format!("Failed to read .sav file: {e}"))?;
+    read_sav_bytes(&bytes)
+}
+
+/// Pure-Rust reader for SPSS System Files (.sav) from raw bytes.
+/// Supports uncompressed (compression=0) and bytecode-compressed (compression=1) files,
+/// long variable names (subtype 13), value labels (records 3/4), and display measure (subtype 11).
+pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
     if bytes.len() < 176 {
         return Err("File is too small to be a valid SPSS .sav file.".into());
     }
@@ -87,7 +91,7 @@ pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
         return Err("Not a valid SPSS .sav file (missing $FL2 header).".into());
     }
 
-    let mut cur = Cursor::new(&bytes);
+    let mut cur = Cursor::new(bytes);
     cur.skip(64)?; // magic + product name
     let raw_layout = cur.read_i32()?;
     if raw_layout == 2i32.swap_bytes() || raw_layout == 3i32.swap_bytes() {
@@ -357,7 +361,7 @@ pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
             if trailer_end > bytes.len() {
                 return Err("Corrupt ZLIB trailer offset in .sav file.".into());
             }
-            let mut tcur = Cursor { buf: &bytes, pos: ztrailer_ofs, big_endian: big_end };
+            let mut tcur = Cursor { buf: bytes, pos: ztrailer_ofs, big_endian: big_end };
             let _zbias = tcur.read_i64()?;
             let _zzero = tcur.read_i64()?;
             let _block_size = tcur.read_i32()?;
@@ -393,7 +397,7 @@ pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
             decompressed_buf = out_raw;
             Cursor { buf: &decompressed_buf, pos: 0, big_endian: big_end }
         } else {
-            Cursor { buf: &bytes, pos: cur.pos, big_endian: big_end }
+            Cursor { buf: bytes, pos: cur.pos, big_endian: big_end }
         };
 
         // Bytecode-compressed data reader
@@ -530,10 +534,10 @@ fn pad_ascii(s: &str, len: usize) -> Vec<u8> {
     b
 }
 
-/// Pure-Rust writer for standards-compliant SPSS System Files (.sav).
+/// Pure-Rust writer for standards-compliant SPSS System Files (.sav) returning raw bytes.
 /// Preserves long variable names (subtype 13), variable labels, missing value codes,
 /// value labels (1 ⇄ A), decimals, measurement levels (subtype 11), and numeric/text data.
-pub fn write_sav_file(ds: &Dataset, path: &Path) -> Result<(), String> {
+pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
     let mut out: Vec<u8> = Vec::new();
     let push_i32 = |buf: &mut Vec<u8>, v: i32| buf.extend_from_slice(&v.to_le_bytes());
     let push_f64 = |buf: &mut Vec<u8>, v: f64| buf.extend_from_slice(&v.to_le_bytes());
@@ -797,6 +801,11 @@ pub fn write_sav_file(ds: &Dataset, path: &Path) -> Result<(), String> {
         }
     }
 
+    Ok(out)
+}
+
+pub fn write_sav_file(ds: &Dataset, path: &Path) -> Result<(), String> {
+    let out = write_sav_bytes(ds)?;
     fs::write(path, out).map_err(|e| format!("Failed to write .sav file: {e}"))?;
     Ok(())
 }

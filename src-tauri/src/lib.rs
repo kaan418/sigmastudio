@@ -4,26 +4,23 @@ use sigma_core::io::{
     load_golden_grid_json, read_csv_file, read_project_file, read_xlsx_file, write_csv_file,
     write_project_file, write_xlsx_file,
 };
-use sigma_core::report::{export_report_docx_rich, export_report_html_rich, ReportItem};
+use sigma_core::pipeline::{
+    apply_saved_columns, apply_transform_request, execute_analysis_with_views, ActiveFilter,
+    AnalysisRequest, TransformRequest,
+};
+use sigma_core::recipe::{
+    execute_recipe, inspect_recipe_against_dataset, load_recipe_file, save_recipe_file,
+    validate_recipe, RecipeCompatibility, RecipeRunResult, RecipeStep, SigmaRecipe, RECIPE_FORMAT,
+};
+use sigma_core::report::{
+    export_report_docx_rich, export_report_html_rich, save_chart_png_base64, save_chart_svg,
+    ReportItem,
+};
 use sigma_core::sav::{read_sav_file, write_sav_file};
-use sigma_core::stats::{
-    ancova_one_way, chi_square_crosstab, column_quick_peek, correlation_matrix,
-    descriptives_custom, factor_pca, frequencies_custom, friedman_test, gage_rr_crossed,
-    gof_chisquare, graphical_summary, imr_control_chart, kaplan_meier_survival,
-    kmeans_clustering, kruskal_wallis_test, linear_regression, logistic_regression,
-    mann_whitney_test, mcnemar_test, means_report, normality, one_proportion_col, one_sample_t,
-    one_variance_col, one_way_anova, p_chart, paired_t, partial_correlation, power_analysis,
-    probability_calc, process_capability, ratio_stats, reliability_cronbach,
-    repeated_measures_anova, standalone_graph, summarized_test, time_series_analysis,
-    two_proportions_col, two_sample_t, two_variances_test, two_way_anova, u_chart, wilcoxon_test,
-    xbar_r_control_chart, AnalysisResult, ColumnPeek,
-};
-use sigma_core::transform::{
-    aggregate_by_group, append_rows, clean_empty_rows, compute_variable, filter_indices,
-    filter_rows, find_replace, impute_missing, math_transform, merge_join, rank_cases,
-    recode_column, remove_duplicates, reverse_code_likert, sort_rows, stack_columns,
-    standardize_columns, unstack_column,
-};
+use sigma_core::stats::{column_quick_peek, AnalysisResult, ColumnPeek};
+use sigma_core::syntax::parse_syntax_script;
+use sigma_core::transform::{append_rows, filter_indices, merge_join};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tauri::State;
@@ -40,14 +37,6 @@ fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(|e| e.into_inner())
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-struct ActiveFilter {
-    col_name: String,
-    operator: String,
-    value: String,
-    label: String,
-}
-
 #[derive(Serialize, Deserialize)]
 struct SigmaProject {
     format: String,
@@ -59,6 +48,8 @@ struct SigmaProject {
     active_filter: Option<ActiveFilter>,
     #[serde(default)]
     transform_history: Vec<String>,
+    #[serde(default)]
+    recipe_steps: Vec<RecipeStep>,
     #[serde(default)]
     outputs: Vec<serde_json::Value>,
 }
@@ -75,9 +66,15 @@ struct WorkspaceSnapshot {
     split_col: Option<String>,
     active_filter: Option<ActiveFilter>,
     transform_history: Vec<String>,
+    recipe_steps: Vec<RecipeStep>,
 }
 
-type ViewTuple = (Option<String>, Option<ActiveFilter>, Vec<String>);
+type ViewTuple = (
+    Option<String>,
+    Option<ActiveFilter>,
+    Vec<String>,
+    Vec<RecipeStep>,
+);
 
 struct AppState {
     dataset: RwLock<Dataset>,
@@ -86,6 +83,7 @@ struct AppState {
     split_col: RwLock<Option<String>>,
     active_filter: RwLock<Option<ActiveFilter>>,
     transform_history: RwLock<Vec<String>>,
+    recipe_steps: RwLock<Vec<RecipeStep>>,
 }
 
 impl AppState {
@@ -99,6 +97,7 @@ impl AppState {
             split_col: RwLock::new(None),
             active_filter: RwLock::new(None),
             transform_history: RwLock::new(Vec::new()),
+            recipe_steps: RwLock::new(Vec::new()),
         }
     }
 
@@ -107,17 +106,19 @@ impl AppState {
             read_lock(&self.split_col).clone(),
             read_lock(&self.active_filter).clone(),
             read_lock(&self.transform_history).clone(),
+            read_lock(&self.recipe_steps).clone(),
         )
     }
 
     fn push_undo_with_views(&self, dataset: Dataset, views: ViewTuple) {
-        let (split_col, active_filter, transform_history) = views;
+        let (split_col, active_filter, transform_history, recipe_steps) = views;
         let mut u = write_lock(&self.undo_stack);
         u.push(WorkspaceSnapshot {
             dataset,
             split_col,
             active_filter,
             transform_history,
+            recipe_steps,
         });
         if u.len() > 25 {
             u.remove(0);
@@ -134,6 +135,7 @@ impl AppState {
         *write_lock(&self.split_col) = None;
         *write_lock(&self.active_filter) = None;
         write_lock(&self.transform_history).clear();
+        write_lock(&self.recipe_steps).clear();
     }
 
     fn sync_views_after_schema_change(&self, ds: &Dataset) {
@@ -246,13 +248,15 @@ fn get_grid_slice(
 
 #[tauri::command]
 fn set_split_file(state: State<AppState>, col: Option<String>) -> Result<DatasetMetaDto, String> {
-    if let Some(ref c) = col {
+    let cleaned = col.filter(|s| !s.trim().is_empty());
+    if let Some(ref c) = cleaned {
         let ds = read_lock(&state.dataset);
         if ds.col_index(c).is_none() {
             return Err(format!("Split column not found: {c}"));
         }
     }
-    *write_lock(&state.split_col) = col.filter(|s| !s.trim().is_empty());
+    *write_lock(&state.split_col) = cleaned.clone();
+    write_lock(&state.recipe_steps).push(RecipeStep::SetSplit { col_name: cleaned });
     Ok(meta_dto(&state))
 }
 
@@ -265,6 +269,7 @@ fn set_select_cases(
 ) -> Result<DatasetMetaDto, String> {
     let Some(c) = col_name.filter(|s| !s.trim().is_empty()) else {
         *write_lock(&state.active_filter) = None;
+        write_lock(&state.recipe_steps).push(RecipeStep::ClearFilter);
         return Ok(meta_dto(&state));
     };
     let op = operator.unwrap_or_else(|| "==".into());
@@ -274,18 +279,14 @@ fn set_select_cases(
     if idxs.is_empty() {
         return Err("Filter matches 0 rows — try a broader condition.".into());
     }
-    let label = if op == "not_missing" || op == "is_missing" {
-        format!("{c} {op}")
-    } else {
-        format!("{c} {op} {val}")
-    };
-    *write_lock(&state.active_filter) = Some(ActiveFilter {
+    drop(ds);
+    let filter = ActiveFilter::new(c.clone(), op.clone(), val.clone());
+    *write_lock(&state.active_filter) = Some(filter);
+    write_lock(&state.recipe_steps).push(RecipeStep::SetFilter {
         col_name: c,
         operator: op,
         value: val,
-        label,
     });
-    drop(ds);
     Ok(meta_dto(&state))
 }
 
@@ -377,11 +378,13 @@ fn undo_action(state: State<AppState>) -> DatasetMetaDto {
         *write_lock(&state.split_col) = p.split_col;
         *write_lock(&state.active_filter) = p.active_filter;
         *write_lock(&state.transform_history) = p.transform_history;
+        *write_lock(&state.recipe_steps) = p.recipe_steps;
         write_lock(&state.redo_stack).push(WorkspaceSnapshot {
             dataset: cur_ds,
             split_col: cur_views.0,
             active_filter: cur_views.1,
             transform_history: cur_views.2,
+            recipe_steps: cur_views.3,
         });
     }
     meta_dto(&state)
@@ -396,11 +399,13 @@ fn redo_action(state: State<AppState>) -> DatasetMetaDto {
         *write_lock(&state.split_col) = n.split_col;
         *write_lock(&state.active_filter) = n.active_filter;
         *write_lock(&state.transform_history) = n.transform_history;
+        *write_lock(&state.recipe_steps) = n.recipe_steps;
         write_lock(&state.undo_stack).push(WorkspaceSnapshot {
             dataset: cur_ds,
             split_col: cur_views.0,
             active_filter: cur_views.1,
             transform_history: cur_views.2,
+            recipe_steps: cur_views.3,
         });
     }
     meta_dto(&state)
@@ -446,6 +451,7 @@ fn save_sigma_project(
         split_col: read_lock(&state.split_col).clone(),
         active_filter: read_lock(&state.active_filter).clone(),
         transform_history: read_lock(&state.transform_history).clone(),
+        recipe_steps: read_lock(&state.recipe_steps).clone(),
         outputs,
     };
     let raw = serde_json::to_string_pretty(&proj)
@@ -463,6 +469,7 @@ fn open_sigma_project(state: State<AppState>, path: String) -> Result<OpenedProj
         *write_lock(&state.split_col) = proj.split_col;
         *write_lock(&state.active_filter) = proj.active_filter;
         *write_lock(&state.transform_history) = proj.transform_history.clone();
+        *write_lock(&state.recipe_steps) = proj.recipe_steps;
         state.sync_views_after_schema_change(&proj.dataset);
         let old = std::mem::replace(&mut *write_lock(&state.dataset), proj.dataset);
         state.push_undo_with_views(old, prev_views);
@@ -610,6 +617,22 @@ fn export_report_file(items: Vec<ReportItem>, path: String) -> Result<String, St
 }
 
 #[tauri::command]
+fn save_chart_export(path: String, format: String, data: String) -> Result<String, String> {
+    let p = Path::new(&path);
+    match format.to_lowercase().as_str() {
+        "png" => {
+            let (w, h) = save_chart_png_base64(&data, p)?;
+            Ok(format!("Saved 300 DPI PNG ({w}×{h} px) to {path}"))
+        }
+        "svg" => {
+            let bytes = save_chart_svg(&data, p)?;
+            Ok(format!("Saved vector SVG ({bytes} bytes) to {path}"))
+        }
+        _ => Err("Supported chart export formats: png, svg".into()),
+    }
+}
+
+#[tauri::command]
 fn get_unique_groups(state: State<AppState>, col: String) -> Result<Vec<(String, String)>, String> {
     match state.active_dataset() {
         Ok(ds) => ds.unique_groups(&col),
@@ -621,26 +644,6 @@ fn get_unique_groups(state: State<AppState>, col: String) -> Result<Vec<(String,
 fn get_column_peek(state: State<AppState>, col: String) -> Result<ColumnPeek, String> {
     let ds = state.active_dataset()?;
     column_quick_peek(&ds, &col)
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind")]
-enum TransformRequest {
-    Compute { target_name: String, formula: String },
-    Recode { src_col: String, target_col: String, rules_text: String },
-    Sort { col_name: String, ascending: bool },
-    Filter { col_name: String, operator: String, value: String },
-    Standardize { columns: Vec<String> },
-    Impute { columns: Vec<String>, strategy: String, constant: Option<f64> },
-    FindReplace { col_opt: Option<String>, find: String, replace: String },
-    RemoveDuplicates { columns: Vec<String> },
-    CleanEmptyRows,
-    RankCases { columns: Vec<String> },
-    MathTransform { columns: Vec<String>, op: String },
-    Stack { columns: Vec<String>, val_name: String, grp_name: String },
-    Unstack { val_col: String, grp_col: String },
-    Aggregate { grp_col: String, val_cols: Vec<String> },
-    ReverseCode { columns: Vec<String>, scale_min: f64, scale_max: f64, in_place: bool },
 }
 
 #[derive(Serialize)]
@@ -655,401 +658,20 @@ fn run_transform(
     request: TransformRequest,
 ) -> Result<TransformResponse, String> {
     let mut ds = read_lock(&state.dataset).clone();
-    let msg = match request {
-        TransformRequest::Compute { target_name, formula } => {
-            let valid = compute_variable(&mut ds, &target_name, &formula)?;
-            format!("Computed '{target_name}' ({valid} valid values)")
-        }
-        TransformRequest::Recode { src_col, target_col, rules_text } => {
-            let changed = recode_column(&mut ds, &src_col, &target_col, &rules_text)?;
-            format!("Recoded '{src_col}' → '{target_col}' ({changed} cells mapped)")
-        }
-        TransformRequest::Sort { col_name, ascending } => {
-            sort_rows(&mut ds, &col_name, ascending)?;
-            format!("Sorted by '{col_name}' ({})", if ascending { "Ascending" } else { "Descending" })
-        }
-        TransformRequest::Filter { col_name, operator, value } => {
-            let (before, after) = filter_rows(&mut ds, &col_name, &operator, &value)?;
-            format!("Kept {after} of {before} rows (Undo available)")
-        }
-        TransformRequest::Standardize { columns } => {
-            let created = standardize_columns(&mut ds, &columns)?;
-            format!("Created Z-Score columns: {}", created.join(", "))
-        }
-        TransformRequest::Impute { columns, strategy, constant } => {
-            let filled = impute_missing(&mut ds, &columns, &strategy, constant)?;
-            format!("Imputed {filled} missing cell(s) using {strategy}")
-        }
-        TransformRequest::FindReplace { col_opt, find, replace } => {
-            let cnt = find_replace(&mut ds, col_opt.as_deref(), &find, &replace)?;
-            format!("Replaced {cnt} occurrence(s) of '{find}'")
-        }
-        TransformRequest::RemoveDuplicates { columns } => {
-            let removed = remove_duplicates(&mut ds, &columns)?;
-            format!("Removed {removed} duplicate row(s)")
-        }
-        TransformRequest::CleanEmptyRows => {
-            let removed = clean_empty_rows(&mut ds);
-            format!("Removed {removed} completely empty row(s)")
-        }
-        TransformRequest::RankCases { columns } => {
-            let created = rank_cases(&mut ds, &columns)?;
-            format!("Created Rank columns: {}", created.join(", "))
-        }
-        TransformRequest::MathTransform { columns, op } => {
-            let created = math_transform(&mut ds, &columns, &op)?;
-            format!("Created columns: {}", created.join(", "))
-        }
-        TransformRequest::Stack { columns, val_name, grp_name } => {
-            let n = stack_columns(&mut ds, &columns, &val_name, &grp_name)?;
-            format!("Stacked into {n} rows ({grp_name}, {val_name})")
-        }
-        TransformRequest::Unstack { val_col, grp_col } => {
-            let k = unstack_column(&mut ds, &val_col, &grp_col)?;
-            format!("Unstacked '{val_col}' into {k} group columns")
-        }
-        TransformRequest::Aggregate { grp_col, val_cols } => {
-            let k = aggregate_by_group(&mut ds, &grp_col, &val_cols)?;
-            format!("Aggregated into {k} group summary rows")
-        }
-        TransformRequest::ReverseCode { columns, scale_min, scale_max, in_place } => {
-            let (cols_out, cnt) = reverse_code_likert(&mut ds, &columns, scale_min, scale_max, in_place)?;
-            format!("Reverse-coded {} ({cnt} values on {scale_min}–{scale_max} scale)", cols_out.join(", "))
-        }
-    };
+    let msg = apply_transform_request(&mut ds, &request)?;
     let prev_views = state.capture_views();
     state.sync_views_after_schema_change(&ds);
     let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
     write_lock(&state.transform_history).push(msg.clone());
+    write_lock(&state.recipe_steps).push(RecipeStep::Transform {
+        label: msg.clone(),
+        request,
+    });
     state.push_undo_with_views(old, prev_views);
     Ok(TransformResponse {
         message: msg,
         meta: meta_dto(&state),
     })
-}
-
-fn default_alt() -> String { "two-sided".to_string() }
-fn default_alpha() -> f64 { 0.05 }
-fn default_true() -> bool { true }
-
-#[derive(Deserialize)]
-#[serde(tag = "kind")]
-enum AnalysisRequest {
-    Descriptives {
-        columns: Vec<String>,
-        #[serde(default)] grp_col: Option<String>,
-        #[serde(default)] metrics: Option<Vec<String>>,
-    },
-    Frequencies {
-        columns: Vec<String>,
-        chart_type: String,
-        #[serde(default = "default_true")] display_tables: bool,
-        #[serde(default)] stats: Option<Vec<String>>,
-        #[serde(default)] grp_col: Option<String>,
-    },
-    Normality { column: String, #[serde(default = "default_alpha")] alpha: f64 },
-    GraphicalSummary { column: String, #[serde(default = "default_alpha")] alpha: f64 },
-    Ratio { num_col: String, den_col: String, grp_col: Option<String> },
-    Means { val_col: String, grp_col: String },
-    OneSampleT {
-        column: String,
-        mu0: f64,
-        #[serde(default = "default_alt")] alternative: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    TwoSampleT {
-        val_col: String,
-        grp_col: String,
-        g1: String,
-        g2: String,
-        #[serde(default = "default_alt")] alternative: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    PairedT {
-        col1: String,
-        col2: String,
-        #[serde(default = "default_alt")] alternative: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    OneWayAnova {
-        val_col: String,
-        grp_col: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-        #[serde(default = "default_true")] show_tukey: bool,
-        #[serde(default = "default_true")] show_bonferroni: bool,
-        #[serde(default = "default_true")] show_games_howell: bool,
-    },
-    TwoWayAnova {
-        val_col: String,
-        factor1: String,
-        factor2: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    OneProportionCol {
-        column: String,
-        success_val: String,
-        p0: f64,
-        #[serde(default = "default_alt")] alternative: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    TwoProportionsCol {
-        column: String,
-        success_val: String,
-        grp_col: String,
-        g1: String,
-        g2: String,
-        #[serde(default = "default_alt")] alternative: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    OneVarianceCol {
-        column: String,
-        sigma0: f64,
-        #[serde(default = "default_alt")] alternative: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    TwoVariances {
-        val_col: String,
-        grp_col: String,
-        g1: String,
-        g2: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    SummarizedTest {
-        test_type: String,
-        params: serde_json::Value,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    Correlation { columns: Vec<String>, method: String },
-    PartialCorr {
-        x_col: String,
-        y_col: String,
-        control_cols: Vec<String>,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    LinearRegression {
-        y_col: String,
-        x_cols: Vec<String>,
-        #[serde(default = "default_alpha")] alpha: f64,
-        #[serde(default)] save_cols: bool,
-    },
-    LogisticRegression {
-        y_col: String,
-        x_cols: Vec<String>,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    Reliability { columns: Vec<String> },
-    FactorPca {
-        columns: Vec<String>,
-        n_factors: Option<usize>,
-        #[serde(default = "default_true")] use_varimax: bool,
-    },
-    KMeans {
-        columns: Vec<String>,
-        k: usize,
-        #[serde(default)] save_cluster: bool,
-    },
-    ChiSquare {
-        row_col: String,
-        col_col: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-        #[serde(default = "default_true")] show_expected: bool,
-    },
-    GofChiSquare {
-        column: String,
-        expected_probs: Option<String>,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    MannWhitney {
-        val_col: String,
-        grp_col: String,
-        g1: String,
-        g2: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    Wilcoxon { col1: String, col2: String, #[serde(default = "default_alpha")] alpha: f64 },
-    KruskalWallis {
-        val_col: String,
-        grp_col: String,
-        #[serde(default = "default_alpha")] alpha: f64,
-        #[serde(default = "default_true")] show_dunn: bool,
-    },
-    Friedman { columns: Vec<String>, #[serde(default = "default_alpha")] alpha: f64 },
-    McNemar { col1: String, col2: String, #[serde(default = "default_alpha")] alpha: f64 },
-    Probability { dist_name: String, mode: String, value: f64, params: serde_json::Value },
-    PowerAnalysis {
-        test_type: String,
-        solve_for: String,
-        effect_size: f64,
-        #[serde(default = "default_alpha")] alpha: f64,
-        power_target: f64,
-        sample_n: usize,
-    },
-    ImrChart { column: String },
-    XbarRChart { column: String, subgroup_size: usize },
-    ProcessCapability {
-        column: String,
-        #[serde(default)] lsl: Option<f64>,
-        #[serde(default)] usl: Option<f64>,
-        #[serde(default)] target: Option<f64>,
-        #[serde(default)] subgroup_size: usize,
-    },
-    RepeatedAnova {
-        columns: Vec<String>,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    Ancova {
-        val_col: String,
-        factor_col: String,
-        cov_cols: Vec<String>,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    PChart {
-        defectives_col: String,
-        #[serde(default)] size_col: Option<String>,
-        #[serde(default)] const_size: Option<f64>,
-    },
-    UChart {
-        defects_col: String,
-        #[serde(default)] size_col: Option<String>,
-        #[serde(default)] const_size: Option<f64>,
-    },
-    GageRr {
-        part_col: String,
-        operator_col: String,
-        meas_col: String,
-        #[serde(default)] tolerance: Option<f64>,
-    },
-    KaplanMeier {
-        time_col: String,
-        event_col: String,
-        event_val: String,
-        #[serde(default)] grp_col: Option<String>,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-    TimeSeries { column: String, ma_window: usize, forecast_steps: usize },
-    Graph {
-        graph_type: String,
-        x_col: String,
-        y_col: Option<String>,
-        grp_col: Option<String>,
-        #[serde(default = "default_alpha")] alpha: f64,
-    },
-}
-
-fn execute_on_dataset(ds: &Dataset, request: &AnalysisRequest) -> Result<AnalysisResult, String> {
-    match request {
-        AnalysisRequest::Descriptives { columns, grp_col, metrics } => {
-            descriptives_custom(ds, columns, grp_col.as_deref(), metrics.as_deref())
-        }
-        AnalysisRequest::Frequencies { columns, chart_type, display_tables, stats, grp_col } => {
-            frequencies_custom(ds, columns, chart_type, *display_tables, stats.as_deref(), grp_col.as_deref())
-        }
-        AnalysisRequest::Normality { column, alpha } => normality(ds, column, *alpha),
-        AnalysisRequest::GraphicalSummary { column, alpha } => graphical_summary(ds, column, *alpha),
-        AnalysisRequest::Ratio { num_col, den_col, grp_col } => {
-            ratio_stats(ds, num_col, den_col, grp_col.as_deref())
-        }
-        AnalysisRequest::Means { val_col, grp_col } => means_report(ds, val_col, grp_col),
-        AnalysisRequest::OneSampleT { column, mu0, alternative, alpha } => {
-            one_sample_t(ds, column, *mu0, alternative, *alpha)
-        }
-        AnalysisRequest::TwoSampleT { val_col, grp_col, g1, g2, alternative, alpha } => {
-            two_sample_t(ds, val_col, grp_col, g1, g2, alternative, *alpha)
-        }
-        AnalysisRequest::PairedT { col1, col2, alternative, alpha } => {
-            paired_t(ds, col1, col2, alternative, *alpha)
-        }
-        AnalysisRequest::OneWayAnova { val_col, grp_col, alpha, show_tukey, show_bonferroni, show_games_howell } => {
-            one_way_anova(ds, val_col, grp_col, *alpha, *show_tukey, *show_bonferroni, *show_games_howell)
-        }
-        AnalysisRequest::TwoWayAnova { val_col, factor1, factor2, alpha } => {
-            two_way_anova(ds, val_col, factor1, factor2, *alpha)
-        }
-        AnalysisRequest::OneProportionCol { column, success_val, p0, alternative, alpha } => {
-            one_proportion_col(ds, column, success_val, *p0, alternative, *alpha)
-        }
-        AnalysisRequest::TwoProportionsCol { column, success_val, grp_col, g1, g2, alternative, alpha } => {
-            two_proportions_col(ds, column, success_val, grp_col, g1, g2, alternative, *alpha)
-        }
-        AnalysisRequest::OneVarianceCol { column, sigma0, alternative, alpha } => {
-            one_variance_col(ds, column, *sigma0, alternative, *alpha)
-        }
-        AnalysisRequest::TwoVariances { val_col, grp_col, g1, g2, alpha } => {
-            two_variances_test(ds, val_col, grp_col, g1, g2, *alpha)
-        }
-        AnalysisRequest::Correlation { columns, method } => correlation_matrix(ds, columns, method),
-        AnalysisRequest::PartialCorr { x_col, y_col, control_cols, alpha } => {
-            partial_correlation(ds, x_col, y_col, control_cols, *alpha)
-        }
-        AnalysisRequest::LinearRegression { y_col, x_cols, alpha, save_cols } => {
-            linear_regression(ds, y_col, x_cols, *alpha, *save_cols)
-        }
-        AnalysisRequest::LogisticRegression { y_col, x_cols, alpha } => {
-            logistic_regression(ds, y_col, x_cols, *alpha)
-        }
-        AnalysisRequest::Reliability { columns } => reliability_cronbach(ds, columns),
-        AnalysisRequest::FactorPca { columns, n_factors, use_varimax } => {
-            factor_pca(ds, columns, *n_factors, *use_varimax)
-        }
-        AnalysisRequest::KMeans { columns, k, save_cluster } => {
-            kmeans_clustering(ds, columns, *k, *save_cluster)
-        }
-        AnalysisRequest::ChiSquare { row_col, col_col, alpha, show_expected } => {
-            chi_square_crosstab(ds, row_col, col_col, *alpha, *show_expected)
-        }
-        AnalysisRequest::GofChiSquare { column, expected_probs, alpha } => {
-            gof_chisquare(ds, column, expected_probs.as_deref(), *alpha)
-        }
-        AnalysisRequest::MannWhitney { val_col, grp_col, g1, g2, alpha } => {
-            mann_whitney_test(ds, val_col, grp_col, g1, g2, *alpha)
-        }
-        AnalysisRequest::Wilcoxon { col1, col2, alpha } => wilcoxon_test(ds, col1, col2, *alpha),
-        AnalysisRequest::KruskalWallis { val_col, grp_col, alpha, show_dunn } => {
-            kruskal_wallis_test(ds, val_col, grp_col, *alpha, *show_dunn)
-        }
-        AnalysisRequest::Friedman { columns, alpha } => friedman_test(ds, columns, *alpha),
-        AnalysisRequest::McNemar { col1, col2, alpha } => mcnemar_test(ds, col1, col2, *alpha),
-        AnalysisRequest::ImrChart { column } => imr_control_chart(ds, column),
-        AnalysisRequest::XbarRChart { column, subgroup_size } => {
-            xbar_r_control_chart(ds, column, *subgroup_size)
-        }
-        AnalysisRequest::ProcessCapability { column, lsl, usl, target, subgroup_size } => {
-            process_capability(ds, column, *lsl, *usl, *target, *subgroup_size)
-        }
-        AnalysisRequest::RepeatedAnova { columns, alpha } => {
-            repeated_measures_anova(ds, columns, *alpha)
-        }
-        AnalysisRequest::Ancova { val_col, factor_col, cov_cols, alpha } => {
-            ancova_one_way(ds, val_col, factor_col, cov_cols, *alpha)
-        }
-        AnalysisRequest::PChart { defectives_col, size_col, const_size } => {
-            p_chart(ds, defectives_col, size_col.as_deref(), *const_size)
-        }
-        AnalysisRequest::UChart { defects_col, size_col, const_size } => {
-            u_chart(ds, defects_col, size_col.as_deref(), *const_size)
-        }
-        AnalysisRequest::GageRr { part_col, operator_col, meas_col, tolerance } => {
-            gage_rr_crossed(ds, part_col, operator_col, meas_col, *tolerance)
-        }
-        AnalysisRequest::KaplanMeier { time_col, event_col, event_val, grp_col, alpha } => {
-            kaplan_meier_survival(ds, time_col, event_col, event_val, grp_col.as_deref(), *alpha)
-        }
-        AnalysisRequest::TimeSeries { column, ma_window, forecast_steps } => {
-            time_series_analysis(ds, column, *ma_window, *forecast_steps)
-        }
-        AnalysisRequest::Graph { graph_type, x_col, y_col, grp_col, alpha } => {
-            standalone_graph(ds, graph_type, x_col, y_col.as_deref(), grp_col.as_deref(), *alpha)
-        }
-        AnalysisRequest::SummarizedTest { test_type, params, alpha } => {
-            summarized_test(test_type, params, *alpha)
-        }
-        AnalysisRequest::Probability { dist_name, mode, value, params } => {
-            probability_calc(dist_name, mode, *value, params)
-        }
-        AnalysisRequest::PowerAnalysis { test_type, solve_for, effect_size, alpha, power_target, sample_n } => {
-            power_analysis(test_type, solve_for, *effect_size, *alpha, *power_target, *sample_n)
-        }
-    }
 }
 
 #[tauri::command]
@@ -1064,96 +686,26 @@ fn run_analysis(
             | AnalysisRequest::PowerAnalysis { .. }
     );
     if is_calculator {
-        return execute_on_dataset(&Dataset::new_blank(1, 1), &request);
+        let (res, _) =
+            execute_analysis_with_views(&Dataset::new_blank(1, 1), &request, None, None)?;
+        return Ok(res);
     }
 
-    let (active_ds, filter_idxs) = state.active_dataset_with_indices()?;
+    let ds_snapshot = read_lock(&state.dataset).clone();
     let split_col = read_lock(&state.split_col).clone();
-    let filt_lbl = read_lock(&state.active_filter).as_ref().map(|f| f.label.clone());
+    let active_filter = read_lock(&state.active_filter).clone();
 
-    let mut result = if let Some(ref sc) = split_col {
-        let subgroups = active_ds.split_by_column(sc)?;
-        let mut combined_tables = Vec::new();
-        let mut combined_charts = Vec::new();
-        let mut decisions = Vec::new();
-        let mut apas = Vec::new();
-        let mut base_title = String::new();
-        let mut r_code = String::new();
-        let mut spss_syntax = String::new();
-
-        for (lbl, sub) in subgroups {
-            match execute_on_dataset(&sub, &request) {
-                Ok(mut r) => {
-                    if base_title.is_empty() {
-                        base_title = r.title.clone();
-                        r_code = r.r_code.clone();
-                        spss_syntax = format!("SPLIT FILE SEPARATE BY {sc}.\n{}\nSPLIT FILE OFF.", r.spss_syntax);
-                    }
-                    decisions.push(format!("[{sc} = {lbl}] {}", r.decision));
-                    if let Some(a) = r.apa {
-                        apas.push(format!("[{lbl}] {a}"));
-                    }
-                    for t in &mut r.tables {
-                        t.caption = format!("[{sc} = {lbl}] {}", t.caption);
-                        combined_tables.push(t.clone());
-                    }
-                    for ch in &mut r.charts {
-                        ch.title = format!("[{sc} = {lbl}] {}", ch.title);
-                        combined_charts.push(ch.clone());
-                    }
-                }
-                Err(err) => {
-                    decisions.push(format!("[{sc} = {lbl}] Skipped: {err}"));
-                }
-            }
-        }
-        if combined_tables.is_empty() && combined_charts.is_empty() {
-            return Err(format!("All subgroups of '{sc}' failed or had insufficient data."));
-        }
-        AnalysisResult {
-            title: format!("{base_title} (Split by {sc})"),
-            decision: decisions.join(" | "),
-            apa: if apas.is_empty() { None } else { Some(apas.join(" ")) },
-            reject_h0: None,
-            decision_tone: None,
-            tables: combined_tables,
-            charts: combined_charts,
-            r_code,
-            spss_syntax,
-            save_columns: None,
-        }
-    } else {
-        execute_on_dataset(&active_ds, &request)?
-    };
-
-    if let Some(fl) = filt_lbl {
-        result.title = format!("{} [Filter: {}]", result.title, fl);
-    }
+    let (mut result, filter_idxs) = execute_analysis_with_views(
+        &ds_snapshot,
+        &request,
+        split_col.as_deref(),
+        active_filter.as_ref(),
+    )?;
 
     if let Some(cols) = result.save_columns.clone() {
         if !cols.is_empty() {
             let mut ds = read_lock(&state.dataset).clone();
-            let mut saved_any = false;
-            if let Some(ref idxs) = filter_idxs {
-                for (name, vals) in &cols {
-                    if vals.len() == idxs.len() {
-                        let mut full_col = vec![None; ds.n_rows];
-                        for (&orig_r, &v) in idxs.iter().zip(vals.iter()) {
-                            if orig_r < ds.n_rows {
-                                full_col[orig_r] = v;
-                            }
-                        }
-                        ds.set_numeric_column(name.clone(), full_col);
-                        saved_any = true;
-                    }
-                }
-            } else {
-                for (name, vals) in &cols {
-                    ds.set_numeric_column(name.clone(), vals.clone());
-                    saved_any = true;
-                }
-            }
-            if saved_any {
+            if apply_saved_columns(&mut ds, &cols, filter_idxs.as_deref()) {
                 let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
                 state.push_undo(old);
             } else {
@@ -1163,6 +715,272 @@ fn run_analysis(
     }
 
     Ok(result)
+}
+
+#[derive(Serialize)]
+struct ApplyRecipeDto {
+    meta: DatasetMetaDto,
+    report: RecipeRunResult,
+}
+
+#[tauri::command]
+fn get_session_recipe_steps(state: State<AppState>) -> Vec<RecipeStep> {
+    read_lock(&state.recipe_steps).clone()
+}
+
+#[tauri::command]
+fn clear_session_recipe_steps(state: State<AppState>) -> Result<(), String> {
+    write_lock(&state.recipe_steps).clear();
+    Ok(())
+}
+
+#[tauri::command]
+fn save_recipe_file_cmd(recipe: SigmaRecipe, path: String) -> Result<String, String> {
+    let bytes = save_recipe_file(&recipe, Path::new(&path))?;
+    Ok(format!(
+        "Saved analysis recipe '{}' ({} steps, {} bytes) to {path}",
+        recipe.name.trim(),
+        recipe.steps.len(),
+        bytes
+    ))
+}
+
+#[tauri::command]
+fn load_recipe_file_cmd(path: String) -> Result<SigmaRecipe, String> {
+    let p = Path::new(&path);
+    let ext = p
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if ext == "sigma" || ext == "sigmastudio" {
+        const MAX_PROJECT_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
+        let meta = std::fs::metadata(p)
+            .map_err(|e| format!("Failed to inspect project file: {e}"))?;
+        if meta.len() > MAX_PROJECT_IMPORT_BYTES {
+            return Err(format!(
+                "Project file exceeds the maximum {MAX_PROJECT_IMPORT_BYTES}-byte recipe extraction limit."
+            ));
+        }
+        let raw = std::fs::read_to_string(p)
+            .map_err(|e| format!("Failed to read project file: {e}"))?;
+        let proj: SigmaProject = serde_json::from_str(&raw)
+            .map_err(|e| format!("File does not contain a saved SigmaStudio project: {e}"))?;
+        let mut steps = proj.recipe_steps;
+        for out in proj.outputs.iter().rev() {
+            let Some(req_val) = out.get("request") else {
+                continue;
+            };
+            let Ok(req) = serde_json::from_value::<AnalysisRequest>(req_val.clone()) else {
+                continue;
+            };
+            let label = out
+                .get("result")
+                .and_then(|r| r.get("title"))
+                .and_then(|t| t.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Saved Analysis")
+                .to_string();
+            let chart_styles = out
+                .get("result")
+                .and_then(|r| r.get("charts"))
+                .and_then(|c| c.as_array())
+                .map(|arr| arr.iter().map(|ch| ch.get("style").cloned()).collect())
+                .unwrap_or_default();
+            steps.push(RecipeStep::Analysis {
+                label,
+                request: req,
+                chart_styles,
+            });
+        }
+        let name = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Extracted Project Recipe")
+            .to_string();
+        let recipe = SigmaRecipe {
+            format: RECIPE_FORMAT.to_string(),
+            version: proj.version,
+            name,
+            description: format!("Extracted from {}", p.file_name().and_then(|s| s.to_str()).unwrap_or("project")),
+            created_at: String::new(),
+            steps,
+        };
+        validate_recipe(&recipe)?;
+        return Ok(recipe);
+    }
+
+    load_recipe_file(p)
+}
+
+#[tauri::command]
+fn inspect_recipe_compatibility(
+    state: State<AppState>,
+    recipe: SigmaRecipe,
+    external_data_path: Option<String>,
+) -> Result<RecipeCompatibility, String> {
+    if let Some(ext_path) = external_data_path.filter(|s| !s.trim().is_empty()) {
+        let ds = load_dataset_from_path(Path::new(&ext_path))?;
+        inspect_recipe_against_dataset(&recipe, &ds)
+    } else {
+        let ds = read_lock(&state.dataset);
+        inspect_recipe_against_dataset(&recipe, &ds)
+    }
+}
+
+#[tauri::command]
+fn apply_recipe_cmd(
+    state: State<AppState>,
+    recipe: SigmaRecipe,
+    column_map: HashMap<String, String>,
+    external_data_path: Option<String>,
+    stop_on_transform_error: bool,
+) -> Result<ApplyRecipeDto, String> {
+    let ext_path = external_data_path.filter(|s| !s.trim().is_empty());
+    let is_external = ext_path.is_some();
+
+    let mut work_ds = if let Some(ref path_str) = ext_path {
+        load_dataset_from_path(Path::new(path_str))?
+    } else {
+        read_lock(&state.dataset).clone()
+    };
+    let mut work_split = if is_external {
+        None
+    } else {
+        read_lock(&state.split_col).clone()
+    };
+    let mut work_filter = if is_external {
+        None
+    } else {
+        read_lock(&state.active_filter).clone()
+    };
+
+    let report = execute_recipe(
+        &mut work_ds,
+        &mut work_split,
+        &mut work_filter,
+        &recipe,
+        &column_map,
+        stop_on_transform_error,
+    )?;
+
+    if report.aborted {
+        return Ok(ApplyRecipeDto {
+            meta: meta_dto(&state),
+            report,
+        });
+    }
+
+    let prev_views = state.capture_views();
+    *write_lock(&state.split_col) = work_split;
+    *write_lock(&state.active_filter) = work_filter;
+    state.sync_views_after_schema_change(&work_ds);
+
+    if is_external {
+        let mut hist = write_lock(&state.transform_history);
+        hist.clear();
+        for rep in &report.step_reports {
+            if rep.ok && rep.kind == "transform" {
+                hist.push(rep.message.clone());
+            }
+        }
+        drop(hist);
+        let mut rec = write_lock(&state.recipe_steps);
+        rec.clear();
+        for step in &recipe.steps {
+            if !matches!(step, RecipeStep::Analysis { .. }) {
+                rec.push(step.clone());
+            }
+        }
+    } else {
+        let mut hist = write_lock(&state.transform_history);
+        for rep in &report.step_reports {
+            if rep.ok && rep.kind == "transform" {
+                hist.push(rep.message.clone());
+            }
+        }
+        drop(hist);
+        let mut rec = write_lock(&state.recipe_steps);
+        for step in &recipe.steps {
+            if !matches!(step, RecipeStep::Analysis { .. }) {
+                rec.push(step.clone());
+            }
+        }
+    }
+
+    let old_ds = std::mem::replace(&mut *write_lock(&state.dataset), work_ds);
+    state.push_undo_with_views(old_ds, prev_views);
+
+    Ok(ApplyRecipeDto {
+        meta: meta_dto(&state),
+        report,
+    })
+}
+
+#[tauri::command]
+fn run_syntax_script_cmd(
+    state: State<AppState>,
+    script: String,
+    stop_on_transform_error: bool,
+) -> Result<ApplyRecipeDto, String> {
+    let steps = parse_syntax_script(&script)?;
+    let recipe = SigmaRecipe {
+        format: RECIPE_FORMAT.to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        name: "Syntax Script".to_string(),
+        description: String::new(),
+        created_at: String::new(),
+        steps: steps.clone(),
+    };
+
+    let mut work_ds = read_lock(&state.dataset).clone();
+    let mut work_split = read_lock(&state.split_col).clone();
+    let mut work_filter = read_lock(&state.active_filter).clone();
+
+    let report = execute_recipe(
+        &mut work_ds,
+        &mut work_split,
+        &mut work_filter,
+        &recipe,
+        &HashMap::new(),
+        stop_on_transform_error,
+    )?;
+
+    if report.aborted {
+        return Ok(ApplyRecipeDto {
+            meta: meta_dto(&state),
+            report,
+        });
+    }
+
+    let prev_views = state.capture_views();
+    *write_lock(&state.split_col) = work_split;
+    *write_lock(&state.active_filter) = work_filter;
+    state.sync_views_after_schema_change(&work_ds);
+
+    let mut hist = write_lock(&state.transform_history);
+    for rep in &report.step_reports {
+        if rep.ok && rep.kind == "transform" {
+            hist.push(rep.message.clone());
+        }
+    }
+    drop(hist);
+    let mut rec = write_lock(&state.recipe_steps);
+    for step in &steps {
+        if !matches!(step, RecipeStep::Analysis { .. }) {
+            rec.push(step.clone());
+        }
+    }
+    drop(rec);
+
+    let old_ds = std::mem::replace(&mut *write_lock(&state.dataset), work_ds);
+    state.push_undo_with_views(old_ds, prev_views);
+
+    Ok(ApplyRecipeDto {
+        meta: meta_dto(&state),
+        report,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1194,10 +1012,18 @@ pub fn run() {
             save_sigma_project,
             open_sigma_project,
             export_report_file,
+            save_chart_export,
             get_unique_groups,
             get_column_peek,
             run_transform,
             run_analysis,
+            get_session_recipe_steps,
+            clear_session_recipe_steps,
+            save_recipe_file_cmd,
+            load_recipe_file_cmd,
+            inspect_recipe_compatibility,
+            apply_recipe_cmd,
+            run_syntax_script_cmd,
         ])
         .run(tauri::generate_context!())
     {

@@ -88,6 +88,7 @@ pub fn one_sample_t(
         r_code: format!("t.test(data[[\"{col}\"]], mu = {mu0}, conf.level = {:.2})", 1.0 - alpha),
         spss_syntax: format!("T-TEST\n  /TESTVAL={mu0}\n  /VARIABLES={col}\n  /CRITERIA=CI({:.2}).", 1.0 - alpha),
         save_columns: None,
+        guards: crate::stats::guards::check_one_sample_t(&xs, col, alpha),
     })
 }
 
@@ -245,6 +246,7 @@ pub fn two_sample_t(
         ),
         spss_syntax: format!("T-TEST GROUPS={grp_col}('{g1}' '{g2}')\n  /VARIABLES={val_col}."),
         save_columns: None,
+        guards: crate::stats::guards::check_two_sample_t(&s1, &name1, &s2, &name2, lev_p, val_col, grp_col, g1, g2, alpha),
     })
 }
 
@@ -328,6 +330,7 @@ pub fn paired_t(
         r_code: format!("t.test(data[[\"{col1}\"]], data[[\"{col2}\"]], paired = TRUE, conf.level = {:.2})", 1.0 - alpha),
         spss_syntax: format!("T-TEST PAIRS={col1} WITH {col2} (PAIRED)\n  /CRITERIA=CI({:.2}).", 1.0 - alpha),
         save_columns: None,
+        guards: crate::stats::guards::check_paired_t(&diffs, col1, col2, alpha),
     })
 }
 
@@ -594,6 +597,7 @@ pub fn one_way_anova(
         r_code: format!("model <- aov(`{val_col}` ~ as.factor(`{grp_col}`), data = data)\nsummary(model)\nTukeyHSD(model)"),
         spss_syntax: format!("ONEWAY {val_col} BY {grp_col}\n  /STATISTICS DESCRIPTIVES HOMOGENEITY WELCH\n  /POSTHOC=TUKEY GH ALPHA({alpha})."),
         save_columns: None,
+        guards: crate::stats::guards::check_one_way_anova(&groups, lev_p, val_col, grp_col, alpha),
     })
 }
 
@@ -635,6 +639,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(n), serde_json::json!(m), serde_json::json!(sigma), serde_json::json!(round4(se)), serde_json::json!(round4(z)), serde_json::json!(round4(pv)), serde_json::json!(format!("[{:.4}, {:.4}]", m - zc * se, m + zc * se))]],
                 }],
                 charts: vec![], r_code: "# 1-Sample Z-test".into(), spss_syntax: String::new(), save_columns: None,
+                guards: Vec::new(),
             })
         }
         "one_sample_t" => {
@@ -662,6 +667,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(n), serde_json::json!(m), serde_json::json!(sd), serde_json::json!(round4(se)), serde_json::json!(round4(t)), serde_json::json!(n - 1), serde_json::json!(round4(pv)), serde_json::json!(fmt_ci(ci)), serde_json::json!(round4(d))]],
                 }],
                 charts: vec![], r_code: "# Summarized 1-Sample t-test".into(), spss_syntax: String::new(), save_columns: None,
+                guards: Vec::new(),
             })
         }
         "two_sample_t" => {
@@ -696,6 +702,7 @@ pub fn summarized_test(
                     ],
                 }],
                 charts: vec![], r_code: "# Summarized 2-Sample t-test".into(), spss_syntax: String::new(), save_columns: None,
+                guards: Vec::new(),
             })
         }
         "one_proportion" => {
@@ -731,6 +738,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(x), serde_json::json!(n), serde_json::json!(round4(ph)), serde_json::json!(format!("[{:.4}, {:.4}]", center - half, center + half)), serde_json::json!(round4(z)), serde_json::json!(round4(exact_p))]],
                 }],
                 charts: vec![], r_code: format!("binom.test({x}, {n}, p = {p0})"), spss_syntax: String::new(), save_columns: None,
+                guards: Vec::new(),
             })
         }
         "two_proportions" => {
@@ -755,6 +763,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(round4(p1)), serde_json::json!(round4(p2)), serde_json::json!(round4(diff)), serde_json::json!(round4(z)), serde_json::json!(round4(pv))]],
                 }],
                 charts: vec![], r_code: format!("prop.test(c({x1}, {x2}), c({n1}, {n2}), correct = FALSE)"), spss_syntax: String::new(), save_columns: None,
+                guards: Vec::new(),
             })
         }
         "one_variance" => {
@@ -783,6 +792,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(n), serde_json::json!(sd), serde_json::json!(round4(sd * sd)), serde_json::json!(round4(chi2)), serde_json::json!(n - 1), serde_json::json!(round4(pv))]],
                 }],
                 charts: vec![], r_code: "# 1-Variance Chi-Square Test".into(), spss_syntax: String::new(), save_columns: None,
+                guards: Vec::new(),
             })
         }
         other => Err(format!("Unsupported summarized test type: {other}")),

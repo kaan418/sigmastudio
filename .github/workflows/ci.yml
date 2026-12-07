@@ -66,3 +66,24 @@ jobs:
 
       - name: Check full Rust workspace (sigma-core + sigmastudio-app)
         run: cargo check --workspace --locked
+
+  wasm-check:
+    name: Rust WASM Check & Tests (sigma-wasm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check & Clippy sigma-wasm for wasm32-unknown-unknown
+        run: |
+          cargo check -p sigma-wasm --target wasm32-unknown-unknown --locked
+          cargo clippy -p sigma-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+
+      - name: Run sigma-wasm host tests
+        run: cargo test -p sigma-wasm --locked

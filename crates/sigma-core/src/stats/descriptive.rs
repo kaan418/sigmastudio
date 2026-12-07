@@ -1,10 +1,10 @@
-use crate::dataset::Dataset;
+use crate::dataset::{Dataset, VarType};
 use crate::stats::{
     kurtosis_unbiased, mean, quantile, round2, round4, sample_var, skewness_unbiased,
     AnalysisResult, ChartSpec, StatTable,
 };
 use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub fn descriptives(ds: &Dataset, cols: &[String]) -> Result<AnalysisResult, String> {
     if cols.is_empty() {
@@ -75,6 +75,7 @@ pub fn descriptives(ds: &Dataset, cols: &[String]) -> Result<AnalysisResult, Str
             cols.join(" ")
         ),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -156,6 +157,7 @@ pub fn frequencies(ds: &Dataset, cols: &[String], chart_type: &str) -> Result<An
             .join("\n"),
         spss_syntax: format!("FREQUENCIES VARIABLES={}\n  /ORDER=ANALYSIS.", cols.join(" ")),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -357,6 +359,7 @@ pub fn normality(ds: &Dataset, col: &str, alpha: f64) -> Result<AnalysisResult, 
         r_code: format!("x <- na.omit(data[[\"{col}\"]])\nshapiro.test(x)\nqqnorm(x); qqline(x, col = \"red\")"),
         spss_syntax: format!("EXAMINE VARIABLES={col}\n  /PLOT BOXPLOT HISTOGRAM NPPLOT\n  /STATISTICS DESCRIPTIVES."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -434,6 +437,7 @@ pub fn graphical_summary(ds: &Dataset, col: &str, alpha: f64) -> Result<Analysis
         r_code: format!("x <- na.omit(data[[\"{col}\"]])\nsummary(x); sd(x); t.test(x)$conf.int"),
         spss_syntax: format!("EXAMINE VARIABLES={col} /STATISTICS DESCRIPTIVES /PLOT HISTOGRAM BOXPLOT."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -521,6 +525,7 @@ pub fn ratio_stats(
         r_code: format!("r <- data[[\"{num_col}\"]] / data[[\"{den_col}\"]]\nsummary(r)"),
         spss_syntax: format!("RATIO STATISTICS {num_col} WITH {den_col} /PRINT=MEAN MEDIAN PRD COD."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -619,6 +624,7 @@ pub fn means_report(ds: &Dataset, val_col: &str, grp_col: &str) -> Result<Analys
         r_code: format!("aggregate(`{val_col}` ~ `{grp_col}`, data = data, FUN = mean)"),
         spss_syntax: format!("MEANS TABLES={val_col} BY {grp_col} /STATISTICS ANOVA."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -667,6 +673,7 @@ pub fn descriptives_grouped(
         ),
         spss_syntax: format!("SORT CASES BY {gc}.\nSPLIT FILE SEPARATE BY {gc}.\nDESCRIPTIVES VARIABLES={}.\nSPLIT FILE OFF.", cols.join(" ")),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -802,6 +809,7 @@ pub fn descriptives_custom(
         r_code: format!("summary(data[, c({c_list}), drop = FALSE])"),
         spss_syntax: format!("DESCRIPTIVES VARIABLES={} /STATISTICS=MEAN STDDEV MIN MAX.", cols.join(" ")),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -888,6 +896,7 @@ pub fn frequencies_custom(
         r_code: cols.iter().map(|c| format!("table(data[[\"{c}\"]])")).collect::<Vec<_>>().join("\n"),
         spss_syntax: format!("FREQUENCIES VARIABLES={} /ORDER=ANALYSIS.", cols.join(" ")),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -986,4 +995,289 @@ pub fn column_quick_peek(ds: &Dataset, col: &str) -> Result<ColumnPeek, String> 
             top_cats,
         })
     }
+}
+
+/// Analyze missing-value rates per variable and joint missing-data patterns across rows.
+/// Honors both system missing cells and user-defined missing codes.
+pub fn missing_value_pattern(ds: &Dataset, cols: &[String]) -> Result<AnalysisResult, String> {
+    if ds.n_rows == 0 || ds.columns.is_empty() {
+        return Err("Dataset is empty — no rows or variables to inspect.".into());
+    }
+
+    let col_indices: Vec<usize> = if cols.is_empty() {
+        (0..ds.columns.len()).collect()
+    } else {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::with_capacity(cols.len());
+        for c in cols {
+            let idx = ds
+                .col_index(c)
+                .ok_or_else(|| format!("Column not found: {c}"))?;
+            if seen.insert(idx) {
+                out.push(idx);
+            }
+        }
+        out
+    };
+
+    if col_indices.is_empty() {
+        return Err("Select at least 1 variable for missing value analysis.".into());
+    }
+
+    let n = ds.n_rows;
+    let k = col_indices.len();
+
+    struct ColMissSummary {
+        orig_pos: usize,
+        name: String,
+        type_str: &'static str,
+        valid_n: usize,
+        missing_n: usize,
+        missing_pct: f64,
+    }
+
+    let mut is_missing_cols: Vec<Vec<bool>> = Vec::with_capacity(k);
+    let mut summaries: Vec<ColMissSummary> = Vec::with_capacity(k);
+    let mut total_missing: usize = 0;
+
+    for (pos, &ci) in col_indices.iter().enumerate() {
+        let meta = &ds.variables[ci];
+        let mut col_flags = Vec::with_capacity(n);
+        let mut miss = 0usize;
+        for r in 0..n {
+            let is_miss = match meta.var_type {
+                VarType::Numeric => ds.valid_numeric_at(ci, r).is_none(),
+                VarType::Text => ds.valid_text_at(ci, r).is_none(),
+            };
+            if is_miss {
+                miss += 1;
+            }
+            col_flags.push(is_miss);
+        }
+        total_missing += miss;
+        let valid_n = n.saturating_sub(miss);
+        let missing_pct = (miss as f64 / n as f64) * 100.0;
+        summaries.push(ColMissSummary {
+            orig_pos: pos,
+            name: meta.name.clone(),
+            type_str: match meta.var_type {
+                VarType::Numeric => "Numeric",
+                VarType::Text => "Text",
+            },
+            valid_n,
+            missing_n: miss,
+            missing_pct,
+        });
+        is_missing_cols.push(col_flags);
+    }
+
+    // Tally row-level missingness patterns and count complete rows
+    let mut pattern_counts: HashMap<Vec<bool>, usize> = HashMap::new();
+    let mut complete_rows = 0usize;
+    for r in 0..n {
+        let mut pat = Vec::with_capacity(k);
+        let mut any_miss = false;
+        for col_flags in &is_missing_cols {
+            let m = col_flags[r];
+            if m {
+                any_miss = true;
+            }
+            pat.push(m);
+        }
+        if !any_miss {
+            complete_rows += 1;
+        }
+        *pattern_counts.entry(pat).or_insert(0) += 1;
+    }
+
+    // Sort Variable Missingness Summary descending by missing_n, tie-break by original order
+    let mut sorted_summaries = summaries;
+    sorted_summaries.sort_by(|a, b| {
+        b.missing_n
+            .cmp(&a.missing_n)
+            .then_with(|| a.orig_pos.cmp(&b.orig_pos))
+    });
+
+    let vars_with_missing = sorted_summaries.iter().filter(|s| s.missing_n > 0).count();
+    let var_rows: Vec<Vec<serde_json::Value>> = sorted_summaries
+        .iter()
+        .map(|s| {
+            let status = if s.missing_n == 0 {
+                "Complete"
+            } else if s.missing_pct < 5.0 {
+                "Low (<5%)"
+            } else if s.missing_pct <= 20.0 {
+                "Moderate (5–20%)"
+            } else {
+                "High (>20%)"
+            };
+            vec![
+                serde_json::json!(s.name),
+                serde_json::json!(s.type_str),
+                serde_json::json!(s.valid_n),
+                serde_json::json!(s.missing_n),
+                serde_json::json!(round2(s.missing_pct)),
+                serde_json::json!(status),
+            ]
+        })
+        .collect();
+
+    // Sort patterns descending by row count, tie-break by fewest missing cols
+    let mut patterns_vec: Vec<(Vec<bool>, usize)> = pattern_counts.into_iter().collect();
+    patterns_vec.sort_by(|a, b| {
+        let ma: usize = a.0.iter().filter(|&&m| m).count();
+        let mb: usize = b.0.iter().filter(|&&m| m).count();
+        b.1.cmp(&a.1).then_with(|| ma.cmp(&mb))
+    });
+
+    let col_names: Vec<String> = col_indices
+        .iter()
+        .map(|&ci| ds.variables[ci].name.clone())
+        .collect();
+
+    let pat_rows: Vec<Vec<serde_json::Value>> = patterns_vec
+        .iter()
+        .take(15)
+        .enumerate()
+        .map(|(idx, (pat, cnt))| {
+            let miss_vars: Vec<&str> = pat
+                .iter()
+                .enumerate()
+                .filter_map(|(ci, &m)| if m { Some(col_names[ci].as_str()) } else { None })
+                .collect();
+            let miss_cnt = miss_vars.len();
+            let pct = (*cnt as f64 / n as f64) * 100.0;
+            let miss_label = if miss_cnt == 0 {
+                "None (Complete Case)".to_string()
+            } else {
+                miss_vars.join(", ")
+            };
+            vec![
+                serde_json::json!(format!("P{}", idx + 1)),
+                serde_json::json!(cnt),
+                serde_json::json!(round2(pct)),
+                serde_json::json!(miss_cnt),
+                serde_json::json!(miss_label),
+            ]
+        })
+        .collect();
+
+    let bar_labels: Vec<String> = sorted_summaries
+        .iter()
+        .take(30)
+        .map(|s| s.name.clone())
+        .collect();
+    let bar_values: Vec<f64> = sorted_summaries
+        .iter()
+        .take(30)
+        .map(|s| round2(s.missing_pct))
+        .collect();
+
+    let matrix_col_order: Vec<usize> = sorted_summaries
+        .iter()
+        .take(20)
+        .map(|s| s.orig_pos)
+        .collect();
+    let matrix_vars: Vec<String> = matrix_col_order
+        .iter()
+        .map(|&pos| col_names[pos].clone())
+        .collect();
+    let matrix_pat_labels: Vec<String> = patterns_vec
+        .iter()
+        .take(12)
+        .enumerate()
+        .map(|(i, (_, cnt))| format!("P{} (n={cnt})", i + 1))
+        .collect();
+    let matrix_grid: Vec<Vec<u8>> = patterns_vec
+        .iter()
+        .take(12)
+        .map(|(pat, _)| {
+            matrix_col_order
+                .iter()
+                .map(|&pos| if pat[pos] { 1 } else { 0 })
+                .collect()
+        })
+        .collect();
+
+    let total_cells = n * k;
+    let overall_pct = (total_missing as f64 / total_cells as f64) * 100.0;
+    let complete_pct = (complete_rows as f64 / n as f64) * 100.0;
+
+    let (decision, decision_tone) = if total_missing == 0 {
+        (
+            format!("No missing values detected across {k} variable(s) ({n} complete cases — 100%)."),
+            Some("positive".into()),
+        )
+    } else {
+        (
+            format!(
+                "{total_missing} missing cell(s) ({overall_pct:.2}% overall) across {vars_with_missing}/{k} variable(s); {complete_rows}/{n} complete cases ({complete_pct:.1}%)."
+            ),
+            Some(if overall_pct >= 5.0 { "warning" } else { "neutral" }.into()),
+        )
+    };
+
+    let c_list = col_names
+        .iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    Ok(AnalysisResult {
+        title: format!("Missing Value Pattern Analysis ({k} Variables, {n} Rows)"),
+        decision,
+        apa: None,
+        reject_h0: None,
+        decision_tone,
+        tables: vec![
+            StatTable {
+                caption: "Variable Missingness Summary".into(),
+                headers: vec![
+                    "Variable".into(),
+                    "Type".into(),
+                    "Valid N".into(),
+                    "Missing N".into(),
+                    "Missing %".into(),
+                    "Status".into(),
+                ],
+                rows: var_rows,
+            },
+            StatTable {
+                caption: format!("Missing Data Patterns (Top {}, {} total unique pattern(s))", pat_rows.len(), patterns_vec.len()),
+                headers: vec![
+                    "Pattern".into(),
+                    "Rows (N)".into(),
+                    "% of Dataset".into(),
+                    "Missing Count".into(),
+                    "Missing Variables".into(),
+                ],
+                rows: pat_rows,
+            },
+        ],
+        charts: vec![
+            ChartSpec {
+                title: "Missing Values (%) by Variable".into(),
+                chart_type: "bar".into(),
+                payload: serde_json::json!({
+                    "labels": bar_labels,
+                    "values": bar_values,
+                }),
+            },
+            ChartSpec {
+                title: "Missing Data Pattern Matrix (Top 12 Patterns)".into(),
+                chart_type: "missing_matrix".into(),
+                payload: serde_json::json!({
+                    "vars": matrix_vars,
+                    "patterns": matrix_pat_labels,
+                    "matrix": matrix_grid,
+                }),
+            },
+        ],
+        r_code: format!(
+            "sub <- data[, c({c_list}), drop = FALSE]\ncolSums(is.na(sub))\nmice::md.pattern(sub)"
+        ),
+        spss_syntax: format!("MVA VARIABLES={} /PATTERNS.", col_names.join(" ")),
+        save_columns: None,
+        guards: Vec::new(),
+    })
 }

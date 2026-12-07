@@ -1,0 +1,1712 @@
+use crate::dataset::Dataset;
+use crate::stats::{
+    ancova_one_way, chi_square_crosstab, correlation_matrix, cox_proportional_hazards,
+    descriptives_custom, doe_factorial, factor_pca, frequencies_custom, friedman_test,
+    gage_rr_crossed, gof_chisquare, graphical_summary, imr_control_chart, kaplan_meier_survival,
+    kmeans_clustering, kruskal_wallis_test, linear_regression, logistic_regression,
+    mann_whitney_test, manova_one_way, mcnemar_test, means_report, missing_value_pattern,
+    mixed_linear_model, normality, one_proportion_col, one_sample_t, one_variance_col,
+    one_way_anova, p_chart, paired_t, partial_correlation, power_analysis, probability_calc,
+    process_capability, ratio_stats, reliability_cronbach, repeated_measures_anova,
+    standalone_graph, summarized_test, time_series_analysis, two_proportions_col, two_sample_t,
+    two_variances_test, two_way_anova, u_chart, weibull_reliability, wilcoxon_test,
+    xbar_r_control_chart, AnalysisResult,
+};
+use crate::transform::{
+    aggregate_by_group, clean_empty_rows, clean_text_columns, compute_variable, filter_indices,
+    filter_rows, find_replace, handle_outliers, impute_missing, math_transform, rank_cases,
+    recode_column, remove_duplicates, reverse_code_likert, sort_rows, split_text_column,
+    stack_columns, standardize_columns, unstack_column,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+fn default_alt() -> String {
+    "two-sided".to_string()
+}
+
+fn default_alpha() -> f64 {
+    0.05
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_two() -> usize {
+    2
+}
+
+/// Active non-destructive case filter applied before statistical analyses.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ActiveFilter {
+    pub col_name: String,
+    pub operator: String,
+    pub value: String,
+    pub label: String,
+}
+
+impl ActiveFilter {
+    /// Construct an `ActiveFilter` with the standard formatted display label.
+    pub fn new(col_name: String, operator: String, value: String) -> Self {
+        let label = if operator == "not_missing" || operator == "is_missing" {
+            format!("{col_name} {operator}")
+        } else {
+            format!("{col_name} {operator} {value}")
+        };
+        Self {
+            col_name,
+            operator,
+            value,
+            label,
+        }
+    }
+}
+
+/// Supported data cleaning and transformation requests.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum TransformRequest {
+    Compute { target_name: String, formula: String },
+    Recode { src_col: String, target_col: String, rules_text: String },
+    Sort { col_name: String, ascending: bool },
+    Filter { col_name: String, operator: String, value: String },
+    Standardize { columns: Vec<String> },
+    Impute { columns: Vec<String>, strategy: String, constant: Option<f64> },
+    FindReplace { col_opt: Option<String>, find: String, replace: String },
+    RemoveDuplicates { columns: Vec<String> },
+    CleanEmptyRows,
+    RankCases { columns: Vec<String> },
+    MathTransform { columns: Vec<String>, op: String },
+    Stack { columns: Vec<String>, val_name: String, grp_name: String },
+    Unstack { val_col: String, grp_col: String },
+    Aggregate { grp_col: String, val_cols: Vec<String> },
+    ReverseCode { columns: Vec<String>, scale_min: f64, scale_max: f64, in_place: bool },
+    Outliers { columns: Vec<String>, method: String, threshold: f64, action: String },
+    CleanText { columns: Vec<String>, trim: bool, collapse_spaces: bool, case_mode: String },
+    SplitColumn { col_name: String, delimiter: String, max_parts: usize, trim_parts: bool },
+}
+
+/// Supported statistical analysis and graph requests.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum AnalysisRequest {
+    Descriptives {
+        columns: Vec<String>,
+        #[serde(default)]
+        grp_col: Option<String>,
+        #[serde(default)]
+        metrics: Option<Vec<String>>,
+    },
+    Frequencies {
+        columns: Vec<String>,
+        chart_type: String,
+        #[serde(default = "default_true")]
+        display_tables: bool,
+        #[serde(default)]
+        stats: Option<Vec<String>>,
+        #[serde(default)]
+        grp_col: Option<String>,
+    },
+    Normality {
+        column: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    GraphicalSummary {
+        column: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    Ratio {
+        num_col: String,
+        den_col: String,
+        grp_col: Option<String>,
+    },
+    Means {
+        val_col: String,
+        grp_col: String,
+    },
+    OneSampleT {
+        column: String,
+        mu0: f64,
+        #[serde(default = "default_alt")]
+        alternative: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    TwoSampleT {
+        val_col: String,
+        grp_col: String,
+        g1: String,
+        g2: String,
+        #[serde(default = "default_alt")]
+        alternative: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    PairedT {
+        col1: String,
+        col2: String,
+        #[serde(default = "default_alt")]
+        alternative: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    OneWayAnova {
+        val_col: String,
+        grp_col: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+        #[serde(default = "default_true")]
+        show_tukey: bool,
+        #[serde(default = "default_true")]
+        show_bonferroni: bool,
+        #[serde(default = "default_true")]
+        show_games_howell: bool,
+    },
+    TwoWayAnova {
+        val_col: String,
+        factor1: String,
+        factor2: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    OneProportionCol {
+        column: String,
+        success_val: String,
+        p0: f64,
+        #[serde(default = "default_alt")]
+        alternative: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    TwoProportionsCol {
+        column: String,
+        success_val: String,
+        grp_col: String,
+        g1: String,
+        g2: String,
+        #[serde(default = "default_alt")]
+        alternative: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    OneVarianceCol {
+        column: String,
+        sigma0: f64,
+        #[serde(default = "default_alt")]
+        alternative: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    TwoVariances {
+        val_col: String,
+        grp_col: String,
+        g1: String,
+        g2: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    SummarizedTest {
+        test_type: String,
+        params: serde_json::Value,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    Correlation {
+        columns: Vec<String>,
+        method: String,
+    },
+    PartialCorr {
+        x_col: String,
+        y_col: String,
+        control_cols: Vec<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    LinearRegression {
+        y_col: String,
+        x_cols: Vec<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+        #[serde(default)]
+        save_cols: bool,
+    },
+    LogisticRegression {
+        y_col: String,
+        x_cols: Vec<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    Reliability {
+        columns: Vec<String>,
+    },
+    FactorPca {
+        columns: Vec<String>,
+        n_factors: Option<usize>,
+        #[serde(default = "default_true")]
+        use_varimax: bool,
+    },
+    KMeans {
+        columns: Vec<String>,
+        k: usize,
+        #[serde(default)]
+        save_cluster: bool,
+    },
+    ChiSquare {
+        row_col: String,
+        col_col: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+        #[serde(default = "default_true")]
+        show_expected: bool,
+    },
+    GofChiSquare {
+        column: String,
+        expected_probs: Option<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    MannWhitney {
+        val_col: String,
+        grp_col: String,
+        g1: String,
+        g2: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    Wilcoxon {
+        col1: String,
+        col2: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    KruskalWallis {
+        val_col: String,
+        grp_col: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+        #[serde(default = "default_true")]
+        show_dunn: bool,
+    },
+    Friedman {
+        columns: Vec<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    McNemar {
+        col1: String,
+        col2: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    Probability {
+        dist_name: String,
+        mode: String,
+        value: f64,
+        params: serde_json::Value,
+    },
+    PowerAnalysis {
+        test_type: String,
+        solve_for: String,
+        effect_size: f64,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+        power_target: f64,
+        sample_n: usize,
+    },
+    ImrChart {
+        column: String,
+    },
+    XbarRChart {
+        column: String,
+        subgroup_size: usize,
+    },
+    ProcessCapability {
+        column: String,
+        #[serde(default)]
+        lsl: Option<f64>,
+        #[serde(default)]
+        usl: Option<f64>,
+        #[serde(default)]
+        target: Option<f64>,
+        #[serde(default)]
+        subgroup_size: usize,
+    },
+    RepeatedAnova {
+        columns: Vec<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    Ancova {
+        val_col: String,
+        factor_col: String,
+        cov_cols: Vec<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    Manova {
+        dv_cols: Vec<String>,
+        grp_col: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    MixedModel {
+        y_col: String,
+        x_cols: Vec<String>,
+        grp_col: String,
+        #[serde(default = "default_true")]
+        reml: bool,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    CoxPh {
+        time_col: String,
+        event_col: String,
+        event_val: String,
+        x_cols: Vec<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    DoeFactorial {
+        response_col: String,
+        factor_cols: Vec<String>,
+        #[serde(default = "default_two")]
+        max_order: usize,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    Weibull {
+        time_col: String,
+        #[serde(default)]
+        event_col: Option<String>,
+        #[serde(default)]
+        event_val: Option<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    PChart {
+        defectives_col: String,
+        #[serde(default)]
+        size_col: Option<String>,
+        #[serde(default)]
+        const_size: Option<f64>,
+    },
+    UChart {
+        defects_col: String,
+        #[serde(default)]
+        size_col: Option<String>,
+        #[serde(default)]
+        const_size: Option<f64>,
+    },
+    GageRr {
+        part_col: String,
+        operator_col: String,
+        meas_col: String,
+        #[serde(default)]
+        tolerance: Option<f64>,
+    },
+    KaplanMeier {
+        time_col: String,
+        event_col: String,
+        event_val: String,
+        #[serde(default)]
+        grp_col: Option<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+    TimeSeries {
+        column: String,
+        ma_window: usize,
+        forecast_steps: usize,
+    },
+    MissingPattern {
+        columns: Vec<String>,
+    },
+    Graph {
+        graph_type: String,
+        x_col: String,
+        y_col: Option<String>,
+        grp_col: Option<String>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+    },
+}
+
+/// Apply a single transform step to `ds` and return its summary message.
+pub fn apply_transform_request(
+    ds: &mut Dataset,
+    request: &TransformRequest,
+) -> Result<String, String> {
+    match request {
+        TransformRequest::Compute { target_name, formula } => {
+            let valid = compute_variable(ds, target_name, formula)?;
+            Ok(format!("Computed '{target_name}' ({valid} valid values)"))
+        }
+        TransformRequest::Recode {
+            src_col,
+            target_col,
+            rules_text,
+        } => {
+            let changed = recode_column(ds, src_col, target_col, rules_text)?;
+            Ok(format!(
+                "Recoded '{src_col}' → '{target_col}' ({changed} cells mapped)"
+            ))
+        }
+        TransformRequest::Sort { col_name, ascending } => {
+            sort_rows(ds, col_name, *ascending)?;
+            Ok(format!(
+                "Sorted by '{col_name}' ({})",
+                if *ascending { "Ascending" } else { "Descending" }
+            ))
+        }
+        TransformRequest::Filter {
+            col_name,
+            operator,
+            value,
+        } => {
+            let (before, after) = filter_rows(ds, col_name, operator, value)?;
+            Ok(format!("Kept {after} of {before} rows (Undo available)"))
+        }
+        TransformRequest::Standardize { columns } => {
+            let created = standardize_columns(ds, columns)?;
+            Ok(format!("Created Z-Score columns: {}", created.join(", ")))
+        }
+        TransformRequest::Impute {
+            columns,
+            strategy,
+            constant,
+        } => {
+            let filled = impute_missing(ds, columns, strategy, *constant)?;
+            Ok(format!("Imputed {filled} missing cell(s) using {strategy}"))
+        }
+        TransformRequest::FindReplace {
+            col_opt,
+            find,
+            replace,
+        } => {
+            let cnt = find_replace(ds, col_opt.as_deref(), find, replace)?;
+            Ok(format!("Replaced {cnt} occurrence(s) of '{find}'"))
+        }
+        TransformRequest::RemoveDuplicates { columns } => {
+            let removed = remove_duplicates(ds, columns)?;
+            Ok(format!("Removed {removed} duplicate row(s)"))
+        }
+        TransformRequest::CleanEmptyRows => {
+            let removed = clean_empty_rows(ds);
+            Ok(format!("Removed {removed} completely empty row(s)"))
+        }
+        TransformRequest::RankCases { columns } => {
+            let created = rank_cases(ds, columns)?;
+            Ok(format!("Created Rank columns: {}", created.join(", ")))
+        }
+        TransformRequest::MathTransform { columns, op } => {
+            let created = math_transform(ds, columns, op)?;
+            Ok(format!("Created columns: {}", created.join(", ")))
+        }
+        TransformRequest::Stack {
+            columns,
+            val_name,
+            grp_name,
+        } => {
+            let n = stack_columns(ds, columns, val_name, grp_name)?;
+            Ok(format!("Stacked into {n} rows ({grp_name}, {val_name})"))
+        }
+        TransformRequest::Unstack { val_col, grp_col } => {
+            let k = unstack_column(ds, val_col, grp_col)?;
+            Ok(format!("Unstacked '{val_col}' into {k} group columns"))
+        }
+        TransformRequest::Aggregate { grp_col, val_cols } => {
+            let k = aggregate_by_group(ds, grp_col, val_cols)?;
+            Ok(format!("Aggregated into {k} group summary rows"))
+        }
+        TransformRequest::ReverseCode {
+            columns,
+            scale_min,
+            scale_max,
+            in_place,
+        } => {
+            let (cols_out, cnt) =
+                reverse_code_likert(ds, columns, *scale_min, *scale_max, *in_place)?;
+            Ok(format!(
+                "Reverse-coded {} ({cnt} values on {scale_min}–{scale_max} scale)",
+                cols_out.join(", ")
+            ))
+        }
+        TransformRequest::Outliers {
+            columns,
+            method,
+            threshold,
+            action,
+        } => {
+            let (cols_out, cells, rows) =
+                handle_outliers(ds, columns, method, *threshold, action)?;
+            Ok(match action.as_str() {
+                "flag" => format!(
+                    "Flagged {cells} outlier(s) in {rows} row(s) → {}",
+                    cols_out.join(", ")
+                ),
+                "filter_remove" => {
+                    format!("Removed {rows} row(s) containing outliers ({cells} outlier cell(s))")
+                }
+                "set_missing" => {
+                    format!("Set {cells} outlier cell(s) to missing across {rows} row(s)")
+                }
+                "winsorize" => format!("Winsorized {cells} outlier cell(s) across {rows} row(s)"),
+                _ => format!("Processed {cells} outlier(s)"),
+            })
+        }
+        TransformRequest::CleanText {
+            columns,
+            trim,
+            collapse_spaces,
+            case_mode,
+        } => {
+            let modified =
+                clean_text_columns(ds, columns, *trim, *collapse_spaces, case_mode)?;
+            Ok(format!(
+                "Cleaned text across {} column(s) ({modified} cell(s) updated)",
+                columns.len()
+            ))
+        }
+        TransformRequest::SplitColumn {
+            col_name,
+            delimiter,
+            max_parts,
+            trim_parts,
+        } => {
+            let (created, split_rows) =
+                split_text_column(ds, col_name, delimiter, *max_parts, *trim_parts)?;
+            Ok(format!(
+                "Split '{col_name}' ({split_rows} row(s) split) → {}",
+                created.join(", ")
+            ))
+        }
+    }
+}
+
+/// Run a single statistical analysis directly against `ds`.
+pub fn execute_analysis_request(
+    ds: &Dataset,
+    request: &AnalysisRequest,
+) -> Result<AnalysisResult, String> {
+    match request {
+        AnalysisRequest::Descriptives {
+            columns,
+            grp_col,
+            metrics,
+        } => descriptives_custom(ds, columns, grp_col.as_deref(), metrics.as_deref()),
+        AnalysisRequest::Frequencies {
+            columns,
+            chart_type,
+            display_tables,
+            stats,
+            grp_col,
+        } => frequencies_custom(
+            ds,
+            columns,
+            chart_type,
+            *display_tables,
+            stats.as_deref(),
+            grp_col.as_deref(),
+        ),
+        AnalysisRequest::Normality { column, alpha } => normality(ds, column, *alpha),
+        AnalysisRequest::GraphicalSummary { column, alpha } => {
+            graphical_summary(ds, column, *alpha)
+        }
+        AnalysisRequest::Ratio {
+            num_col,
+            den_col,
+            grp_col,
+        } => ratio_stats(ds, num_col, den_col, grp_col.as_deref()),
+        AnalysisRequest::Means { val_col, grp_col } => means_report(ds, val_col, grp_col),
+        AnalysisRequest::OneSampleT {
+            column,
+            mu0,
+            alternative,
+            alpha,
+        } => one_sample_t(ds, column, *mu0, alternative, *alpha),
+        AnalysisRequest::TwoSampleT {
+            val_col,
+            grp_col,
+            g1,
+            g2,
+            alternative,
+            alpha,
+        } => {
+            if g1.is_empty() && g2.is_empty() {
+                let grps = ds.unique_groups(grp_col)?;
+                if grps.len() < 2 {
+                    return Err(format!("Grouping column '{grp_col}' needs at least 2 distinct groups."));
+                }
+                two_sample_t(ds, val_col, grp_col, &grps[0].0, &grps[1].0, alternative, *alpha)
+            } else {
+                two_sample_t(ds, val_col, grp_col, g1, g2, alternative, *alpha)
+            }
+        }
+        AnalysisRequest::PairedT {
+            col1,
+            col2,
+            alternative,
+            alpha,
+        } => paired_t(ds, col1, col2, alternative, *alpha),
+        AnalysisRequest::OneWayAnova {
+            val_col,
+            grp_col,
+            alpha,
+            show_tukey,
+            show_bonferroni,
+            show_games_howell,
+        } => one_way_anova(
+            ds,
+            val_col,
+            grp_col,
+            *alpha,
+            *show_tukey,
+            *show_bonferroni,
+            *show_games_howell,
+        ),
+        AnalysisRequest::TwoWayAnova {
+            val_col,
+            factor1,
+            factor2,
+            alpha,
+        } => two_way_anova(ds, val_col, factor1, factor2, *alpha),
+        AnalysisRequest::OneProportionCol {
+            column,
+            success_val,
+            p0,
+            alternative,
+            alpha,
+        } => one_proportion_col(ds, column, success_val, *p0, alternative, *alpha),
+        AnalysisRequest::TwoProportionsCol {
+            column,
+            success_val,
+            grp_col,
+            g1,
+            g2,
+            alternative,
+            alpha,
+        } => two_proportions_col(
+            ds,
+            column,
+            success_val,
+            grp_col,
+            g1,
+            g2,
+            alternative,
+            *alpha,
+        ),
+        AnalysisRequest::OneVarianceCol {
+            column,
+            sigma0,
+            alternative,
+            alpha,
+        } => one_variance_col(ds, column, *sigma0, alternative, *alpha),
+        AnalysisRequest::TwoVariances {
+            val_col,
+            grp_col,
+            g1,
+            g2,
+            alpha,
+        } => two_variances_test(ds, val_col, grp_col, g1, g2, *alpha),
+        AnalysisRequest::Correlation { columns, method } => correlation_matrix(ds, columns, method),
+        AnalysisRequest::PartialCorr {
+            x_col,
+            y_col,
+            control_cols,
+            alpha,
+        } => partial_correlation(ds, x_col, y_col, control_cols, *alpha),
+        AnalysisRequest::LinearRegression {
+            y_col,
+            x_cols,
+            alpha,
+            save_cols,
+        } => linear_regression(ds, y_col, x_cols, *alpha, *save_cols),
+        AnalysisRequest::LogisticRegression {
+            y_col,
+            x_cols,
+            alpha,
+        } => logistic_regression(ds, y_col, x_cols, *alpha),
+        AnalysisRequest::Reliability { columns } => reliability_cronbach(ds, columns),
+        AnalysisRequest::FactorPca {
+            columns,
+            n_factors,
+            use_varimax,
+        } => factor_pca(ds, columns, *n_factors, *use_varimax),
+        AnalysisRequest::KMeans {
+            columns,
+            k,
+            save_cluster,
+        } => kmeans_clustering(ds, columns, *k, *save_cluster),
+        AnalysisRequest::ChiSquare {
+            row_col,
+            col_col,
+            alpha,
+            show_expected,
+        } => chi_square_crosstab(ds, row_col, col_col, *alpha, *show_expected),
+        AnalysisRequest::GofChiSquare {
+            column,
+            expected_probs,
+            alpha,
+        } => gof_chisquare(ds, column, expected_probs.as_deref(), *alpha),
+        AnalysisRequest::MannWhitney {
+            val_col,
+            grp_col,
+            g1,
+            g2,
+            alpha,
+        } => {
+            if g1.is_empty() && g2.is_empty() {
+                let grps = ds.unique_groups(grp_col)?;
+                if grps.len() < 2 {
+                    return Err(format!("Grouping column '{grp_col}' needs at least 2 distinct groups."));
+                }
+                mann_whitney_test(ds, val_col, grp_col, &grps[0].0, &grps[1].0, *alpha)
+            } else {
+                mann_whitney_test(ds, val_col, grp_col, g1, g2, *alpha)
+            }
+        }
+        AnalysisRequest::Wilcoxon { col1, col2, alpha } => wilcoxon_test(ds, col1, col2, *alpha),
+        AnalysisRequest::KruskalWallis {
+            val_col,
+            grp_col,
+            alpha,
+            show_dunn,
+        } => kruskal_wallis_test(ds, val_col, grp_col, *alpha, *show_dunn),
+        AnalysisRequest::Friedman { columns, alpha } => friedman_test(ds, columns, *alpha),
+        AnalysisRequest::McNemar { col1, col2, alpha } => mcnemar_test(ds, col1, col2, *alpha),
+        AnalysisRequest::ImrChart { column } => imr_control_chart(ds, column),
+        AnalysisRequest::XbarRChart {
+            column,
+            subgroup_size,
+        } => xbar_r_control_chart(ds, column, *subgroup_size),
+        AnalysisRequest::ProcessCapability {
+            column,
+            lsl,
+            usl,
+            target,
+            subgroup_size,
+        } => process_capability(ds, column, *lsl, *usl, *target, *subgroup_size),
+        AnalysisRequest::RepeatedAnova { columns, alpha } => {
+            repeated_measures_anova(ds, columns, *alpha)
+        }
+        AnalysisRequest::Ancova {
+            val_col,
+            factor_col,
+            cov_cols,
+            alpha,
+        } => ancova_one_way(ds, val_col, factor_col, cov_cols, *alpha),
+        AnalysisRequest::Manova {
+            dv_cols,
+            grp_col,
+            alpha,
+        } => manova_one_way(ds, dv_cols, grp_col, *alpha),
+        AnalysisRequest::MixedModel {
+            y_col,
+            x_cols,
+            grp_col,
+            reml,
+            alpha,
+        } => mixed_linear_model(ds, y_col, x_cols, grp_col, *reml, *alpha),
+        AnalysisRequest::CoxPh {
+            time_col,
+            event_col,
+            event_val,
+            x_cols,
+            alpha,
+        } => cox_proportional_hazards(ds, time_col, event_col, event_val, x_cols, *alpha),
+        AnalysisRequest::DoeFactorial {
+            response_col,
+            factor_cols,
+            max_order,
+            alpha,
+        } => doe_factorial(ds, response_col, factor_cols, *max_order, *alpha),
+        AnalysisRequest::Weibull {
+            time_col,
+            event_col,
+            event_val,
+            alpha,
+        } => weibull_reliability(
+            ds,
+            time_col,
+            event_col.as_deref(),
+            event_val.as_deref(),
+            *alpha,
+        ),
+        AnalysisRequest::PChart {
+            defectives_col,
+            size_col,
+            const_size,
+        } => p_chart(ds, defectives_col, size_col.as_deref(), *const_size),
+        AnalysisRequest::UChart {
+            defects_col,
+            size_col,
+            const_size,
+        } => u_chart(ds, defects_col, size_col.as_deref(), *const_size),
+        AnalysisRequest::GageRr {
+            part_col,
+            operator_col,
+            meas_col,
+            tolerance,
+        } => gage_rr_crossed(ds, part_col, operator_col, meas_col, *tolerance),
+        AnalysisRequest::KaplanMeier {
+            time_col,
+            event_col,
+            event_val,
+            grp_col,
+            alpha,
+        } => kaplan_meier_survival(
+            ds,
+            time_col,
+            event_col,
+            event_val,
+            grp_col.as_deref(),
+            *alpha,
+        ),
+        AnalysisRequest::TimeSeries {
+            column,
+            ma_window,
+            forecast_steps,
+        } => time_series_analysis(ds, column, *ma_window, *forecast_steps),
+        AnalysisRequest::MissingPattern { columns } => missing_value_pattern(ds, columns),
+        AnalysisRequest::Graph {
+            graph_type,
+            x_col,
+            y_col,
+            grp_col,
+            alpha,
+        } => standalone_graph(
+            ds,
+            graph_type,
+            x_col,
+            y_col.as_deref(),
+            grp_col.as_deref(),
+            *alpha,
+        ),
+        AnalysisRequest::SummarizedTest {
+            test_type,
+            params,
+            alpha,
+        } => summarized_test(test_type, params, *alpha),
+        AnalysisRequest::Probability {
+            dist_name,
+            mode,
+            value,
+            params,
+        } => probability_calc(dist_name, mode, *value, params),
+        AnalysisRequest::PowerAnalysis {
+            test_type,
+            solve_for,
+            effect_size,
+            alpha,
+            power_target,
+            sample_n,
+        } => power_analysis(
+            test_type,
+            solve_for,
+            *effect_size,
+            *alpha,
+            *power_target,
+            *sample_n,
+        ),
+    }
+}
+
+/// Execute an analysis request respecting optional `active_filter` and `split_col`.
+/// Returns the combined `AnalysisResult` and optional active row index mapping.
+pub fn execute_analysis_with_views(
+    ds: &Dataset,
+    request: &AnalysisRequest,
+    split_col: Option<&str>,
+    active_filter: Option<&ActiveFilter>,
+) -> Result<(AnalysisResult, Option<Vec<usize>>), String> {
+    let is_calculator = matches!(
+        request,
+        AnalysisRequest::SummarizedTest { .. }
+            | AnalysisRequest::Probability { .. }
+            | AnalysisRequest::PowerAnalysis { .. }
+    );
+    if is_calculator {
+        let res = execute_analysis_request(&Dataset::new_blank(1, 1), request)?;
+        return Ok((res, None));
+    }
+
+    let (active_ds, filter_idxs, filt_lbl) = if let Some(f) = active_filter {
+        let idxs = filter_indices(ds, &f.col_name, &f.operator, &f.value)?;
+        if idxs.is_empty() {
+            return Err(format!(
+                "Active Select Cases filter ({}) matches 0 rows.",
+                f.label
+            ));
+        }
+        (ds.subset_by_indices(&idxs), Some(idxs), Some(f.label.clone()))
+    } else {
+        (ds.clone(), None, None)
+    };
+
+    let mut result = if let Some(sc) = split_col {
+        let subgroups = active_ds.split_by_column(sc)?;
+        let mut combined_tables = Vec::new();
+        let mut combined_charts = Vec::new();
+        let mut combined_guards = Vec::new();
+        let mut decisions = Vec::new();
+        let mut apas = Vec::new();
+        let mut base_title = String::new();
+        let mut r_code = String::new();
+        let mut spss_syntax = String::new();
+
+        for (lbl, sub) in subgroups {
+            match execute_analysis_request(&sub, request) {
+                Ok(mut r) => {
+                    if base_title.is_empty() {
+                        base_title = r.title.clone();
+                        r_code = r.r_code.clone();
+                        spss_syntax = format!(
+                            "SPLIT FILE SEPARATE BY {sc}.\n{}\nSPLIT FILE OFF.",
+                            r.spss_syntax
+                        );
+                    }
+                    decisions.push(format!("[{sc} = {lbl}] {}", r.decision));
+                    if let Some(a) = r.apa {
+                        apas.push(format!("[{lbl}] {a}"));
+                    }
+                    for t in &mut r.tables {
+                        t.caption = format!("[{sc} = {lbl}] {}", t.caption);
+                        combined_tables.push(t.clone());
+                    }
+                    for ch in &mut r.charts {
+                        ch.title = format!("[{sc} = {lbl}] {}", ch.title);
+                        combined_charts.push(ch.clone());
+                    }
+                    for mut g in r.guards {
+                        g.message = format!("[{sc} = {lbl}] {}", g.message);
+                        combined_guards.push(g);
+                    }
+                }
+                Err(err) => {
+                    decisions.push(format!("[{sc} = {lbl}] Skipped: {err}"));
+                }
+            }
+        }
+        if combined_tables.is_empty() && combined_charts.is_empty() {
+            return Err(format!(
+                "All subgroups of '{sc}' failed or had insufficient data."
+            ));
+        }
+        AnalysisResult {
+            title: format!("{base_title} (Split by {sc})"),
+            decision: decisions.join(" | "),
+            apa: if apas.is_empty() {
+                None
+            } else {
+                Some(apas.join(" "))
+            },
+            reject_h0: None,
+            decision_tone: None,
+            tables: combined_tables,
+            charts: combined_charts,
+            r_code,
+            spss_syntax,
+            save_columns: None,
+            guards: combined_guards,
+        }
+    } else {
+        execute_analysis_request(&active_ds, request)?
+    };
+
+    if let Some(fl) = filt_lbl {
+        result.title = format!("{} [Filter: {}]", result.title, fl);
+    }
+
+    Ok((result, filter_idxs))
+}
+
+/// Write `save_columns` produced by regression or clustering back onto `ds`,
+/// scattering through `filter_idxs` when an active filter subset was analyzed.
+pub fn apply_saved_columns(
+    ds: &mut Dataset,
+    cols: &[(String, Vec<Option<f64>>)],
+    filter_idxs: Option<&[usize]>,
+) -> bool {
+    let mut saved_any = false;
+    if let Some(idxs) = filter_idxs {
+        for (name, vals) in cols {
+            if vals.len() == idxs.len() {
+                let mut full_col = vec![None; ds.n_rows];
+                for (&orig_r, &v) in idxs.iter().zip(vals.iter()) {
+                    if orig_r < ds.n_rows {
+                        full_col[orig_r] = v;
+                    }
+                }
+                ds.set_numeric_column(name.clone(), full_col);
+                saved_any = true;
+            }
+        }
+    } else {
+        for (name, vals) in cols {
+            ds.set_numeric_column(name.clone(), vals.clone());
+            saved_any = true;
+        }
+    }
+    saved_any
+}
+
+const FORMULA_BUILTINS: [&str; 7] = ["abs", "sqrt", "ln", "log", "log10", "exp", "round"];
+
+fn walk_formula_tokens(formula: &str, map: Option<&HashMap<String, String>>) -> (Vec<String>, String) {
+    let chars: Vec<char> = formula.chars().collect();
+    let mut idents = Vec::new();
+    let mut rewritten = String::with_capacity(formula.len());
+    let mut i = 0;
+
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_ascii_digit() || c == '.' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                i += 1;
+            }
+            // Skip scientific notation suffix (e.g. 1e-5, 2.5E+3) so e/E is not treated as an identifier
+            if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+                let exp_pos = i;
+                i += 1;
+                if i < chars.len() && (chars[i] == '+' || chars[i] == '-') {
+                    i += 1;
+                }
+                let digit_start = i;
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i == digit_start {
+                    i = exp_pos;
+                }
+            }
+            for ch in &chars[start..i] {
+                rewritten.push(*ch);
+            }
+        } else if c.is_alphabetic() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            let ident: String = chars[start..i].iter().collect();
+            let mut look = i;
+            while look < chars.len() && chars[look].is_whitespace() {
+                look += 1;
+            }
+            let next_is_paren = look < chars.len() && chars[look] == '(';
+            let is_builtin = FORMULA_BUILTINS.contains(&ident.to_lowercase().as_str());
+            if next_is_paren || is_builtin {
+                rewritten.push_str(&ident);
+            } else {
+                if !idents.contains(&ident) {
+                    idents.push(ident.clone());
+                }
+                if let Some(m) = map.and_then(|mp| mp.get(&ident)) {
+                    rewritten.push_str(m);
+                } else {
+                    rewritten.push_str(&ident);
+                }
+            }
+        } else {
+            rewritten.push(c);
+            i += 1;
+        }
+    }
+
+    (idents, rewritten)
+}
+
+/// Extract column identifiers referenced by a `Compute` formula, ignoring numbers,
+/// scientific notation (`1e-5`), and function calls (`abs`, `sqrt`, `ln`, `log`, `log10`, `exp`, `round`, etc.).
+pub fn formula_identifiers(formula: &str) -> Vec<String> {
+    walk_formula_tokens(formula, None).0
+}
+
+/// Rewrite column identifiers inside a `Compute` formula according to `map`,
+/// preserving numeric literals, scientific notation, and function names.
+pub fn remap_formula_identifiers(formula: &str, map: &HashMap<String, String>) -> String {
+    walk_formula_tokens(formula, Some(map)).1
+}
+
+fn remap_str(s: &mut String, map: &HashMap<String, String>) {
+    if let Some(target) = map.get(s.as_str()) {
+        *s = target.clone();
+    }
+}
+
+fn remap_opt(opt: &mut Option<String>, map: &HashMap<String, String>) {
+    if let Some(s) = opt.as_mut() {
+        remap_str(s, map);
+    }
+}
+
+fn remap_vec(cols: &mut [String], map: &HashMap<String, String>) {
+    for c in cols.iter_mut() {
+        remap_str(c, map);
+    }
+}
+
+impl TransformRequest {
+    /// Column names read from the dataset by this transform step.
+    pub fn referenced_input_columns(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        match self {
+            Self::Compute { formula, .. } => out.extend(formula_identifiers(formula)),
+            Self::Recode { src_col, .. } => out.push(src_col.clone()),
+            Self::Sort { col_name, .. } | Self::Filter { col_name, .. } => {
+                out.push(col_name.clone());
+            }
+            Self::Standardize { columns }
+            | Self::Impute { columns, .. }
+            | Self::RemoveDuplicates { columns }
+            | Self::RankCases { columns }
+            | Self::MathTransform { columns, .. }
+            | Self::Stack { columns, .. }
+            | Self::ReverseCode { columns, .. }
+            | Self::Outliers { columns, .. }
+            | Self::CleanText { columns, .. } => out.extend(columns.iter().cloned()),
+            Self::FindReplace { col_opt, .. } => {
+                if let Some(c) = col_opt.as_ref().filter(|s| !s.trim().is_empty()) {
+                    out.push(c.clone());
+                }
+            }
+            Self::CleanEmptyRows => {}
+            Self::Unstack { val_col, grp_col } => {
+                out.push(val_col.clone());
+                out.push(grp_col.clone());
+            }
+            Self::Aggregate { grp_col, val_cols } => {
+                out.push(grp_col.clone());
+                out.extend(val_cols.iter().cloned());
+            }
+            Self::SplitColumn { col_name, .. } => out.push(col_name.clone()),
+        }
+        out
+    }
+
+    /// Deterministic column names created by this transform step.
+    pub fn produced_columns(&self) -> Vec<String> {
+        match self {
+            Self::Compute { target_name, .. } => vec![target_name.clone()],
+            Self::Recode { target_col, .. } => vec![target_col.clone()],
+            Self::Standardize { columns } => columns.iter().map(|c| format!("Z_{c}")).collect(),
+            Self::RankCases { columns } => columns.iter().map(|c| format!("RANK_{c}")).collect(),
+            Self::MathTransform { columns, op } => {
+                let prefix = if op == "ln" { "LN" } else { "SQRT" };
+                columns.iter().map(|c| format!("{prefix}_{c}")).collect()
+            }
+            Self::Stack {
+                val_name, grp_name, ..
+            } => vec![grp_name.clone(), val_name.clone()],
+            Self::Aggregate { grp_col, val_cols } => {
+                let mut out = vec![grp_col.clone(), "N".to_string()];
+                for c in val_cols {
+                    out.push(format!("{c}_Mean"));
+                    out.push(format!("{c}_SD"));
+                }
+                out
+            }
+            Self::ReverseCode {
+                columns, in_place, ..
+            } => {
+                if *in_place {
+                    Vec::new()
+                } else {
+                    columns.iter().map(|c| format!("REV_{c}")).collect()
+                }
+            }
+            Self::Outliers {
+                columns, action, ..
+            } => {
+                if action == "flag" {
+                    columns.iter().map(|c| format!("OUT_{c}")).collect()
+                } else {
+                    Vec::new()
+                }
+            }
+            Self::SplitColumn {
+                col_name,
+                max_parts,
+                ..
+            } => (1..=*max_parts)
+                .map(|i| format!("{col_name}_Part{i}"))
+                .collect(),
+            Self::Sort { .. }
+            | Self::Filter { .. }
+            | Self::Impute { .. }
+            | Self::FindReplace { .. }
+            | Self::RemoveDuplicates { .. }
+            | Self::CleanEmptyRows
+            | Self::Unstack { .. }
+            | Self::CleanText { .. } => Vec::new(),
+        }
+    }
+
+    /// Remap referenced input column names in place according to `map`.
+    pub fn remap_columns(&mut self, map: &HashMap<String, String>) {
+        match self {
+            Self::Compute { formula, .. } => {
+                *formula = remap_formula_identifiers(formula, map);
+            }
+            Self::Recode { src_col, .. } => remap_str(src_col, map),
+            Self::Sort { col_name, .. } | Self::Filter { col_name, .. } => {
+                remap_str(col_name, map);
+            }
+            Self::Standardize { columns }
+            | Self::Impute { columns, .. }
+            | Self::RemoveDuplicates { columns }
+            | Self::RankCases { columns }
+            | Self::MathTransform { columns, .. }
+            | Self::Stack { columns, .. }
+            | Self::ReverseCode { columns, .. }
+            | Self::Outliers { columns, .. }
+            | Self::CleanText { columns, .. } => remap_vec(columns, map),
+            Self::FindReplace { col_opt, .. } => remap_opt(col_opt, map),
+            Self::CleanEmptyRows => {}
+            Self::Unstack { val_col, grp_col } => {
+                remap_str(val_col, map);
+                remap_str(grp_col, map);
+            }
+            Self::Aggregate { grp_col, val_cols } => {
+                remap_str(grp_col, map);
+                remap_vec(val_cols, map);
+            }
+            Self::SplitColumn { col_name, .. } => remap_str(col_name, map),
+        }
+    }
+}
+
+impl AnalysisRequest {
+    /// Column names read from the dataset by this analysis step.
+    pub fn referenced_input_columns(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let push_opt = |acc: &mut Vec<String>, opt: &Option<String>| {
+            if let Some(c) = opt.as_ref().filter(|s| !s.trim().is_empty()) {
+                acc.push(c.clone());
+            }
+        };
+        match self {
+            Self::Descriptives {
+                columns, grp_col, ..
+            }
+            | Self::Frequencies {
+                columns, grp_col, ..
+            } => {
+                out.extend(columns.iter().cloned());
+                push_opt(&mut out, grp_col);
+            }
+            Self::Normality { column, .. }
+            | Self::GraphicalSummary { column, .. }
+            | Self::OneSampleT { column, .. }
+            | Self::OneProportionCol { column, .. }
+            | Self::OneVarianceCol { column, .. }
+            | Self::GofChiSquare { column, .. }
+            | Self::ImrChart { column }
+            | Self::XbarRChart { column, .. }
+            | Self::ProcessCapability { column, .. }
+            | Self::TimeSeries { column, .. } => out.push(column.clone()),
+            Self::Ratio {
+                num_col,
+                den_col,
+                grp_col,
+            } => {
+                out.push(num_col.clone());
+                out.push(den_col.clone());
+                push_opt(&mut out, grp_col);
+            }
+            Self::Means { val_col, grp_col }
+            | Self::TwoSampleT {
+                val_col, grp_col, ..
+            }
+            | Self::OneWayAnova {
+                val_col, grp_col, ..
+            }
+            | Self::TwoVariances {
+                val_col, grp_col, ..
+            }
+            | Self::MannWhitney {
+                val_col, grp_col, ..
+            }
+            | Self::KruskalWallis {
+                val_col, grp_col, ..
+            } => {
+                out.push(val_col.clone());
+                out.push(grp_col.clone());
+            }
+            Self::PairedT { col1, col2, .. }
+            | Self::Wilcoxon { col1, col2, .. }
+            | Self::McNemar { col1, col2, .. } => {
+                out.push(col1.clone());
+                out.push(col2.clone());
+            }
+            Self::TwoWayAnova {
+                val_col,
+                factor1,
+                factor2,
+                ..
+            } => {
+                out.push(val_col.clone());
+                out.push(factor1.clone());
+                out.push(factor2.clone());
+            }
+            Self::TwoProportionsCol {
+                column, grp_col, ..
+            } => {
+                out.push(column.clone());
+                out.push(grp_col.clone());
+            }
+            Self::SummarizedTest { .. } | Self::Probability { .. } | Self::PowerAnalysis { .. } => {
+            }
+            Self::Correlation { columns, .. }
+            | Self::Reliability { columns }
+            | Self::FactorPca { columns, .. }
+            | Self::KMeans { columns, .. }
+            | Self::Friedman { columns, .. }
+            | Self::RepeatedAnova { columns, .. }
+            | Self::MissingPattern { columns } => out.extend(columns.iter().cloned()),
+            Self::PartialCorr {
+                x_col,
+                y_col,
+                control_cols,
+                ..
+            } => {
+                out.push(x_col.clone());
+                out.push(y_col.clone());
+                out.extend(control_cols.iter().cloned());
+            }
+            Self::LinearRegression { y_col, x_cols, .. }
+            | Self::LogisticRegression { y_col, x_cols, .. } => {
+                out.push(y_col.clone());
+                out.extend(x_cols.iter().cloned());
+            }
+            Self::ChiSquare {
+                row_col, col_col, ..
+            } => {
+                out.push(row_col.clone());
+                out.push(col_col.clone());
+            }
+            Self::Ancova {
+                val_col,
+                factor_col,
+                cov_cols,
+                ..
+            } => {
+                out.push(val_col.clone());
+                out.push(factor_col.clone());
+                out.extend(cov_cols.iter().cloned());
+            }
+            Self::Manova {
+                dv_cols, grp_col, ..
+            } => {
+                out.extend(dv_cols.iter().cloned());
+                out.push(grp_col.clone());
+            }
+            Self::MixedModel {
+                y_col,
+                x_cols,
+                grp_col,
+                ..
+            } => {
+                out.push(y_col.clone());
+                out.extend(x_cols.iter().cloned());
+                out.push(grp_col.clone());
+            }
+            Self::CoxPh {
+                time_col,
+                event_col,
+                x_cols,
+                ..
+            } => {
+                out.push(time_col.clone());
+                out.push(event_col.clone());
+                out.extend(x_cols.iter().cloned());
+            }
+            Self::DoeFactorial {
+                response_col,
+                factor_cols,
+                ..
+            } => {
+                out.push(response_col.clone());
+                out.extend(factor_cols.iter().cloned());
+            }
+            Self::Weibull {
+                time_col,
+                event_col,
+                ..
+            } => {
+                out.push(time_col.clone());
+                push_opt(&mut out, event_col);
+            }
+            Self::PChart {
+                defectives_col,
+                size_col,
+                ..
+            } => {
+                out.push(defectives_col.clone());
+                push_opt(&mut out, size_col);
+            }
+            Self::UChart {
+                defects_col,
+                size_col,
+                ..
+            } => {
+                out.push(defects_col.clone());
+                push_opt(&mut out, size_col);
+            }
+            Self::GageRr {
+                part_col,
+                operator_col,
+                meas_col,
+                ..
+            } => {
+                out.push(part_col.clone());
+                out.push(operator_col.clone());
+                out.push(meas_col.clone());
+            }
+            Self::KaplanMeier {
+                time_col,
+                event_col,
+                grp_col,
+                ..
+            } => {
+                out.push(time_col.clone());
+                out.push(event_col.clone());
+                push_opt(&mut out, grp_col);
+            }
+            Self::Graph {
+                x_col,
+                y_col,
+                grp_col,
+                ..
+            } => {
+                out.push(x_col.clone());
+                push_opt(&mut out, y_col);
+                push_opt(&mut out, grp_col);
+            }
+        }
+        out
+    }
+
+    /// Saved columns appended to the dataset when this analysis finishes.
+    pub fn produced_columns(&self) -> Vec<String> {
+        match self {
+            Self::LinearRegression {
+                y_col,
+                save_cols: true,
+                ..
+            } => vec![format!("PRE_{y_col}"), format!("RES_{y_col}")],
+            Self::KMeans {
+                k,
+                save_cluster: true,
+                ..
+            } => vec![format!("Cluster_K{k}")],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Remap referenced input column names in place according to `map`.
+    pub fn remap_columns(&mut self, map: &HashMap<String, String>) {
+        match self {
+            Self::Descriptives {
+                columns, grp_col, ..
+            }
+            | Self::Frequencies {
+                columns, grp_col, ..
+            } => {
+                remap_vec(columns, map);
+                remap_opt(grp_col, map);
+            }
+            Self::Normality { column, .. }
+            | Self::GraphicalSummary { column, .. }
+            | Self::OneSampleT { column, .. }
+            | Self::OneProportionCol { column, .. }
+            | Self::OneVarianceCol { column, .. }
+            | Self::GofChiSquare { column, .. }
+            | Self::ImrChart { column }
+            | Self::XbarRChart { column, .. }
+            | Self::ProcessCapability { column, .. }
+            | Self::TimeSeries { column, .. } => remap_str(column, map),
+            Self::Ratio {
+                num_col,
+                den_col,
+                grp_col,
+            } => {
+                remap_str(num_col, map);
+                remap_str(den_col, map);
+                remap_opt(grp_col, map);
+            }
+            Self::Means { val_col, grp_col }
+            | Self::TwoSampleT {
+                val_col, grp_col, ..
+            }
+            | Self::OneWayAnova {
+                val_col, grp_col, ..
+            }
+            | Self::TwoVariances {
+                val_col, grp_col, ..
+            }
+            | Self::MannWhitney {
+                val_col, grp_col, ..
+            }
+            | Self::KruskalWallis {
+                val_col, grp_col, ..
+            } => {
+                remap_str(val_col, map);
+                remap_str(grp_col, map);
+            }
+            Self::PairedT { col1, col2, .. }
+            | Self::Wilcoxon { col1, col2, .. }
+            | Self::McNemar { col1, col2, .. } => {
+                remap_str(col1, map);
+                remap_str(col2, map);
+            }
+            Self::TwoWayAnova {
+                val_col,
+                factor1,
+                factor2,
+                ..
+            } => {
+                remap_str(val_col, map);
+                remap_str(factor1, map);
+                remap_str(factor2, map);
+            }
+            Self::TwoProportionsCol {
+                column, grp_col, ..
+            } => {
+                remap_str(column, map);
+                remap_str(grp_col, map);
+            }
+            Self::SummarizedTest { .. } | Self::Probability { .. } | Self::PowerAnalysis { .. } => {
+            }
+            Self::Correlation { columns, .. }
+            | Self::Reliability { columns }
+            | Self::FactorPca { columns, .. }
+            | Self::KMeans { columns, .. }
+            | Self::Friedman { columns, .. }
+            | Self::RepeatedAnova { columns, .. }
+            | Self::MissingPattern { columns } => remap_vec(columns, map),
+            Self::PartialCorr {
+                x_col,
+                y_col,
+                control_cols,
+                ..
+            } => {
+                remap_str(x_col, map);
+                remap_str(y_col, map);
+                remap_vec(control_cols, map);
+            }
+            Self::LinearRegression { y_col, x_cols, .. }
+            | Self::LogisticRegression { y_col, x_cols, .. } => {
+                remap_str(y_col, map);
+                remap_vec(x_cols, map);
+            }
+            Self::ChiSquare {
+                row_col, col_col, ..
+            } => {
+                remap_str(row_col, map);
+                remap_str(col_col, map);
+            }
+            Self::Ancova {
+                val_col,
+                factor_col,
+                cov_cols,
+                ..
+            } => {
+                remap_str(val_col, map);
+                remap_str(factor_col, map);
+                remap_vec(cov_cols, map);
+            }
+            Self::Manova {
+                dv_cols, grp_col, ..
+            } => {
+                remap_vec(dv_cols, map);
+                remap_str(grp_col, map);
+            }
+            Self::MixedModel {
+                y_col,
+                x_cols,
+                grp_col,
+                ..
+            } => {
+                remap_str(y_col, map);
+                remap_vec(x_cols, map);
+                remap_str(grp_col, map);
+            }
+            Self::CoxPh {
+                time_col,
+                event_col,
+                x_cols,
+                ..
+            } => {
+                remap_str(time_col, map);
+                remap_str(event_col, map);
+                remap_vec(x_cols, map);
+            }
+            Self::DoeFactorial {
+                response_col,
+                factor_cols,
+                ..
+            } => {
+                remap_str(response_col, map);
+                remap_vec(factor_cols, map);
+            }
+            Self::Weibull {
+                time_col,
+                event_col,
+                ..
+            } => {
+                remap_str(time_col, map);
+                remap_opt(event_col, map);
+            }
+            Self::PChart {
+                defectives_col,
+                size_col,
+                ..
+            } => {
+                remap_str(defectives_col, map);
+                remap_opt(size_col, map);
+            }
+            Self::UChart {
+                defects_col,
+                size_col,
+                ..
+            } => {
+                remap_str(defects_col, map);
+                remap_opt(size_col, map);
+            }
+            Self::GageRr {
+                part_col,
+                operator_col,
+                meas_col,
+                ..
+            } => {
+                remap_str(part_col, map);
+                remap_str(operator_col, map);
+                remap_str(meas_col, map);
+            }
+            Self::KaplanMeier {
+                time_col,
+                event_col,
+                grp_col,
+                ..
+            } => {
+                remap_str(time_col, map);
+                remap_str(event_col, map);
+                remap_opt(grp_col, map);
+            }
+            Self::Graph {
+                x_col,
+                y_col,
+                grp_col,
+                ..
+            } => {
+                remap_str(x_col, map);
+                remap_opt(y_col, map);
+                remap_opt(grp_col, map);
+            }
+        }
+    }
+}

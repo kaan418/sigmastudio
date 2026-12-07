@@ -131,6 +131,25 @@ pub fn correlation_matrix(
         z_mat.push(z_row);
     }
 
+    let corr_guards = if method == "pearson" {
+        let col_vals: Vec<(String, Vec<f64>)> = cols
+            .iter()
+            .zip(idxs.iter())
+            .map(|(name, &ci)| {
+                let mut vs = Vec::new();
+                for r in 0..ds.n_rows {
+                    if let Some(v) = ds.valid_numeric_at(ci, r) {
+                        vs.push(v);
+                    }
+                }
+                (name.clone(), vs)
+            })
+            .collect();
+        crate::stats::guards::check_pearson_correlation(&col_vals, cols, 0.05)
+    } else {
+        Vec::new()
+    };
+
     let c_list = cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
     Ok(AnalysisResult {
         title: format!("Correlation Matrix ({method})"),
@@ -151,6 +170,7 @@ pub fn correlation_matrix(
         r_code: format!("cor(data[, c({c_list})], use = \"pairwise.complete.obs\", method = \"{method}\")"),
         spss_syntax: format!("CORRELATIONS /VARIABLES={} /PRINT=TWOTAIL NOSIG.", cols.join(" ")),
         save_columns: None,
+        guards: corr_guards,
     })
 }
 
@@ -239,6 +259,7 @@ pub fn partial_correlation(
         r_code: format!("library(ppcor); pcor.test(data[[\"{x_col}\"]], data[[\"{y_col}\"]], data[, c({})])", control_cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         spss_syntax: format!("PARTIAL CORR /VARIABLES={x_col} {y_col} BY {}.", control_cols.join(" ")),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -524,6 +545,13 @@ pub fn linear_regression(
         }
     };
 
+    let vif_pairs: Vec<(String, f64)> = x_cols
+        .iter()
+        .zip(vifs.iter())
+        .filter_map(|(name, v)| v.map(|val| (name.clone(), val)))
+        .collect();
+    let reg_guards = crate::stats::guards::check_linear_regression(resid, &vif_pairs, dw, alpha);
+
     Ok(AnalysisResult {
         title: format!("Linear Regression — {y_col}"),
         decision: format!(
@@ -559,6 +587,7 @@ pub fn linear_regression(
         r_code: format!("model <- lm(`{y_col}` ~ {}, data = data)\nsummary(model)", x_cols.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" + ")),
         spss_syntax: format!("REGRESSION /DEPENDENT {y_col} /METHOD=ENTER {}.", x_cols.join(" ")),
         save_columns,
+        guards: reg_guards,
     })
 }
 
@@ -606,11 +635,13 @@ pub fn chi_square_crosstab(
 
     let mut chi2 = 0.0;
     let mut exp_rows = Vec::new();
+    let mut exp_flat = Vec::with_capacity(r_list.len() * c_list.len());
     for (ri, r) in r_list.iter().enumerate() {
         let mut erow = vec![serde_json::json!(r)];
         for (ci, c) in c_list.iter().enumerate() {
             let obs = *counts.get(&(r.clone(), c.clone())).unwrap_or(&0) as f64;
             let exp = (row_totals[ri] * col_totals[ci]) as f64 / n as f64;
+            exp_flat.push(exp);
             if exp > 0.0 {
                 chi2 += (obs - exp).powi(2) / exp;
             }
@@ -652,6 +683,7 @@ pub fn chi_square_crosstab(
         r_code: format!("chisq.test(table(data[[\"{row_col}\"]], data[[\"{col_col}\"]]))"),
         spss_syntax: format!("CROSSTABS /TABLES={row_col} BY {col_col} /STATISTICS=CHISQ PHI /CELLS=COUNT EXPECTED."),
         save_columns: None,
+        guards: crate::stats::guards::check_chi_square(&exp_flat, r_list.len(), c_list.len()),
     })
 }
 
@@ -721,5 +753,6 @@ pub fn gof_chisquare(
         r_code: format!("chisq.test(table(data[[\"{col}\"]]))"),
         spss_syntax: format!("NPAR TESTS /CHISQUARE={col}."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }

@@ -147,8 +147,8 @@ pub fn export_report_html(items: &[AnalysisResult], path: &Path) -> Result<(), S
     export_report_html_rich(&wrapped, path)
 }
 
-/// Export AnalysisResult cards with optional embedded PNG charts to a standalone HTML report.
-pub fn export_report_html_rich(items: &[ReportItem], path: &Path) -> Result<(), String> {
+/// Render AnalysisResult cards with optional embedded PNG charts to a standalone HTML report string.
+pub fn export_report_html_string(items: &[ReportItem]) -> String {
     let mut html = String::from(
         "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\">\
          <title>SigmaStudio Statistical Report</title>\
@@ -228,7 +228,12 @@ pub fn export_report_html_rich(items: &[ReportItem], path: &Path) -> Result<(), 
         html.push_str("</div>");
     }
     html.push_str("</body></html>");
+    html
+}
 
+/// Export AnalysisResult cards with optional embedded PNG charts to a standalone HTML report.
+pub fn export_report_html_rich(items: &[ReportItem], path: &Path) -> Result<(), String> {
+    let html = export_report_html_string(items);
     std::fs::write(path, html).map_err(|e| format!("Failed to write HTML report: {e}"))
 }
 
@@ -289,10 +294,9 @@ pub fn export_report_docx(items: &[AnalysisResult], path: &Path) -> Result<(), S
     export_report_docx_rich(&wrapped, path)
 }
 
-/// Export AnalysisResult cards with optional embedded PNG charts to a native Microsoft Word (.docx).
-pub fn export_report_docx_rich(items: &[ReportItem], path: &Path) -> Result<(), String> {
-    let file = File::create(path).map_err(|e| format!("Failed to create .docx file: {e}"))?;
-    let mut zip = ZipWriter::new(file);
+/// Build a native Microsoft Word (.docx) OpenXML document in memory and return its bytes.
+pub fn export_report_docx_bytes(items: &[ReportItem]) -> Result<Vec<u8>, String> {
+    let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let stored_opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
@@ -458,6 +462,67 @@ pub fn export_report_docx_rich(items: &[ReportItem], path: &Path) -> Result<(), 
     );
     zip.start_file("word/document.xml", opts).map_err(|e| e.to_string())?;
     zip.write_all(doc_xml.as_bytes()).map_err(|e| e.to_string())?;
-    zip.finish().map_err(|e| e.to_string())?;
+    let cursor = zip.finish().map_err(|e| e.to_string())?;
+    Ok(cursor.into_inner())
+}
+
+/// Export AnalysisResult cards with optional embedded PNG charts to a native Microsoft Word (.docx).
+pub fn export_report_docx_rich(items: &[ReportItem], path: &Path) -> Result<(), String> {
+    let bytes = export_report_docx_bytes(items)?;
+    let mut file = File::create(path).map_err(|e| format!("Failed to create .docx file: {e}"))?;
+    file.write_all(&bytes)
+        .map_err(|e| format!("Failed to write .docx file: {e}"))?;
     Ok(())
+}
+
+/// Validate a base64 / data-URL PNG payload and return verified `(png_bytes, width_px, height_px)`.
+pub fn validate_chart_png_base64(raw_b64: &str) -> Result<(Vec<u8>, u32, u32), String> {
+    if raw_b64.len() > 68_000_000 {
+        return Err("PNG export payload exceeds 50 MB limit.".into());
+    }
+    let (_clean, png_bytes, w, h) =
+        sanitize_b64_png(raw_b64).ok_or_else(|| "Invalid or corrupted PNG data.".to_string())?;
+    Ok((png_bytes, w, h))
+}
+
+/// Validate a base64 / data-URL PNG payload and write verified PNG bytes to disk.
+pub fn save_chart_png_base64(raw_b64: &str, path: &Path) -> Result<(u32, u32), String> {
+    let (png_bytes, w, h) = validate_chart_png_base64(raw_b64)?;
+    std::fs::write(path, &png_bytes).map_err(|e| format!("Failed to write PNG file: {e}"))?;
+    Ok((w, h))
+}
+
+/// Validate an SVG XML document (blocking active scripts/handlers) and return the SVG slice.
+pub fn validate_chart_svg(svg_xml: &str) -> Result<&str, String> {
+    if svg_xml.len() > 20_000_000 {
+        return Err("SVG export payload exceeds 20 MB limit.".into());
+    }
+    let trimmed = svg_xml.trim();
+    if !(trimmed.starts_with("<svg") || trimmed.starts_with("<?xml")) || !trimmed.contains("</svg>") {
+        return Err("Invalid SVG markup.".into());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for forbidden in [
+        "<script",
+        "<foreignobject",
+        "javascript:",
+        "onload=",
+        "onerror=",
+        "onclick=",
+        "onmouseover=",
+    ] {
+        if lower.contains(forbidden) {
+            return Err(format!(
+                "Refusing to write SVG containing disallowed active content ({forbidden})."
+            ));
+        }
+    }
+    Ok(svg_xml)
+}
+
+/// Validate an SVG XML document (blocking embedded `<script>` tags) and write UTF-8 bytes to disk.
+pub fn save_chart_svg(svg_xml: &str, path: &Path) -> Result<usize, String> {
+    let valid = validate_chart_svg(svg_xml)?;
+    std::fs::write(path, valid.as_bytes()).map_err(|e| format!("Failed to write SVG file: {e}"))?;
+    Ok(valid.len())
 }

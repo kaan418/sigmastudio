@@ -2,6 +2,7 @@ pub mod advanced;
 pub mod compare_means;
 pub mod descriptive;
 pub mod graphs;
+pub mod guards;
 pub mod nonparam_prob;
 pub mod quality_ts;
 pub mod relationships;
@@ -10,8 +11,10 @@ use serde::{Deserialize, Serialize};
 use statrs::distribution::{Continuous, ContinuousCDF, Normal, StudentsT};
 
 pub use advanced::{
-    ancova_one_way, factor_pca, kaplan_meier_survival, kmeans_clustering, logistic_regression,
+    ancova_one_way, cox_proportional_hazards, doe_factorial, factor_pca, kaplan_meier_survival,
+    kmeans_clustering, logistic_regression, manova_one_way, mixed_linear_model,
     reliability_cronbach, repeated_measures_anova, two_variances_test, two_way_anova,
+    weibull_reliability,
 };
 pub use compare_means::{
     one_proportion_col, one_sample_t, one_variance_col, one_way_anova, one_way_anova_core,
@@ -19,7 +22,8 @@ pub use compare_means::{
 };
 pub use descriptive::{
     column_quick_peek, descriptives, descriptives_custom, descriptives_grouped, frequencies,
-    frequencies_custom, graphical_summary, means_report, normality, ratio_stats, ColumnPeek,
+    frequencies_custom, graphical_summary, means_report, missing_value_pattern, normality,
+    ratio_stats, ColumnPeek,
 };
 pub use graphs::standalone_graph;
 pub use nonparam_prob::{
@@ -50,6 +54,17 @@ pub struct ChartSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssumptionGuard {
+    pub severity: String,
+    pub assumption: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_request: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalysisResult {
     pub title: String,
     pub decision: String,
@@ -63,6 +78,8 @@ pub struct AnalysisResult {
     pub spss_syntax: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save_columns: Option<Vec<(String, Vec<Option<f64>>)>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guards: Vec<AssumptionGuard>,
 }
 
 pub(crate) fn round4(x: f64) -> f64 {

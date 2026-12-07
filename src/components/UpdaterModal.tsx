@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { CheckCircle2, Download, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { CheckCircle2, Download, ExternalLink, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { isTauriRuntime } from "../runtime";
 
 interface Props {
   open: boolean;
@@ -57,19 +58,22 @@ export function UpdaterModal({ open, currentVersion, onClose }: Props) {
   }, [releasePendingUpdate]);
 
   useEffect(() => {
-    if (open) {
-      runCheck();
-    } else {
+    if (!open) {
       reqSeqRef.current += 1;
       releasePendingUpdate();
+      return;
     }
+    if (!isTauriRuntime()) {
+      return;
+    }
+    runCheck();
     return () => {
       reqSeqRef.current += 1;
       releasePendingUpdate();
     };
   }, [open, runCheck, releasePendingUpdate]);
 
-  const canClose = status.kind !== "downloading" && status.kind !== "installed";
+  const canClose = !isTauriRuntime() || (status.kind !== "downloading" && status.kind !== "installed");
 
   useEffect(() => {
     if (!open) return;
@@ -130,101 +134,126 @@ export function UpdaterModal({ open, currentVersion, onClose }: Props) {
           )}
         </div>
         <div className="modal-body" style={{ fontSize: 13, lineHeight: 1.55 }}>
-          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            Current version: <strong>v{currentVersion}</strong> · Cryptographically signed GitHub Releases
-          </div>
-
-          {status.kind === "checking" && (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 0" }}>
-              <RefreshCw size={16} className="spin" />
-              <span>Checking GitHub Releases for signed updates…</span>
-            </div>
-          )}
-
-          {status.kind === "up_to_date" && (
-            <div className="modal-hint" style={{ display: "flex", alignItems: "center", gap: 10, margin: 0 }}>
-              <CheckCircle2 size={18} color="#10b981" />
-              <div>
-                <strong>You&apos;re up to date!</strong>
-                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  SigmaStudio v{currentVersion} is the latest available release.
+          {!isTauriRuntime() ? (
+            <>
+              <div className="modal-hint" style={{ margin: 0 }}>
+                <strong>Browser WASM Demo Active</strong>
+                <div style={{ marginTop: 4, fontSize: 12, color: "var(--text-muted)" }}>
+                  You are running the 100% client-side Rust WebAssembly engine directly in your browser. For offline native performance, Excel (<code>.xlsx/.xls</code>) import/export, and signed auto-updates, install the ~4 MB Desktop app.
                 </div>
-              </div>
-            </div>
-          )}
-
-          {status.kind === "available" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div className="decision-box" style={{ margin: 0 }}>
-                <strong>Update Available: v{status.update.version}</strong>
-                {status.update.date && (
-                  <span style={{ marginLeft: 8, fontSize: 11.5, color: "var(--text-muted)" }}>
-                    ({status.update.date})
-                  </span>
-                )}
-              </div>
-              {status.update.body && (
-                <pre className="code-pre" style={{ maxHeight: 160, whiteSpace: "pre-wrap", margin: 0 }}>
-                  {status.update.body}
-                </pre>
-              )}
-              <div className="modal-foot">
-                <button className="tb-btn" onClick={onClose}>Later</button>
-                <button className="tb-btn primary" onClick={() => handleInstall(status.update)}>
-                  <Download size={13} /> Download &amp; Install
-                </button>
-              </div>
-            </div>
-          )}
-
-          {status.kind === "downloading" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "8px 0" }}>
-              <div>
-                Downloading &amp; verifying signature…{" "}
-                {pct !== null
-                  ? `${pct}%`
-                  : `${(status.downloaded / (1024 * 1024)).toFixed(2)} MB`}
-              </div>
-              <div style={{ height: 8, background: "var(--border)", borderRadius: 99, overflow: "hidden" }}>
-                <div
-                  style={{
-                    height: "100%",
-                    width: `${pct ?? 45}%`,
-                    background: "var(--primary)",
-                    transition: "width 0.15s ease",
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
-          {status.kind === "installed" && (
-            <div className="modal-hint" style={{ margin: 0 }}>
-              <strong>Update installed.</strong> Restarting SigmaStudio…
-            </div>
-          )}
-
-          {status.kind === "error" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div className="decision-box error" style={{ margin: 0 }}>
-                <strong>Unable to check for updates:</strong> {status.message}
               </div>
               <div className="modal-foot">
                 <button className="tb-btn" onClick={onClose}>Close</button>
-                <button className="tb-btn primary" onClick={runCheck}>
-                  <RefreshCw size={12} /> Retry
-                </button>
+                <a
+                  className="tb-btn primary"
+                  href="https://github.com/kaan418/sigmastudio/releases"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ textDecoration: "none" }}
+                >
+                  <ExternalLink size={13} /> Download Desktop App
+                </a>
               </div>
-            </div>
-          )}
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                Current version: <strong>v{currentVersion}</strong> · Cryptographically signed GitHub Releases
+              </div>
 
-          {status.kind === "up_to_date" && (
-            <div className="modal-foot">
-              <button className="tb-btn" onClick={runCheck}>
-                <RefreshCw size={12} /> Check Again
-              </button>
-              <button className="tb-btn primary" onClick={onClose}>Close</button>
-            </div>
+              {status.kind === "checking" && (
+                <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 0" }}>
+                  <RefreshCw size={16} className="spin" />
+                  <span>Checking GitHub Releases for signed updates…</span>
+                </div>
+              )}
+
+              {status.kind === "up_to_date" && (
+                <div className="modal-hint" style={{ display: "flex", alignItems: "center", gap: 10, margin: 0 }}>
+                  <CheckCircle2 size={18} color="#10b981" />
+                  <div>
+                    <strong>You&apos;re up to date!</strong>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                      SigmaStudio v{currentVersion} is the latest available release.
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {status.kind === "available" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div className="decision-box" style={{ margin: 0 }}>
+                    <strong>Update Available: v{status.update.version}</strong>
+                    {status.update.date && (
+                      <span style={{ marginLeft: 8, fontSize: 11.5, color: "var(--text-muted)" }}>
+                        ({status.update.date})
+                      </span>
+                    )}
+                  </div>
+                  {status.update.body && (
+                    <pre className="code-pre" style={{ maxHeight: 160, whiteSpace: "pre-wrap", margin: 0 }}>
+                      {status.update.body}
+                    </pre>
+                  )}
+                  <div className="modal-foot">
+                    <button className="tb-btn" onClick={onClose}>Later</button>
+                    <button className="tb-btn primary" onClick={() => handleInstall(status.update)}>
+                      <Download size={13} /> Download &amp; Install
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {status.kind === "downloading" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "8px 0" }}>
+                  <div>
+                    Downloading &amp; verifying signature…{" "}
+                    {pct !== null
+                      ? `${pct}%`
+                      : `${(status.downloaded / (1024 * 1024)).toFixed(2)} MB`}
+                  </div>
+                  <div style={{ height: 8, background: "var(--border)", borderRadius: 99, overflow: "hidden" }}>
+                    <div
+                      style={{
+                        height: "100%",
+                        width: `${pct ?? 45}%`,
+                        background: "var(--primary)",
+                        transition: "width 0.15s ease",
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {status.kind === "installed" && (
+                <div className="modal-hint" style={{ margin: 0 }}>
+                  <strong>Update installed.</strong> Restarting SigmaStudio…
+                </div>
+              )}
+
+              {status.kind === "error" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div className="decision-box error" style={{ margin: 0 }}>
+                    <strong>Unable to check for updates:</strong> {status.message}
+                  </div>
+                  <div className="modal-foot">
+                    <button className="tb-btn" onClick={onClose}>Close</button>
+                    <button className="tb-btn primary" onClick={runCheck}>
+                      <RefreshCw size={12} /> Retry
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {status.kind === "up_to_date" && (
+                <div className="modal-foot">
+                  <button className="tb-btn" onClick={runCheck}>
+                    <RefreshCw size={12} /> Check Again
+                  </button>
+                  <button className="tb-btn primary" onClick={onClose}>Close</button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

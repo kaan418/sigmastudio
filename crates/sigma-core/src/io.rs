@@ -1,12 +1,13 @@
 use crate::dataset::{ColumnData, Dataset, Measure, VariableMeta};
+#[cfg(feature = "excel")]
 use calamine::{open_workbook_auto, Data, Reader};
+#[cfg(feature = "excel")]
 use rust_xlsxwriter::Workbook;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-pub fn read_csv_file(path: &Path) -> Result<Dataset, String> {
-    let raw = fs::read_to_string(path).map_err(|e| format!("Failed to read CSV: {e}"))?;
+pub fn read_csv_str(raw: &str) -> Result<Dataset, String> {
     let cleaned = raw.trim_start_matches('\u{feff}');
     let first_line = cleaned.lines().next().unwrap_or("");
     let delimiter = if first_line.matches(';').count() > first_line.matches(',').count() {
@@ -48,8 +49,13 @@ pub fn read_csv_file(path: &Path) -> Result<Dataset, String> {
     Ok(build_dataset_from_strings(headers, str_rows))
 }
 
-pub fn write_csv_file(ds: &Dataset, path: &Path) -> Result<(), String> {
-    let mut wtr = csv::Writer::from_path(path).map_err(|e| format!("Failed to create CSV: {e}"))?;
+pub fn read_csv_file(path: &Path) -> Result<Dataset, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("Failed to read CSV: {e}"))?;
+    read_csv_str(&raw)
+}
+
+pub fn write_csv_string(ds: &Dataset) -> Result<String, String> {
+    let mut wtr = csv::Writer::from_writer(Vec::new());
     let headers: Vec<&str> = ds.variables.iter().map(|v| v.name.as_str()).collect();
     wtr.write_record(&headers)
         .map_err(|e| format!("CSV write error: {e}"))?;
@@ -58,10 +64,18 @@ pub fn write_csv_file(ds: &Dataset, path: &Path) -> Result<(), String> {
         wtr.write_record(&rec)
             .map_err(|e| format!("CSV row write error: {e}"))?;
     }
-    wtr.flush().map_err(|e| format!("CSV flush error: {e}"))?;
-    Ok(())
+    let bytes = wtr
+        .into_inner()
+        .map_err(|e| format!("CSV flush error: {e}"))?;
+    String::from_utf8(bytes).map_err(|e| format!("CSV UTF-8 error: {e}"))
 }
 
+pub fn write_csv_file(ds: &Dataset, path: &Path) -> Result<(), String> {
+    let csv_str = write_csv_string(ds)?;
+    fs::write(path, csv_str.as_bytes()).map_err(|e| format!("Failed to create CSV: {e}"))
+}
+
+#[cfg(feature = "excel")]
 pub fn read_xlsx_file(path: &Path) -> Result<Dataset, String> {
     let mut wb = open_workbook_auto(path).map_err(|e| format!("Failed to open Excel: {e}"))?;
     let sheet_name = wb
@@ -105,6 +119,7 @@ pub fn read_xlsx_file(path: &Path) -> Result<Dataset, String> {
     Ok(build_dataset_from_strings(headers, str_rows))
 }
 
+#[cfg(feature = "excel")]
 pub fn write_xlsx_file(ds: &Dataset, path: &Path) -> Result<(), String> {
     let mut wb = Workbook::new();
     let ws = wb.add_worksheet();
@@ -197,6 +212,7 @@ pub fn load_golden_grid_json(raw_json: &str) -> Result<Dataset, String> {
     Ok(ds)
 }
 
+#[cfg(feature = "excel")]
 fn cell_to_string(cell: &Data) -> String {
     match cell {
         Data::Empty => String::new(),

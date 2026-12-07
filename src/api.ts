@@ -1,12 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { renderChartToPngBase64 } from "./components/EChartBox";
+import { renderChartToPngBase64, renderChartToSvgString } from "./components/EChartBox";
+import { isTauriRuntime, isWebDemoMode } from "./runtime";
 import type {
   AnalysisResult,
+  ApplyRecipeDto,
+  ChartSpec,
   ColumnPeek,
   DatasetMetaDto,
   GridSlice,
   OutputItem,
+  RecipeCompatibility,
+  RecipeStep,
+  SigmaRecipe,
   TransformResponse,
   VariableMeta,
 } from "./types";
@@ -24,37 +30,106 @@ export interface ExternalFileInfo {
   variables: string[];
 }
 
+export const isWebDemo = isWebDemoMode();
+
+let wasmApiModulePromise: Promise<typeof import("./wasmApi")> | null = null;
+function loadWasmModule() {
+  if (!wasmApiModulePromise) {
+    wasmApiModulePromise = import("./wasmApi");
+  }
+  return wasmApiModulePromise;
+}
+
+async function getWasmApi() {
+  return (await loadWasmModule()).wasmApi;
+}
+
+export async function openBrowserFileObject(file: File) {
+  const mod = await loadWasmModule();
+  return mod.openFileObject(file);
+}
+
 export const api = {
-  getDatasetMeta: () => invoke<DatasetMetaDto>("get_dataset_meta"),
-  getGridSlice: (rowStart: number, rowCount: number, showLabels: boolean) =>
-    invoke<GridSlice>("get_grid_slice", { rowStart, rowCount, showLabels }),
-  getColumnPeek: (col: string) => invoke<ColumnPeek>("get_column_peek", { col }),
-  setSplitFile: (col: string | null) => invoke<DatasetMetaDto>("set_split_file", { col }),
-  setSelectCases: (colName: string | null, operator: string | null, value: string | null) =>
-    invoke<DatasetMetaDto>("set_select_cases", { colName, operator, value }),
-  setCell: (row: number, col: number, value: string) =>
-    invoke<DatasetMetaDto>("set_cell", { row, col, value }),
-  pasteTsv: (startRow: number, startCol: number, tsv: string) =>
-    invoke<DatasetMetaDto>("paste_tsv", { startRow, startCol, tsv }),
-  addRows: (count: number) => invoke<DatasetMetaDto>("add_rows", { count }),
-  addColumn: (name: string, isText: boolean) =>
-    invoke<DatasetMetaDto>("add_column", { name, isText }),
-  deleteColumn: (col: number) => invoke<DatasetMetaDto>("delete_column", { col }),
-  updateVariable: (col: number, meta: VariableMeta) =>
-    invoke<DatasetMetaDto>("update_variable", { col, meta }),
-  undo: () => invoke<DatasetMetaDto>("undo_action"),
-  redo: () => invoke<DatasetMetaDto>("redo_action"),
-  newBlank: () => invoke<DatasetMetaDto>("new_blank_dataset"),
-  loadSample: (preset: "insurance" | "qc" | "clinical" = "insurance") =>
-    invoke<DatasetMetaDto>("load_sample_dataset", { preset }),
-  openDataFilePath: (path: string) => invoke<DatasetMetaDto>("open_data_file", { path }),
-  openSigmaProjectPath: (path: string) => invoke<OpenedProjectDto>("open_sigma_project", { path }),
-  getUniqueGroups: (col: string) => invoke<[string, string][]>("get_unique_groups", { col }),
-  runTransform: (request: Record<string, unknown>) =>
-    invoke<TransformResponse>("run_transform", { request }),
-  runAnalysis: (request: Record<string, unknown>) =>
-    invoke<AnalysisResult>("run_analysis", { request }),
+  getDatasetMeta: async () =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("get_dataset_meta")
+      : (await getWasmApi()).getDatasetMeta(),
+  getGridSlice: async (rowStart: number, rowCount: number, showLabels: boolean) =>
+    isTauriRuntime()
+      ? invoke<GridSlice>("get_grid_slice", { rowStart, rowCount, showLabels })
+      : (await getWasmApi()).getGridSlice(rowStart, rowCount, showLabels),
+  getColumnPeek: async (col: string) =>
+    isTauriRuntime()
+      ? invoke<ColumnPeek>("get_column_peek", { col })
+      : (await getWasmApi()).getColumnPeek(col),
+  setSplitFile: async (col: string | null) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("set_split_file", { col })
+      : (await getWasmApi()).setSplitFile(col),
+  setSelectCases: async (colName: string | null, operator: string | null, value: string | null) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("set_select_cases", { colName, operator, value })
+      : (await getWasmApi()).setSelectCases(colName, operator, value),
+  setCell: async (row: number, col: number, value: string) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("set_cell", { row, col, value })
+      : (await getWasmApi()).setCell(row, col, value),
+  pasteTsv: async (startRow: number, startCol: number, tsv: string) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("paste_tsv", { startRow, startCol, tsv })
+      : (await getWasmApi()).pasteTsv(startRow, startCol, tsv),
+  addRows: async (count: number) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("add_rows", { count })
+      : (await getWasmApi()).addRows(count),
+  addColumn: async (name: string, isText: boolean) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("add_column", { name, isText })
+      : (await getWasmApi()).addColumn(name, isText),
+  deleteColumn: async (col: number) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("delete_column", { col })
+      : (await getWasmApi()).deleteColumn(col),
+  updateVariable: async (col: number, meta: VariableMeta) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("update_variable", { col, meta })
+      : (await getWasmApi()).updateVariable(col, meta),
+  undo: async () =>
+    isTauriRuntime() ? invoke<DatasetMetaDto>("undo_action") : (await getWasmApi()).undo(),
+  redo: async () =>
+    isTauriRuntime() ? invoke<DatasetMetaDto>("redo_action") : (await getWasmApi()).redo(),
+  newBlank: async () =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("new_blank_dataset")
+      : (await getWasmApi()).newBlank(),
+  loadSample: async (preset: "insurance" | "qc" | "clinical" = "insurance") =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("load_sample_dataset", { preset })
+      : (await getWasmApi()).loadSample(preset),
+  openDataFilePath: async (path: string) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("open_data_file", { path })
+      : (await getWasmApi()).openDataFilePath(path),
+  openSigmaProjectPath: async (path: string) =>
+    isTauriRuntime()
+      ? invoke<OpenedProjectDto>("open_sigma_project", { path })
+      : (await getWasmApi()).openSigmaProjectPath(path),
+  getUniqueGroups: async (col: string) =>
+    isTauriRuntime()
+      ? invoke<[string, string][]>("get_unique_groups", { col })
+      : (await getWasmApi()).getUniqueGroups(col),
+  runTransform: async (request: Record<string, unknown>) =>
+    isTauriRuntime()
+      ? invoke<TransformResponse>("run_transform", { request })
+      : (await getWasmApi()).runTransform(request),
+  runAnalysis: async (request: Record<string, unknown>) =>
+    isTauriRuntime()
+      ? invoke<AnalysisResult>("run_analysis", { request })
+      : (await getWasmApi()).runAnalysis(request),
   pickExternalFileForMerge: async (): Promise<ExternalFileInfo | null> => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).pickExternalFileForMerge();
+    }
     const selected = await open({
       multiple: false,
       filters: [
@@ -66,20 +141,25 @@ export const api = {
     }
     return null;
   },
-  mergeExternalFile: (
+  mergeExternalFile: async (
     path: string,
     mode: "left_join" | "inner_join" | "append",
     leftKey: string | null,
     rightKey: string | null
   ) =>
-    invoke<TransformResponse>("merge_external_file", {
-      path,
-      mode,
-      leftKey,
-      rightKey,
-    }),
+    isTauriRuntime()
+      ? invoke<TransformResponse>("merge_external_file", {
+          path,
+          mode,
+          leftKey,
+          rightKey,
+        })
+      : (await getWasmApi()).mergeExternalFile(path, mode, leftKey, rightKey),
 
   openFileDialog: async (): Promise<{ kind: "project"; project: OpenedProjectDto } | { kind: "data"; meta: DatasetMetaDto } | null> => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).openFileDialog();
+    }
     const selected = await open({
       multiple: false,
       filters: [
@@ -99,6 +179,9 @@ export const api = {
   },
 
   saveProjectDialog: async (outputs: OutputItem[]) => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).saveProjectDialog(outputs);
+    }
     const target = await save({
       defaultPath: "analysis.sigma",
       filters: [{ name: "SigmaStudio Reproducible Project (.sigma)", extensions: ["sigma", "sigmastudio"] }],
@@ -110,6 +193,9 @@ export const api = {
   },
 
   saveFileDialog: async (ext: "csv" | "xlsx" | "sav" | "sigmastudio") => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).saveFileDialog(ext);
+    }
     const target = await save({
       defaultPath: `sigmastudio_data.${ext}`,
       filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
@@ -121,6 +207,9 @@ export const api = {
   },
 
   exportReportDialog: async (items: AnalysisResult[], ext: "docx" | "html") => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).exportReportDialog(items, ext);
+    }
     const target = await save({
       defaultPath: `sigmastudio_report.${ext}`,
       filters: [{ name: ext === "docx" ? "Word Document (.docx)" : "HTML Report (.html)", extensions: [ext] }],
@@ -134,4 +223,140 @@ export const api = {
     }
     return null;
   },
+
+  saveChartPngDialog: async (spec: ChartSpec) => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).saveChartPngDialog(spec);
+    }
+    const dataUrl = renderChartToPngBase64(spec, 3);
+    if (!dataUrl) throw new Error("Failed to render 300 DPI PNG from chart.");
+    const rawName = (spec.style?.title?.trim() || spec.title || "chart")
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 48) || "chart";
+    const target = await save({
+      defaultPath: `${rawName}_300dpi.png`,
+      filters: [{ name: "PNG Image (300 DPI)", extensions: ["png"] }],
+    });
+    if (target) {
+      return invoke<string>("save_chart_export", { path: target, format: "png", data: dataUrl });
+    }
+    return null;
+  },
+
+  saveChartSvgDialog: async (spec: ChartSpec) => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).saveChartSvgDialog(spec);
+    }
+    const svg = renderChartToSvgString(spec);
+    if (!svg) throw new Error("Failed to render vector SVG from chart.");
+    const rawName = (spec.style?.title?.trim() || spec.title || "chart")
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 48) || "chart";
+    const target = await save({
+      defaultPath: `${rawName}.svg`,
+      filters: [{ name: "Vector SVG (.svg)", extensions: ["svg"] }],
+    });
+    if (target) {
+      return invoke<string>("save_chart_export", { path: target, format: "svg", data: svg });
+    }
+    return null;
+  },
+
+  getSessionRecipeSteps: async () =>
+    isTauriRuntime()
+      ? invoke<RecipeStep[]>("get_session_recipe_steps")
+      : (await getWasmApi()).getSessionRecipeSteps(),
+  clearSessionRecipeSteps: async () =>
+    isTauriRuntime()
+      ? invoke<void>("clear_session_recipe_steps")
+      : (await getWasmApi()).clearSessionRecipeSteps(),
+
+  saveRecipeDialog: async (recipe: SigmaRecipe) => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).saveRecipeDialog(recipe);
+    }
+    const rawName = (recipe.name || "workflow")
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 48) || "workflow";
+    const target = await save({
+      defaultPath: `${rawName}.sigmarecipe`,
+      filters: [{ name: "SigmaStudio Recipe (.sigmarecipe)", extensions: ["sigmarecipe", "json"] }],
+    });
+    if (target) {
+      return invoke<string>("save_recipe_file_cmd", { recipe, path: target });
+    }
+    return null;
+  },
+
+  loadRecipeDialog: async (): Promise<SigmaRecipe | null> => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).loadRecipeDialog();
+    }
+    const selected = await open({
+      multiple: false,
+      filters: [
+        { name: "SigmaStudio Recipes & Projects", extensions: ["sigmarecipe", "sigma", "sigmastudio", "json"] },
+      ],
+    });
+    if (typeof selected === "string") {
+      return invoke<SigmaRecipe>("load_recipe_file_cmd", { path: selected });
+    }
+    return null;
+  },
+
+  loadRecipePath: async (path: string) =>
+    isTauriRuntime()
+      ? invoke<SigmaRecipe>("load_recipe_file_cmd", { path })
+      : (await getWasmApi()).loadRecipePath(path),
+
+  pickDataFileForRecipe: async (): Promise<ExternalFileInfo | null> => {
+    if (!isTauriRuntime()) {
+      return (await getWasmApi()).pickDataFileForRecipe();
+    }
+    const selected = await open({
+      multiple: false,
+      filters: [
+        { name: "Data Files", extensions: ["csv", "xlsx", "xls", "sav", "sigma", "sigmastudio", "json"] },
+      ],
+    });
+    if (typeof selected === "string") {
+      return invoke<ExternalFileInfo>("inspect_external_file", { path: selected });
+    }
+    return null;
+  },
+
+  inspectRecipeCompatibility: async (recipe: SigmaRecipe, externalDataPath: string | null) =>
+    isTauriRuntime()
+      ? invoke<RecipeCompatibility>("inspect_recipe_compatibility", {
+          recipe,
+          externalDataPath,
+        })
+      : (await getWasmApi()).inspectRecipeCompatibility(recipe, externalDataPath),
+
+  applyRecipe: async (
+    recipe: SigmaRecipe,
+    columnMap: Record<string, string>,
+    externalDataPath: string | null,
+    stopOnTransformError: boolean
+  ) =>
+    isTauriRuntime()
+      ? invoke<ApplyRecipeDto>("apply_recipe_cmd", {
+          recipe,
+          columnMap,
+          externalDataPath,
+          stopOnTransformError,
+        })
+      : (await getWasmApi()).applyRecipe(recipe, columnMap, externalDataPath, stopOnTransformError),
+
+  runSyntaxScript: async (script: string, stopOnTransformError: boolean) =>
+    isTauriRuntime()
+      ? invoke<ApplyRecipeDto>("run_syntax_script_cmd", {
+          script,
+          stopOnTransformError,
+        })
+      : (await getWasmApi()).runSyntaxScript(script, stopOnTransformError),
 };

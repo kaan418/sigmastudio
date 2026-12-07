@@ -1,13 +1,73 @@
 import { useEffect, useRef } from "react";
 import * as echarts from "echarts";
-import type { ChartSpec } from "../types";
+import type { ChartSpec, PlotStyle, PlotThemeId } from "../types";
 
 interface Props {
   spec: ChartSpec;
   dark: boolean;
+  height?: number;
 }
 
-const PALETTE = ["#2563eb", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4", "#ec4899"];
+export interface PlotThemeMeta {
+  id: PlotThemeId;
+  label: string;
+  palette: string[];
+  defaultFont: "sans" | "serif" | "mono";
+  darkCanvas: boolean;
+}
+
+export const PLOT_THEMES: Record<PlotThemeId, PlotThemeMeta> = {
+  default: {
+    id: "default",
+    label: "Default",
+    palette: ["#2563eb", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4", "#ec4899"],
+    defaultFont: "sans",
+    darkCanvas: false,
+  },
+  apa_grayscale: {
+    id: "apa_grayscale",
+    label: "APA Grayscale",
+    palette: ["#1f2937", "#4b5563", "#6b7280", "#9ca3af", "#374151", "#111827", "#d1d5db"],
+    defaultFont: "serif",
+    darkCanvas: false,
+  },
+  nature: {
+    id: "nature",
+    label: "Nature / NPG",
+    palette: ["#0f766e", "#2563eb", "#d97706", "#dc2626", "#7c3aed", "#0284c7", "#059669"],
+    defaultFont: "sans",
+    darkCanvas: false,
+  },
+  colorblind: {
+    id: "colorblind",
+    label: "Colorblind-Safe",
+    palette: ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#F0E442"],
+    defaultFont: "sans",
+    darkCanvas: false,
+  },
+  minimal_dark: {
+    id: "minimal_dark",
+    label: "Minimal Dark",
+    palette: ["#38bdf8", "#fbbf24", "#34d399", "#f87171", "#a78bfa", "#22d3ee", "#f472b6"],
+    defaultFont: "sans",
+    darkCanvas: true,
+  },
+};
+
+export function exportDimensions(aspect?: PlotStyle["aspect"]): { width: number; height: number } {
+  if (aspect === "wide") return { width: 960, height: 540 };
+  if (aspect === "standard") return { width: 840, height: 630 };
+  if (aspect === "square") return { width: 720, height: 720 };
+  return { width: 840, height: 460 };
+}
+
+const FONT_FAMILIES: Record<"sans" | "serif" | "mono", string> = {
+  sans: "Inter, 'Segoe UI', system-ui, -apple-system, sans-serif",
+  serif: "'Times New Roman', Georgia, Cambria, serif",
+  mono: "Consolas, 'Fira Code', ui-monospace, monospace",
+};
+
+const PALETTE = PLOT_THEMES.default.palette;
 
 function arrayMinMax(arr: number[]): [number, number] {
   let mn = Number.POSITIVE_INFINITY;
@@ -31,10 +91,21 @@ function escapeHtml(raw: string): string {
 }
 
 function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
+  const style = spec.style;
+  const themeId: PlotThemeId = style?.theme ?? "default";
+  const theme = PLOT_THEMES[themeId] ?? PLOT_THEMES.default;
+  const effDark = themeId === "minimal_dark" ? true : themeId === "default" ? dark : false;
+  const raw = buildRawOption(spec, effDark, theme.palette);
+  if (!style) return raw;
+  return applyPlotStyle(raw, spec, effDark, theme);
+}
+
+function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] = PALETTE): echarts.EChartsOption {
   const fg = dark ? "#e2e8f0" : "#1e293b";
   const gridLine = dark ? "#334155" : "#e2e8f0";
   const base: echarts.EChartsOption = {
     backgroundColor: "transparent",
+    color: themePalette,
     title: { text: spec.title, left: "center", textStyle: { color: fg, fontSize: 13 } },
     tooltip: { trigger: "item" },
     toolbox: {
@@ -168,6 +239,9 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
 
   if (spec.chart_type === "boxplot") {
     const groups = (p.groups as { name: string; values: number[] }[]) || [];
+    const isGrayscale = themePalette[0] === "#1f2937";
+    const boxFill = isGrayscale ? "#e5e7eb" : dark ? "#1e3a8a" : "#eff6ff";
+    const boxBorder = themePalette[0] ?? "#3b82f6";
     const boxData = groups.map((g) => {
       const s = [...g.values].sort((a, b) => a - b);
       const q = (prob: number) => {
@@ -182,7 +256,7 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
       ...base,
       xAxis: { type: "category", data: groups.map((g) => g.name), axisLabel: { color: fg } },
       yAxis: { type: "value", axisLabel: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
-      series: [{ type: "boxplot", data: boxData, itemStyle: { color: dark ? "#1e3a8a" : "#eff6ff", borderColor: "#3b82f6" } }],
+      series: [{ type: "boxplot", data: boxData, itemStyle: { color: boxFill, borderColor: boxBorder } }],
     };
   }
 
@@ -190,15 +264,18 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
     const x = (p.x as number[]) || [];
     const y = (p.y as number[]) || [];
     const line = (p.line as number[]) || [];
+    const xName = (p.x_name as string) || "Theoretical Quantiles";
+    const yName = (p.y_name as string) || "Observed";
+    const lineName = (p.line_name as string) || "Normal Line";
     const pts = x.map((xv, i) => [xv, y[i]]);
     const linePts = x.map((xv, i) => [xv, line[i]]);
     return {
       ...base,
-      xAxis: { type: "value", name: "Theoretical Quantiles", nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
-      yAxis: { type: "value", name: "Observed", axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      xAxis: { type: "value", name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      yAxis: { type: "value", name: yName, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
       series: [
-        { type: "scatter", name: "Observed", data: pts, symbolSize: 6, itemStyle: { color: "#2563eb" } },
-        { type: "line", name: "Normal Line", data: linePts, showSymbol: false, lineStyle: { color: "#ef4444", width: 2 } },
+        { type: "scatter", name: yName, data: pts, symbolSize: 6, itemStyle: { color: themePalette[0] ?? "#2563eb" } },
+        { type: "line", name: lineName, data: linePts, showSymbol: false, lineStyle: { color: "#ef4444", width: 2 } },
       ],
     };
   }
@@ -239,6 +316,50 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
           type: "heatmap",
           data,
           label: { show: labels.length <= 7, color: "#0f172a", fontSize: 11 },
+        },
+      ],
+    };
+  }
+
+  if (spec.chart_type === "missing_matrix") {
+    const vars = (p.vars as string[]) || [];
+    const patterns = (p.patterns as string[]) || [];
+    const mat = (p.matrix as number[][]) || [];
+    const data: [number, number, number][] = [];
+    for (let i = 0; i < mat.length; i++) {
+      for (let j = 0; j < mat[i].length; j++) {
+        data.push([j, i, mat[i][j]]);
+      }
+    }
+    return {
+      ...base,
+      grid: { left: 105, right: 90, top: 48, bottom: 64 },
+      tooltip: {
+        position: "top",
+        formatter: (params: unknown) => {
+          const d = (params as { data: [number, number, number] }).data;
+          const status = d[2] === 1 ? "Missing" : "Present";
+          return `${escapeHtml(patterns[d[1]] ?? "")} — <b>${escapeHtml(vars[d[0]] ?? "")}</b>: ${status}`;
+        },
+      },
+      xAxis: { type: "category", data: vars, axisLabel: { color: fg, rotate: 22 } },
+      yAxis: { type: "category", data: patterns, inverse: true, axisLabel: { color: fg } },
+      visualMap: {
+        type: "piecewise",
+        orient: "vertical",
+        right: 6,
+        top: "middle",
+        pieces: [
+          { value: 0, label: "Present", color: dark ? "#0284c7" : "#38bdf8" },
+          { value: 1, label: "Missing", color: "#ef4444" },
+        ],
+        textStyle: { color: fg },
+      },
+      series: [
+        {
+          type: "heatmap",
+          data,
+          itemStyle: { borderColor: dark ? "#0f172a" : "#ffffff", borderWidth: 1.5 },
         },
       ],
     };
@@ -521,18 +642,162 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
             const yLo = api.coord([0, api.value(1)])[1];
             const yHi = api.coord([0, api.value(2)])[1];
             const cap = 10;
+            const ciStroke = themePalette[0] ?? "#2563eb";
             return {
               type: "group",
               children: [
-                { type: "line", shape: { x1: x, y1: yLo, x2: x, y2: yHi }, style: { stroke: "#2563eb", lineWidth: 2.5 } },
-                { type: "line", shape: { x1: x - cap, y1: yLo, x2: x + cap, y2: yLo }, style: { stroke: "#2563eb", lineWidth: 2.5 } },
-                { type: "line", shape: { x1: x - cap, y1: yHi, x2: x + cap, y2: yHi }, style: { stroke: "#2563eb", lineWidth: 2.5 } },
+                { type: "line", shape: { x1: x, y1: yLo, x2: x, y2: yHi }, style: { stroke: ciStroke, lineWidth: 2.5 } },
+                { type: "line", shape: { x1: x - cap, y1: yLo, x2: x + cap, y2: yLo }, style: { stroke: ciStroke, lineWidth: 2.5 } },
+                { type: "line", shape: { x1: x - cap, y1: yHi, x2: x + cap, y2: yHi }, style: { stroke: ciStroke, lineWidth: 2.5 } },
               ],
             };
           },
           data: errData,
         },
-        { name: "Mean", type: "scatter", data: means, symbolSize: 10, itemStyle: { color: "#dc2626" } },
+        { name: "Mean", type: "scatter", data: means, symbolSize: 10, itemStyle: { color: themePalette[0] === "#1f2937" ? "#111827" : "#dc2626" } },
+      ],
+    };
+  }
+
+  if (spec.chart_type === "forest") {
+    const rawItems = (p.items as { label: string; est: number; lo: number; hi: number }[]) || [];
+    const items = rawItems.filter(
+      (it) => Number.isFinite(it.est) && Number.isFinite(it.lo) && Number.isFinite(it.hi)
+    );
+    const refX = typeof p.ref_x === "number" && Number.isFinite(p.ref_x) ? p.ref_x : 0;
+    const xName = (p.x_name as string) || "Estimate";
+    const refLabel = (p.ref_label as string) || `${refX}`;
+    const labels = items.map((it) => it.label);
+    const allNums = items.flatMap((it) => [it.lo, it.est, it.hi]).concat([refX]);
+    const [rawMin, rawMax] = arrayMinMax(allNums);
+    const span = Math.max(rawMax - rawMin, 0.2);
+    const xMin = Number((rawMin - span * 0.12).toFixed(4));
+    const xMax = Number((rawMax + span * 0.12).toFixed(4));
+    const errData = items.map((it, idx) => [idx, it.lo, it.hi, it.est]);
+    const scatterData = items.map((it, idx) => [it.est, idx]);
+
+    return {
+      ...base,
+      grid: { left: 112, right: 28, top: 48, bottom: 48 },
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "shadow" },
+        formatter: (params: unknown) => {
+          const arr = Array.isArray(params) ? params : [params];
+          const first = arr[0] as { dataIndex?: number };
+          const idx = first?.dataIndex ?? 0;
+          const it = items[idx];
+          if (!it) return "";
+          return `<b>${escapeHtml(it.label)}</b><br/>Estimate: <b>${it.est}</b><br/>CI: [${it.lo}, ${it.hi}]`;
+        },
+      },
+      xAxis: {
+        type: "value",
+        name: xName,
+        nameLocation: "middle",
+        nameGap: 26,
+        min: xMin,
+        max: xMax,
+        axisLabel: { color: fg },
+        nameTextStyle: { color: fg },
+        splitLine: { lineStyle: { color: gridLine } },
+      },
+      yAxis: {
+        type: "category",
+        data: labels,
+        axisLabel: { color: fg },
+      },
+      series: [
+        {
+          name: "CI",
+          type: "custom",
+          encode: { y: 0, x: [1, 2] },
+          renderItem: (_params, api) => {
+            const y = api.coord([0, api.value(0)])[1];
+            const xLo = api.coord([api.value(1), 0])[0];
+            const xHi = api.coord([api.value(2), 0])[0];
+            const cap = 6;
+            const ciStroke = themePalette[0] ?? "#2563eb";
+            return {
+              type: "group",
+              children: [
+                { type: "line", shape: { x1: xLo, y1: y, x2: xHi, y2: y }, style: { stroke: ciStroke, lineWidth: 2.2 } },
+                { type: "line", shape: { x1: xLo, y1: y - cap, x2: xLo, y2: y + cap }, style: { stroke: ciStroke, lineWidth: 2.2 } },
+                { type: "line", shape: { x1: xHi, y1: y - cap, x2: xHi, y2: y + cap }, style: { stroke: ciStroke, lineWidth: 2.2 } },
+              ],
+            };
+          },
+          data: errData,
+          markLine: {
+            silent: true,
+            symbol: "none",
+            lineStyle: { color: themePalette[0] === "#1f2937" ? "#4b5563" : "#dc2626", type: "dashed", width: 1.8 },
+            label: { formatter: refLabel, color: themePalette[0] === "#1f2937" ? "#4b5563" : "#dc2626", position: "insideEndTop" },
+            data: [{ xAxis: refX }],
+          },
+        },
+        {
+          name: "Estimate",
+          type: "scatter",
+          data: scatterData,
+          symbolSize: 8,
+          itemStyle: { color: themePalette[0] === "#1f2937" ? "#111827" : "#dc2626" },
+        },
+      ],
+    };
+  }
+
+  if (spec.chart_type === "doe_pareto") {
+    const labels = (p.labels as string[]) || [];
+    const values = (p.values as number[]) || [];
+    const crit = typeof p.crit === "number" ? p.crit : 0;
+    const critLabel = (p.crit_label as string) || `Crit = ${crit}`;
+    const xName = (p.x_name as string) || "Standardized Effect |t|";
+    const maxVal = Math.max(crit * 1.15, ...values.map((v) => Math.abs(v)), 1);
+
+    return {
+      ...base,
+      grid: { left: 130, right: 32, top: 44, bottom: 50 },
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "shadow" },
+      },
+      xAxis: {
+        type: "value",
+        name: xName,
+        nameLocation: "middle",
+        nameGap: 26,
+        min: 0,
+        max: Number((maxVal * 1.08).toFixed(4)),
+        axisLabel: { color: fg },
+        nameTextStyle: { color: fg },
+        splitLine: { lineStyle: { color: gridLine } },
+      },
+      yAxis: {
+        type: "category",
+        inverse: true,
+        data: labels,
+        axisLabel: { color: fg },
+      },
+      series: [
+        {
+          name: xName,
+          type: "bar",
+          data: values.map((v) => ({
+            value: v,
+            itemStyle: {
+              color: v >= crit ? "#dc2626" : "#3b82f6",
+              borderRadius: [0, 3, 3, 0],
+            },
+          })),
+          markLine: {
+            silent: true,
+            symbol: "none",
+            lineStyle: { color: "#dc2626", type: "dashed", width: 2 },
+            label: { formatter: critLabel, color: "#dc2626", position: "insideEndTop" },
+            data: [{ xAxis: crit }],
+          },
+        },
       ],
     };
   }
@@ -768,34 +1033,157 @@ function buildOption(spec: ChartSpec, dark: boolean): echarts.EChartsOption {
   return base;
 }
 
+function applyPlotStyle(
+  opt: echarts.EChartsOption,
+  spec: ChartSpec,
+  effDark: boolean,
+  theme: PlotThemeMeta
+): echarts.EChartsOption {
+  const s = spec.style;
+  if (!s) return opt;
+
+  const fg = effDark ? "#f1f5f9" : theme.id === "apa_grayscale" ? "#111827" : "#1e293b";
+  const mutedFg = effDark ? "#94a3b8" : "#475569";
+  const fontSize = Math.min(18, Math.max(11, s.fontSize ?? 12));
+  const fontKey = s.fontFamily ?? theme.defaultFont;
+  const fontFamily = FONT_FAMILIES[fontKey];
+  const hasSubtitle = Boolean(s.subtitle?.trim());
+  const titleText = s.title !== undefined ? s.title : spec.title;
+
+  const patchAxis = (ax: unknown, isY: boolean, customLabel?: string) => {
+    if (!ax || typeof ax !== "object") return ax;
+    const obj = ax as Record<string, unknown>;
+    const existingLabel = (obj.axisLabel as Record<string, unknown> | undefined) ?? {};
+    const existingNameStyle = (obj.nameTextStyle as Record<string, unknown> | undefined) ?? {};
+    const existingSplit = (obj.splitLine as Record<string, unknown> | undefined) ?? {};
+    const patched: Record<string, unknown> = {
+      ...obj,
+      axisLabel: { ...existingLabel, color: fg, fontSize: Math.max(11, fontSize - 1), fontFamily },
+      nameTextStyle: { ...existingNameStyle, color: fg, fontSize, fontFamily, fontWeight: 600 },
+    };
+    if (s.showGrid !== undefined) {
+      patched.splitLine = { ...existingSplit, show: s.showGrid };
+    }
+    if (customLabel !== undefined && customLabel.trim() !== "") {
+      patched.name = customLabel.trim();
+      patched.nameLocation = "middle";
+      patched.nameGap = isY ? Math.max(42, fontSize * 2.8) : Math.max(28, fontSize * 2.1);
+    }
+    return patched;
+  };
+
+  const mapAxis = (ax: unknown, isY: boolean, label?: string) =>
+    Array.isArray(ax) ? ax.map((a) => patchAxis(a, isY, label)) : patchAxis(ax, isY, label);
+
+  const curGrid = (!Array.isArray(opt.grid) && opt.grid ? opt.grid : {}) as Record<string, unknown>;
+  const curLeft = typeof curGrid.left === "number" ? curGrid.left : 58;
+  const curBottom = typeof curGrid.bottom === "number" ? curGrid.bottom : 44;
+  const curTop = typeof curGrid.top === "number" ? curGrid.top : 48;
+
+  const gridTop = hasSubtitle ? Math.max(curTop, 64) : curTop;
+  const gridLeft = s.yLabel?.trim() ? Math.max(curLeft, 66) : curLeft;
+  const gridBottom = s.xLabel?.trim() ? Math.max(curBottom, 54) : curBottom;
+
+  const prevTitle = (!Array.isArray(opt.title) && opt.title ? opt.title : {}) as Record<string, unknown>;
+  const prevLegend = (!Array.isArray(opt.legend) && opt.legend ? opt.legend : {}) as Record<string, unknown>;
+
+  let nextSeries = opt.series;
+  if (theme.id !== "default" && Array.isArray(nextSeries)) {
+    nextSeries = nextSeries.map((ser, idx) => {
+      if (!ser || typeof ser !== "object") return ser;
+      const rec = ser as Record<string, unknown>;
+      const t = rec.type;
+      const c = theme.palette[idx % theme.palette.length];
+      if (t === "bar" || t === "line" || t === "scatter") {
+        const prevItem = (rec.itemStyle as Record<string, unknown> | undefined) ?? {};
+        const prevLine = (rec.lineStyle as Record<string, unknown> | undefined) ?? {};
+        const hasMarkLine = Boolean(rec.markLine);
+        const keepSemanticRed = prevItem.color === "#ef4444" || prevLine.color === "#ef4444";
+        const patched: Record<string, unknown> = { ...rec };
+        if (!keepSemanticRed || theme.id === "apa_grayscale") {
+          if (rec.itemStyle !== undefined || !hasMarkLine) {
+            patched.itemStyle = { ...prevItem, color: c };
+          }
+          if (rec.lineStyle !== undefined) {
+            patched.lineStyle = { ...prevLine, color: c };
+          }
+        }
+        return patched as typeof ser;
+      }
+      return ser;
+    });
+  }
+
+  let nextVisualMap = opt.visualMap;
+  if (spec.chart_type === "missing_matrix" && theme.id === "apa_grayscale" && nextVisualMap && !Array.isArray(nextVisualMap)) {
+    nextVisualMap = {
+      ...(nextVisualMap as Record<string, unknown>),
+      pieces: [
+        { value: 0, label: "Present", color: "#e5e7eb" },
+        { value: 1, label: "Missing", color: "#1f2937" },
+      ],
+    } as echarts.EChartsOption["visualMap"];
+  }
+
+  return {
+    ...opt,
+    backgroundColor: theme.darkCanvas ? "#0f172a" : opt.backgroundColor,
+    color: theme.palette,
+    textStyle: { fontFamily, fontSize, color: fg },
+    title: {
+      ...prevTitle,
+      text: titleText,
+      subtext: hasSubtitle ? s.subtitle?.trim() : undefined,
+      textStyle: { color: fg, fontSize: fontSize + 2, fontFamily, fontWeight: 700 },
+      subtextStyle: { color: mutedFg, fontSize: Math.max(11, fontSize - 1), fontFamily },
+    },
+    grid: { ...curGrid, top: gridTop, left: gridLeft, bottom: gridBottom },
+    xAxis: mapAxis(opt.xAxis, false, s.xLabel) as echarts.EChartsOption["xAxis"],
+    yAxis: mapAxis(opt.yAxis, true, s.yLabel) as echarts.EChartsOption["yAxis"],
+    legend:
+      s.showLegend !== undefined || opt.legend
+        ? {
+            ...prevLegend,
+            show: s.showLegend ?? true,
+            textStyle: { color: fg, fontSize: Math.max(11, fontSize - 1), fontFamily },
+          }
+        : undefined,
+    series: nextSeries,
+    visualMap: nextVisualMap,
+  };
+}
+
 /**
- * Render any ChartSpec offscreen in clean light-mode print styling and return a PNG data URL.
- * Used when embedding charts directly into Word (.docx) and standalone HTML reports.
+ * Render any ChartSpec offscreen in clean print styling and return a PNG data URL.
+ * Used when embedding charts into Word (.docx) / HTML reports (pixelRatio=2) and 300 DPI PNG export (pixelRatio=3).
  */
-export function renderChartToPngBase64(spec: ChartSpec): string | null {
+export function renderChartToPngBase64(spec: ChartSpec, pixelRatio = 2): string | null {
   if (typeof document === "undefined") return null;
+  const { width, height } = exportDimensions(spec.style?.aspect);
+  const isDarkTheme = spec.style?.theme === "minimal_dark";
+  const bg = isDarkTheme ? "#0f172a" : "#ffffff";
   const host = document.createElement("div");
   host.style.position = "fixed";
   host.style.left = "-99999px";
   host.style.top = "0";
-  host.style.width = "840px";
-  host.style.height = "460px";
+  host.style.width = `${width}px`;
+  host.style.height = `${height}px`;
   host.style.pointerEvents = "none";
   document.body.appendChild(host);
   let inst: echarts.ECharts | null = null;
   try {
-    inst = echarts.init(host, undefined, { renderer: "canvas", width: 840, height: 460 });
-    const opt = buildOption(spec, false);
+    inst = echarts.init(host, undefined, { renderer: "canvas", width, height });
+    const opt = buildOption(spec, isDarkTheme);
     inst.setOption({
       ...opt,
       animation: false,
-      backgroundColor: "#ffffff",
+      backgroundColor: bg,
       toolbox: { show: false },
     });
     return inst.getDataURL({
       type: "png",
-      pixelRatio: 2,
-      backgroundColor: "#ffffff",
+      pixelRatio,
+      backgroundColor: bg,
     });
   } catch {
     return null;
@@ -805,14 +1193,49 @@ export function renderChartToPngBase64(spec: ChartSpec): string | null {
   }
 }
 
-export function EChartBox({ spec, dark }: Props) {
+/**
+ * Render any ChartSpec offscreen using ECharts SVG renderer for crisp vector export.
+ */
+export function renderChartToSvgString(spec: ChartSpec): string | null {
+  if (typeof document === "undefined") return null;
+  const { width, height } = exportDimensions(spec.style?.aspect);
+  const isDarkTheme = spec.style?.theme === "minimal_dark";
+  const bg = isDarkTheme ? "#0f172a" : "#ffffff";
+  const host = document.createElement("div");
+  host.style.position = "fixed";
+  host.style.left = "-99999px";
+  host.style.top = "0";
+  host.style.width = `${width}px`;
+  host.style.height = `${height}px`;
+  host.style.pointerEvents = "none";
+  document.body.appendChild(host);
+  let inst: echarts.ECharts | null = null;
+  try {
+    inst = echarts.init(host, undefined, { renderer: "svg", width, height });
+    const opt = buildOption(spec, isDarkTheme);
+    inst.setOption({
+      ...opt,
+      animation: false,
+      backgroundColor: bg,
+      toolbox: { show: false },
+    });
+    return inst.renderToSVGString();
+  } catch {
+    return null;
+  } finally {
+    inst?.dispose();
+    host.remove();
+  }
+}
+
+export function EChartBox({ spec, dark, height }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const inst = echarts.init(el);
-    inst.setOption(buildOption(spec, dark));
+    inst.setOption(buildOption(spec, dark), true);
     const onResize = () => inst.resize();
     window.addEventListener("resize", onResize);
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => inst.resize()) : null;
@@ -824,5 +1247,5 @@ export function EChartBox({ spec, dark }: Props) {
     };
   }, [spec, dark]);
 
-  return <div ref={ref} className="chart-box" />;
+  return <div ref={ref} className="chart-box" style={height ? { height } : undefined} />;
 }

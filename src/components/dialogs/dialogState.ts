@@ -1,0 +1,936 @@
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { api, type ExternalFileInfo } from "../../api";
+import type { AnalysisResult, DatasetMetaDto, DialogKind, VariableMeta } from "../../types";
+import { DIALOGS_WITH_ALPHA } from "./catalog";
+
+export interface DialogProps {
+  dialog: DialogKind;
+  defaultAlpha: number;
+  showHints: boolean;
+  meta: DatasetMetaDto | null;
+  allVars: VariableMeta[];
+  vlIdx: number;
+  onClose: () => void;
+  onAlphaChange: (a: number) => void;
+  onResult: (res: AnalysisResult, req: Record<string, unknown>) => void;
+  onTransformed: (msg: string) => Promise<void>;
+  onSavedLabels: (idx: number, updated: VariableMeta) => Promise<void>;
+  notify: (msg: string, err?: boolean) => void;
+}
+
+export interface DialogFormState {
+  numVars: VariableMeta[];
+  numNames: string[];
+  allNames: string[];
+  catVars: VariableMeta[];
+  allVars: VariableMeta[];
+  meta: DatasetMetaDto | null;
+  vlIdx: number;
+
+  alphaStr: string;
+  setAlphaStr: Dispatch<SetStateAction<string>>;
+  selCols: string[];
+  setSelCols: Dispatch<SetStateAction<string[]>>;
+  colA: string;
+  setColA: Dispatch<SetStateAction<string>>;
+  colB: string;
+  setColB: Dispatch<SetStateAction<string>>;
+  grpCol: string;
+  setGrpCol: Dispatch<SetStateAction<string>>;
+  groups: [string, string][];
+  colGroups: [string, string][];
+  g1: string;
+  setG1: Dispatch<SetStateAction<string>>;
+  g2: string;
+  setG2: Dispatch<SetStateAction<string>>;
+  succVal: string;
+  setSuccVal: Dispatch<SetStateAction<string>>;
+  alt: "two-sided" | "greater" | "less";
+  setAlt: Dispatch<SetStateAction<"two-sided" | "greater" | "less">>;
+  mu0: string;
+  setMu0: Dispatch<SetStateAction<string>>;
+  p0Str: string;
+  setP0Str: Dispatch<SetStateAction<string>>;
+  sigma0Str: string;
+  setSigma0Str: Dispatch<SetStateAction<string>>;
+  freqChart: "bar" | "pie" | "histogram" | "none";
+  setFreqChart: Dispatch<SetStateAction<"bar" | "pie" | "histogram" | "none">>;
+  freqDisplayTables: boolean;
+  setFreqDisplayTables: Dispatch<SetStateAction<boolean>>;
+  descMetrics: string[];
+  setDescMetrics: Dispatch<SetStateAction<string[]>>;
+  freqStats: string[];
+  setFreqStats: Dispatch<SetStateAction<string[]>>;
+  corrMethod: "pearson" | "spearman" | "kendall";
+  setCorrMethod: Dispatch<SetStateAction<"pearson" | "spearman" | "kendall">>;
+  opt1: boolean;
+  setOpt1: Dispatch<SetStateAction<boolean>>;
+  opt2: boolean;
+  setOpt2: Dispatch<SetStateAction<boolean>>;
+  opt3: boolean;
+  setOpt3: Dispatch<SetStateAction<boolean>>;
+  saveCols: boolean;
+  setSaveCols: Dispatch<SetStateAction<boolean>>;
+  expectedStr: string;
+  setExpectedStr: Dispatch<SetStateAction<string>>;
+
+  nFactors: string;
+  setNFactors: Dispatch<SetStateAction<string>>;
+  kClusters: string;
+  setKClusters: Dispatch<SetStateAction<string>>;
+  pwTest: string;
+  setPwTest: Dispatch<SetStateAction<string>>;
+  pwSolve: "n" | "power";
+  setPwSolve: Dispatch<SetStateAction<"n" | "power">>;
+  pwEffect: string;
+  setPwEffect: Dispatch<SetStateAction<string>>;
+  pwTarget: string;
+  setPwTarget: Dispatch<SetStateAction<string>>;
+  pwN: string;
+  setPwN: Dispatch<SetStateAction<string>>;
+  tsMa: string;
+  setTsMa: Dispatch<SetStateAction<string>>;
+  tsFc: string;
+  setTsFc: Dispatch<SetStateAction<string>>;
+
+  revMin: string;
+  setRevMin: Dispatch<SetStateAction<string>>;
+  revMax: string;
+  setRevMax: Dispatch<SetStateAction<string>>;
+  revInPlace: boolean;
+  setRevInPlace: Dispatch<SetStateAction<boolean>>;
+  capLsl: string;
+  setCapLsl: Dispatch<SetStateAction<string>>;
+  capUsl: string;
+  setCapUsl: Dispatch<SetStateAction<string>>;
+  capTarget: string;
+  setCapTarget: Dispatch<SetStateAction<string>>;
+  spcSubgroup: string;
+  setSpcSubgroup: Dispatch<SetStateAction<string>>;
+  kmEventVal: string;
+  setKmEventVal: Dispatch<SetStateAction<string>>;
+  mergeFile: ExternalFileInfo | null;
+  setMergeFile: Dispatch<SetStateAction<ExternalFileInfo | null>>;
+  mergeMode: "left_join" | "inner_join" | "append";
+  setMergeMode: Dispatch<SetStateAction<"left_join" | "inner_join" | "append">>;
+  mergeLeftKey: string;
+  setMergeLeftKey: Dispatch<SetStateAction<string>>;
+  mergeRightKey: string;
+  setMergeRightKey: Dispatch<SetStateAction<string>>;
+  attrSizeCol: string;
+  setAttrSizeCol: Dispatch<SetStateAction<string>>;
+  attrConstSize: string;
+  setAttrConstSize: Dispatch<SetStateAction<string>>;
+  gageTol: string;
+  setGageTol: Dispatch<SetStateAction<string>>;
+  doeOrder: "1" | "2";
+  setDoeOrder: Dispatch<SetStateAction<"1" | "2">>;
+
+  trTarget: string;
+  setTrTarget: Dispatch<SetStateAction<string>>;
+  trFormula: string;
+  setTrFormula: Dispatch<SetStateAction<string>>;
+  trRules: string;
+  setTrRules: Dispatch<SetStateAction<string>>;
+  trAsc: boolean;
+  setTrAsc: Dispatch<SetStateAction<boolean>>;
+  trOp: string;
+  setTrOp: Dispatch<SetStateAction<string>>;
+  trVal: string;
+  setTrVal: Dispatch<SetStateAction<string>>;
+  trStrat: string;
+  setTrStrat: Dispatch<SetStateAction<string>>;
+  trConst: string;
+  setTrConst: Dispatch<SetStateAction<string>>;
+  findTxt: string;
+  setFindTxt: Dispatch<SetStateAction<string>>;
+  replTxt: string;
+  setReplTxt: Dispatch<SetStateAction<string>>;
+  stackValName: string;
+  setStackValName: Dispatch<SetStateAction<string>>;
+  stackGrpName: string;
+  setStackGrpName: Dispatch<SetStateAction<string>>;
+
+  outMethod: "iqr" | "zscore" | "mad";
+  setOutMethod: Dispatch<SetStateAction<"iqr" | "zscore" | "mad">>;
+  outThresh: string;
+  setOutThresh: Dispatch<SetStateAction<string>>;
+  outAction: "flag" | "filter_remove" | "set_missing" | "winsorize";
+  setOutAction: Dispatch<SetStateAction<"flag" | "filter_remove" | "set_missing" | "winsorize">>;
+  txtTrim: boolean;
+  setTxtTrim: Dispatch<SetStateAction<boolean>>;
+  txtCollapse: boolean;
+  setTxtCollapse: Dispatch<SetStateAction<boolean>>;
+  txtCase: "none" | "lower" | "upper" | "title";
+  setTxtCase: Dispatch<SetStateAction<"none" | "lower" | "upper" | "title">>;
+  splitDelim: string;
+  setSplitDelim: Dispatch<SetStateAction<string>>;
+  splitMaxParts: string;
+  setSplitMaxParts: Dispatch<SetStateAction<string>>;
+  splitTrim: boolean;
+  setSplitTrim: Dispatch<SetStateAction<boolean>>;
+  textNames: string[];
+
+  sumType: string;
+  setSumType: Dispatch<SetStateAction<string>>;
+  sumP: Record<string, string>;
+  setSP: (k: string, v: string) => void;
+  distName: string;
+  setDistName: Dispatch<SetStateAction<string>>;
+  probMode: "cdf" | "inv";
+  setProbMode: Dispatch<SetStateAction<"cdf" | "inv">>;
+  probVal: string;
+  setProbVal: Dispatch<SetStateAction<string>>;
+  distP: Record<string, string>;
+  setDP: (k: string, v: string) => void;
+
+  vlMap: Record<string, string>;
+  setVlMap: Dispatch<SetStateAction<Record<string, string>>>;
+  vlCode: string;
+  setVlCode: Dispatch<SetStateAction<string>>;
+  vlText: string;
+  setVlText: Dispatch<SetStateAction<string>>;
+
+  parsedAlpha: number | null;
+  loadGroups: (gc: string) => Promise<void>;
+  loadColGroups: (col: string) => Promise<void>;
+  pickMergeFile: () => Promise<void>;
+  clearActiveSelectCases: () => Promise<void>;
+}
+
+export function useDialogFormState(props: DialogProps): DialogFormState {
+  const { dialog, defaultAlpha, meta, allVars, vlIdx, onClose, onTransformed, notify } = props;
+
+  const numVars = allVars.filter((v) => v.var_type === "Numeric");
+  const numNames = numVars.map((v) => v.name);
+  const textNames = allVars.filter((v) => v.var_type === "Text").map((v) => v.name);
+  const allNames = allVars.map((v) => v.name);
+  const catVars = allVars.filter((v) => Object.keys(v.value_labels).length > 0 || v.var_type === "Text");
+  const defaultNum = (pref: string, fallbackIdx = 0) =>
+    numVars.find((v) => v.name === pref)?.name ?? numVars[fallbackIdx]?.name ?? numVars[0]?.name ?? "";
+  const defaultCat = (pref: string, fallbackIdx = 0) =>
+    allVars.find((v) => v.name === pref)?.name ?? catVars[fallbackIdx]?.name ?? allVars[0]?.name ?? "";
+
+  const [alphaStr, setAlphaStr] = useState(String(defaultAlpha));
+  const [selCols, setSelCols] = useState<string[]>([]);
+  const [colA, setColA] = useState("");
+  const [colB, setColB] = useState("");
+  const [grpCol, setGrpCol] = useState("");
+  const [groups, setGroups] = useState<[string, string][]>([]);
+  const [colGroups, setColGroups] = useState<[string, string][]>([]);
+  const [g1, setG1] = useState("");
+  const [g2, setG2] = useState("");
+  const [succVal, setSuccVal] = useState("");
+  const [alt, setAlt] = useState<"two-sided" | "greater" | "less">("two-sided");
+  const [mu0, setMu0] = useState("25000");
+  const [p0Str, setP0Str] = useState("0.5");
+  const [sigma0Str, setSigma0Str] = useState("4000");
+  const [freqChart, setFreqChart] = useState<"bar" | "pie" | "histogram" | "none">("bar");
+  const [freqDisplayTables, setFreqDisplayTables] = useState(true);
+  const [descMetrics, setDescMetrics] = useState<string[]>(["min", "max", "mean", "std"]);
+  const [freqStats, setFreqStats] = useState<string[]>([]);
+  const [corrMethod, setCorrMethod] = useState<"pearson" | "spearman" | "kendall">("pearson");
+  const [opt1, setOpt1] = useState(true);
+  const [opt2, setOpt2] = useState(true);
+  const [opt3, setOpt3] = useState(true);
+  const [saveCols, setSaveCols] = useState(false);
+  const [expectedStr, setExpectedStr] = useState("");
+
+  // Phase 3 / 4 specific states
+  const [nFactors, setNFactors] = useState("");
+  const [kClusters, setKClusters] = useState("3");
+  const [pwTest, setPwTest] = useState("two_sample_t");
+  const [pwSolve, setPwSolve] = useState<"n" | "power">("n");
+  const [pwEffect, setPwEffect] = useState("0.5");
+  const [pwTarget, setPwTarget] = useState("0.80");
+  const [pwN, setPwN] = useState("30");
+  const [tsMa, setTsMa] = useState("5");
+  const [tsFc, setTsFc] = useState("5");
+
+  // v0.2 states: Likert Reverse Code, Process Capability, Xbar-R, Kaplan-Meier
+  const [revMin, setRevMin] = useState("1");
+  const [revMax, setRevMax] = useState("5");
+  const [revInPlace, setRevInPlace] = useState(false);
+  const [capLsl, setCapLsl] = useState("");
+  const [capUsl, setCapUsl] = useState("");
+  const [capTarget, setCapTarget] = useState("");
+  const [spcSubgroup, setSpcSubgroup] = useState("5");
+  const [kmEventVal, setKmEventVal] = useState("1");
+  const [mergeFile, setMergeFile] = useState<ExternalFileInfo | null>(null);
+  const [mergeMode, setMergeMode] = useState<"left_join" | "inner_join" | "append">("left_join");
+  const [mergeLeftKey, setMergeLeftKey] = useState("");
+  const [mergeRightKey, setMergeRightKey] = useState("");
+  const [attrSizeCol, setAttrSizeCol] = useState("");
+  const [attrConstSize, setAttrConstSize] = useState("100");
+  const [gageTol, setGageTol] = useState("");
+  const [doeOrder, setDoeOrder] = useState<"1" | "2">("2");
+
+  // Transform / Data states
+  const [trTarget, setTrTarget] = useState("Loss_Ratio");
+  const [trFormula, setTrFormula] = useState("Claim_Amount / Premium");
+  const [trRules, setTrRules] = useState("0..35 -> Young\n36..100 -> Senior");
+  const [trAsc, setTrAsc] = useState(true);
+  const [trOp, setTrOp] = useState(">");
+  const [trVal, setTrVal] = useState("20000");
+  const [trStrat, setTrStrat] = useState("mean");
+  const [trConst, setTrConst] = useState("0");
+  const [findTxt, setFindTxt] = useState("");
+  const [replTxt, setReplTxt] = useState("");
+  const [stackValName, setStackValName] = useState("Value");
+  const [stackGrpName, setStackGrpName] = useState("Source");
+
+  // v0.3 Data Wrangling states
+  const [outMethod, setOutMethod] = useState<"iqr" | "zscore" | "mad">("iqr");
+  const [outThresh, setOutThresh] = useState("1.5");
+  const [outAction, setOutAction] = useState<"flag" | "filter_remove" | "set_missing" | "winsorize">("flag");
+  const [txtTrim, setTxtTrim] = useState(true);
+  const [txtCollapse, setTxtCollapse] = useState(true);
+  const [txtCase, setTxtCase] = useState<"none" | "lower" | "upper" | "title">("none");
+  const [splitDelim, setSplitDelim] = useState(",");
+  const [splitMaxParts, setSplitMaxParts] = useState("2");
+  const [splitTrim, setSplitTrim] = useState(true);
+
+  // Summarized test & Probability
+  const [sumType, setSumType] = useState("one_sample_t");
+  const [sumP, setSumP] = useState<Record<string, string>>({
+    n: "25", mean: "54", sd: "8", sigma: "10", mu0: "50",
+    n1: "30", mean1: "82", sd1: "10", n2: "32", mean2: "76", sd2: "11",
+    x: "41", p0: "0.5", x1: "17", x2: "24", sigma0: "4000",
+  });
+  const [distName, setDistName] = useState("normal");
+  const [probMode, setProbMode] = useState<"cdf" | "inv">("cdf");
+  const [probVal, setProbVal] = useState("1.96");
+  const [distP, setDistP] = useState<Record<string, string>>({
+    mu: "0", sigma: "1", df: "10", df1: "3", df2: "20", n: "10", p: "0.5", lam: "4",
+  });
+
+  // Value labels
+  const [vlMap, setVlMap] = useState<Record<string, string>>({});
+  const [vlCode, setVlCode] = useState("");
+  const [vlText, setVlText] = useState("");
+
+  const loadGroups = async (gc: string) => {
+    setGrpCol(gc);
+    if (!gc) { setGroups([]); setG1(""); setG2(""); return; }
+    try {
+      const grps = await api.getUniqueGroups(gc);
+      setGroups(grps);
+      setG1(grps[0]?.[0] ?? "");
+      setG2(grps[1]?.[0] ?? grps[0]?.[0] ?? "");
+    } catch { setGroups([]); setG1(""); setG2(""); }
+  };
+
+  const loadColGroups = async (col: string) => {
+    setColA(col);
+    if (!col) { setColGroups([]); setSuccVal(""); return; }
+    try {
+      const grps = await api.getUniqueGroups(col);
+      setColGroups(grps);
+      setSuccVal(grps[0]?.[0] ?? "");
+    } catch { setColGroups([]); setSuccVal(""); }
+  };
+
+  const pickMergeFile = async () => {
+    try {
+      const info = await api.pickExternalFileForMerge();
+      if (info) {
+        setMergeFile(info);
+        const common = info.variables.find((v) => allNames.includes(v));
+        setMergeLeftKey(common ?? allNames[0] ?? "");
+        setMergeRightKey(common ?? info.variables[0] ?? "");
+      }
+    } catch (err) {
+      notify(String(err), true);
+    }
+  };
+
+  const clearActiveSelectCases = async () => {
+    await api.setSelectCases(null, null, null);
+    await onTransformed("Cleared active Select Cases filter");
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!dialog) return;
+    setAlphaStr(String(defaultAlpha));
+    setAlt("two-sided");
+    if (dialog === "descriptives") {
+      setSelCols(numNames.slice(0, 4));
+      setGrpCol("");
+      setDescMetrics(["min", "max", "mean", "std"]);
+    } else if (dialog === "correlation" || dialog === "factor_pca") {
+      setSelCols(numNames.slice(0, 4));
+      setOpt1(true);
+      setNFactors("");
+    } else if (dialog === "frequencies") {
+      setSelCols((catVars.length ? catVars : allVars).slice(0, 2).map((v) => v.name));
+      setGrpCol("");
+      setFreqDisplayTables(true);
+      setFreqStats([]);
+    } else if (["normality", "graphical_summary", "imr_chart", "time_series", "one_variance", "g_histogram", "g_dotplot", "g_pp", "g_qq"].includes(dialog)) {
+      setColA(defaultNum("Claim_Amount"));
+    } else if (dialog === "g_boxplot") {
+      setColA(defaultNum("Claim_Amount"));
+      setGrpCol(defaultCat("Gender"));
+    } else if (dialog === "g_interval") {
+      setColA(defaultNum("Claim_Amount"));
+      setGrpCol(defaultCat("Region"));
+    } else if (dialog === "g_scatter") {
+      setColA(defaultNum("Premium", 0));
+      setColB(defaultNum("Claim_Amount", 1));
+    } else if (dialog === "g_bar" || dialog === "g_pareto") {
+      setColA(defaultCat("Education"));
+      setColB("");
+    } else if (dialog === "ratio") {
+      setColA(defaultNum("Claim_Amount", 0));
+      setColB(defaultNum("Premium", 1));
+      setGrpCol(defaultCat("Gender"));
+    } else if (dialog === "means" || dialog === "one_way_anova" || dialog === "kruskal_wallis") {
+      setColA(defaultNum("Claim_Amount"));
+      setGrpCol(defaultCat("Region"));
+      setOpt1(true); setOpt2(true); setOpt3(true);
+    } else if (dialog === "two_way_anova") {
+      setColA(defaultNum("Claim_Amount"));
+      setColB(defaultCat("Gender", 0));
+      setGrpCol(defaultCat("Policy_Type", 1));
+    } else if (dialog === "one_sample_t") {
+      setColA(defaultNum("Claim_Amount"));
+      setMu0("25000");
+    } else if (dialog === "two_sample_t" || dialog === "mann_whitney" || dialog === "two_variances") {
+      setColA(defaultNum("Claim_Amount"));
+      loadGroups(defaultCat("Gender"));
+    } else if (dialog === "one_proportion") {
+      loadColGroups(defaultCat("Policy_Type"));
+      setP0Str("0.5");
+    } else if (dialog === "two_proportions") {
+      loadColGroups(defaultCat("Policy_Type"));
+      loadGroups(defaultCat("Gender"));
+    } else if (dialog === "paired_t" || dialog === "wilcoxon") {
+      setColA(defaultNum("Prior_Claim", 0));
+      setColB(defaultNum("Next_Claim", 1));
+    } else if (dialog === "partial_corr") {
+      setColA(defaultNum("Claim_Amount", 0));
+      setColB(defaultNum("Premium", 1));
+      setSelCols([defaultNum("Vehicle_Age", 2)].filter(Boolean));
+    } else if (dialog === "regression") {
+      setColA(defaultNum("Claim_Amount", 0));
+      setSelCols([defaultNum("Vehicle_Age", 1), defaultNum("Age", 2)].filter((v, i, a) => v && v !== defaultNum("Claim_Amount", 0) && a.indexOf(v) === i));
+      setSaveCols(false);
+    } else if (dialog === "logistic") {
+      setColA(defaultCat("Policy_Type"));
+      setSelCols([defaultNum("Claim_Amount", 0), defaultNum("Premium", 1)].filter((v, i, a) => v && a.indexOf(v) === i));
+    } else if (dialog === "reliability" || dialog === "friedman" || dialog === "repeated_anova") {
+      const def = ["Baseline", "Week4", "Week8"].filter((c) => numNames.includes(c));
+      const def2 = ["Claim_Amount", "Prior_Claim", "Next_Claim"].filter((c) => numNames.includes(c));
+      setSelCols(def.length >= 2 ? def : def2.length >= 2 ? def2 : numNames.slice(0, 3));
+    } else if (dialog === "process_capability") {
+      setColA(defaultNum("Diameter_mm", 0));
+      setCapLsl("");
+      setCapUsl("");
+      setCapTarget("");
+      setSpcSubgroup("1");
+    } else if (dialog === "xbar_r_chart") {
+      setColA(defaultNum("Diameter_mm", 0));
+      setSpcSubgroup("5");
+    } else if (dialog === "p_chart" || dialog === "u_chart") {
+      setColA(defaultNum("Defects", 0));
+      setAttrSizeCol("");
+      setAttrConstSize(dialog === "p_chart" ? "100" : "1");
+    } else if (dialog === "gage_rr") {
+      setColA(defaultCat("Part", 0));
+      setColB(defaultCat("Operator", 1));
+      setGrpCol(defaultNum("Measurement", 0));
+      setGageTol("");
+    } else if (dialog === "ancova") {
+      const yDef = defaultNum("Claim_Amount", 0);
+      setColA(yDef);
+      setGrpCol(defaultCat("Region", 0));
+      setSelCols([defaultNum("Age", 1)].filter((c) => c && c !== yDef));
+    } else if (dialog === "manova") {
+      const dvDefs = ["Claim_Amount", "Premium", "Age"].filter((c) => numNames.includes(c));
+      setSelCols(dvDefs.length >= 2 ? dvDefs : numNames.slice(0, 3));
+      setGrpCol(defaultCat("Region", 0));
+    } else if (dialog === "mixed_model") {
+      const yDef = defaultNum("Claim_Amount", 0);
+      setColA(yDef);
+      const clDef = defaultCat("Region", 0);
+      setGrpCol(clDef);
+      setSelCols(["Age", "Premium"].filter((c) => numNames.includes(c) && c !== yDef && c !== clDef));
+      setOpt1(true);
+    } else if (dialog === "kaplan_meier" || dialog === "cox_ph") {
+      const tDef = defaultNum("Age", 0);
+      setColA(tDef);
+      const evCol = defaultCat("Policy_Type", 0);
+      setColB(evCol);
+      setGrpCol(defaultCat("Gender", 1));
+      if (dialog === "cox_ph") {
+        setSelCols(["Premium", "Vehicle_Age"].filter((c) => numNames.includes(c) && c !== tDef && c !== evCol));
+      }
+      api.getUniqueGroups(evCol).then((grps) => setKmEventVal(grps[0]?.[0] ?? "1")).catch(() => setKmEventVal("1"));
+    } else if (dialog === "doe_factorial") {
+      const yDef = defaultNum("Claim_Amount", 0);
+      setColA(yDef);
+      const facs = allNames.filter((n) => n !== yDef).slice(0, 3);
+      setSelCols(facs);
+      setDoeOrder("2");
+    } else if (dialog === "weibull") {
+      const tDef = defaultNum("Age", 0);
+      setColA(tDef);
+      setColB("");
+      setKmEventVal("1");
+    } else if (dialog === "d_merge_external") {
+      setMergeFile(null);
+      setMergeMode("left_join");
+      setMergeLeftKey(allNames[0] ?? "");
+      setMergeRightKey("");
+    } else if (dialog === "t_reverse_code") {
+      setSelCols(numNames.slice(0, 2));
+      setRevMin("1");
+      setRevMax("5");
+      setRevInPlace(false);
+    } else if (dialog === "kmeans") {
+      const def = ["Age", "Claim_Amount", "Premium"].filter((c) => numNames.includes(c));
+      setSelCols(def.length >= 2 ? def : numNames.slice(0, 3));
+      setKClusters("3");
+      setSaveCols(false);
+    } else if (dialog === "chisquare") {
+      setColA(defaultCat("Gender", 0));
+      setColB(defaultCat("Education", 1));
+      setOpt1(true);
+    } else if (dialog === "gof_chisquare") {
+      setColA(defaultCat("Education", 0));
+      setExpectedStr("");
+    } else if (dialog === "mcnemar") {
+      setColA(defaultCat("Gender", 0));
+      setColB(defaultCat("Policy_Type", 1));
+    } else if (dialog === "d_split_file") {
+      setGrpCol(meta?.split_col ?? defaultCat("Gender"));
+    } else if (dialog === "d_select_cases" || dialog === "t_filter" || dialog === "t_sort") {
+      setColA(defaultNum("Claim_Amount"));
+    } else if (dialog === "t_find_replace") {
+      setColA(""); setFindTxt(""); setReplTxt("");
+    } else if (dialog === "t_remove_dups") {
+      setSelCols([]);
+    } else if (dialog === "missing_pattern") {
+      setSelCols(allNames);
+    } else if (dialog === "t_outliers") {
+      setSelCols([defaultNum("Claim_Amount")].filter(Boolean));
+      setOutMethod("iqr");
+      setOutThresh("1.5");
+      setOutAction("flag");
+    } else if (dialog === "t_clean_text") {
+      setSelCols(textNames.slice(0, 3));
+      setTxtTrim(true);
+      setTxtCollapse(true);
+      setTxtCase("none");
+    } else if (dialog === "t_split_col") {
+      setColA(textNames[0] ?? allNames[0] ?? "");
+      setSplitDelim(",");
+      setSplitMaxParts("2");
+      setSplitTrim(true);
+    } else if (dialog === "t_recode") {
+      setColA(defaultNum("Age"));
+      setTrTarget("Age_Band");
+    } else if (["t_standardize", "t_impute", "t_rank", "t_ln", "t_sqrt"].includes(dialog)) {
+      setSelCols([defaultNum("Claim_Amount")].filter(Boolean));
+    } else if (dialog === "t_stack") {
+      setSelCols(["Prior_Claim", "Next_Claim"].filter((c) => numNames.includes(c)));
+    } else if (dialog === "t_unstack") {
+      setColA(defaultNum("Claim_Amount"));
+      setGrpCol(defaultCat("Gender"));
+    } else if (dialog === "t_aggregate") {
+      setGrpCol(defaultCat("Region"));
+      setSelCols([defaultNum("Claim_Amount"), defaultNum("Premium")].filter((v, i, a) => v && a.indexOf(v) === i));
+    } else if (dialog === "value_labels") {
+      const cur = allVars[vlIdx];
+      setVlMap({ ...(cur?.value_labels ?? {}) });
+      setVlCode("");
+      setVlText("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dialog, vlIdx]);
+
+  const parsedAlpha = (() => {
+    const a = parseFloat(alphaStr);
+    return !Number.isNaN(a) && a > 0 && a < 0.5 ? a : null;
+  })();
+
+  const setSP = (k: string, v: string) => setSumP((prev) => ({ ...prev, [k]: v }));
+  const setDP = (k: string, v: string) => setDistP((prev) => ({ ...prev, [k]: v }));
+
+  return {
+    numVars, numNames, allNames, catVars, allVars, meta, vlIdx,
+    alphaStr, setAlphaStr, selCols, setSelCols, colA, setColA, colB, setColB,
+    grpCol, setGrpCol, groups, colGroups, g1, setG1, g2, setG2, succVal, setSuccVal,
+    alt, setAlt, mu0, setMu0, p0Str, setP0Str, sigma0Str, setSigma0Str,
+    freqChart, setFreqChart, freqDisplayTables, setFreqDisplayTables,
+    descMetrics, setDescMetrics, freqStats, setFreqStats,
+    corrMethod, setCorrMethod, opt1, setOpt1, opt2, setOpt2, opt3, setOpt3,
+    saveCols, setSaveCols, expectedStr, setExpectedStr,
+    nFactors, setNFactors, kClusters, setKClusters, pwTest, setPwTest,
+    pwSolve, setPwSolve, pwEffect, setPwEffect, pwTarget, setPwTarget, pwN, setPwN,
+    tsMa, setTsMa, tsFc, setTsFc,
+    revMin, setRevMin, revMax, setRevMax, revInPlace, setRevInPlace,
+    capLsl, setCapLsl, capUsl, setCapUsl, capTarget, setCapTarget,
+    spcSubgroup, setSpcSubgroup, kmEventVal, setKmEventVal,
+    mergeFile, setMergeFile, mergeMode, setMergeMode,
+    mergeLeftKey, setMergeLeftKey, mergeRightKey, setMergeRightKey,
+    attrSizeCol, setAttrSizeCol, attrConstSize, setAttrConstSize,
+    gageTol, setGageTol, doeOrder, setDoeOrder,
+    trTarget, setTrTarget, trFormula, setTrFormula, trRules, setTrRules,
+    trAsc, setTrAsc, trOp, setTrOp, trVal, setTrVal, trStrat, setTrStrat, trConst, setTrConst,
+    findTxt, setFindTxt, replTxt, setReplTxt, stackValName, setStackValName, stackGrpName, setStackGrpName,
+    outMethod, setOutMethod, outThresh, setOutThresh, outAction, setOutAction,
+    txtTrim, setTxtTrim, txtCollapse, setTxtCollapse, txtCase, setTxtCase,
+    splitDelim, setSplitDelim, splitMaxParts, setSplitMaxParts, splitTrim, setSplitTrim, textNames,
+    sumType, setSumType, sumP, setSP, distName, setDistName, probMode, setProbMode,
+    probVal, setProbVal, distP, setDP,
+    vlMap, setVlMap, vlCode, setVlCode, vlText, setVlText,
+    parsedAlpha, loadGroups, loadColGroups, pickMergeFile, clearActiveSelectCases,
+  };
+}
+
+export async function submitDialogAction(
+  dialog: Exclude<DialogKind, null>,
+  s: DialogFormState,
+  props: DialogProps
+) {
+  const { defaultAlpha, allVars, vlIdx, onClose, onAlphaChange, onResult, onTransformed, onSavedLabels, notify } = props;
+  const {
+    parsedAlpha, vlMap, grpCol, colA, colB, trOp, trVal, mergeFile, mergeMode, mergeLeftKey, mergeRightKey,
+    trTarget, trFormula, trRules, revMin, revMax, selCols, revInPlace, trAsc, trStrat, trConst,
+    findTxt, replTxt, stackValName, stackGrpName, descMetrics, freqChart, freqDisplayTables, freqStats,
+    mu0, alt, g1, g2, opt1, opt2, opt3, succVal, p0Str, sigma0Str, sumType, sumP, corrMethod,
+    saveCols, nFactors, kClusters, expectedStr, distName, probMode, probVal, distP,
+    pwTest, pwSolve, pwEffect, pwTarget, pwN, spcSubgroup, capLsl, capUsl, capTarget,
+    attrSizeCol, attrConstSize, gageTol, doeOrder, kmEventVal, tsMa, tsFc,
+    outMethod, outThresh, outAction, txtTrim, txtCollapse, txtCase, splitDelim, splitMaxParts, splitTrim,
+  } = s;
+
+  try {
+    if (DIALOGS_WITH_ALPHA.has(dialog)) {
+      if (parsedAlpha === null) {
+        notify("Enter a valid significance level α between 0 and 0.5 (e.g. 0.05).", true);
+        return;
+      }
+      onAlphaChange(parsedAlpha);
+    }
+    const alpha = parsedAlpha ?? defaultAlpha;
+
+    if (dialog === "value_labels") {
+      const cur = allVars[vlIdx];
+      if (!cur) return;
+      await onSavedLabels(vlIdx, { ...cur, value_labels: vlMap });
+      onClose();
+      return;
+    }
+
+    if (dialog === "d_split_file") {
+      await api.setSplitFile(grpCol || null);
+      await onTransformed(grpCol ? `Split File active: all analyses will run per group of '${grpCol}'` : "Split File turned off");
+      onClose();
+      return;
+    }
+
+    if (dialog === "d_select_cases") {
+      await api.setSelectCases(colA, trOp, trVal);
+      const condLbl = trOp === "not_missing" || trOp === "is_missing" ? `${colA} ${trOp}` : `${colA} ${trOp} ${trVal}`;
+      await onTransformed(`Active Select Cases filter applied (${condLbl})`);
+      onClose();
+      return;
+    }
+
+    if (dialog === "d_merge_external") {
+      if (!mergeFile) {
+        notify("Choose an external file (.csv, .xlsx, .sav, .sigma) first.", true);
+        return;
+      }
+      const resp = await api.mergeExternalFile(
+        mergeFile.path,
+        mergeMode,
+        mergeMode === "append" ? null : mergeLeftKey || null,
+        mergeMode === "append" ? null : mergeRightKey || null
+      );
+      await onTransformed(resp.message);
+      onClose();
+      return;
+    }
+
+    if (dialog.startsWith("t_")) {
+      let treq: Record<string, unknown>;
+      switch (dialog) {
+        case "t_compute": treq = { kind: "Compute", target_name: trTarget, formula: trFormula }; break;
+        case "t_recode": treq = { kind: "Recode", src_col: colA, target_col: trTarget, rules_text: trRules }; break;
+        case "t_reverse_code": {
+          const minV = parseFloat(revMin);
+          const maxV = parseFloat(revMax);
+          if (!Number.isFinite(minV) || !Number.isFinite(maxV) || minV >= maxV) {
+            notify("Enter valid numeric Scale Min and Scale Max (Min < Max).", true);
+            return;
+          }
+          treq = { kind: "ReverseCode", columns: selCols, scale_min: minV, scale_max: maxV, in_place: revInPlace };
+          break;
+        }
+        case "t_sort": treq = { kind: "Sort", col_name: colA, ascending: trAsc }; break;
+        case "t_filter": treq = { kind: "Filter", col_name: colA, operator: trOp, value: trVal }; break;
+        case "t_standardize": treq = { kind: "Standardize", columns: selCols }; break;
+        case "t_impute": treq = { kind: "Impute", columns: selCols, strategy: trStrat, constant: trStrat === "constant" ? parseFloat(trConst) : null }; break;
+        case "t_find_replace": treq = { kind: "FindReplace", col_opt: colA || null, find: findTxt, replace: replTxt }; break;
+        case "t_remove_dups": treq = { kind: "RemoveDuplicates", columns: selCols }; break;
+        case "t_outliers": {
+          const thr = parseFloat(outThresh);
+          if (!Number.isFinite(thr) || thr <= 0) {
+            notify("Enter a valid positive threshold (> 0) for outlier detection.", true);
+            return;
+          }
+          treq = { kind: "Outliers", columns: selCols, method: outMethod, threshold: thr, action: outAction };
+          break;
+        }
+        case "t_clean_text":
+          treq = { kind: "CleanText", columns: selCols, trim: txtTrim, collapse_spaces: txtCollapse, case_mode: txtCase };
+          break;
+        case "t_split_col": {
+          const mp = parseInt(splitMaxParts, 10);
+          if (!splitDelim) {
+            notify("Delimiter cannot be empty.", true);
+            return;
+          }
+          if (!Number.isInteger(mp) || mp < 2 || mp > 20) {
+            notify("Max Split Parts must be an integer between 2 and 20.", true);
+            return;
+          }
+          treq = { kind: "SplitColumn", col_name: colA, delimiter: splitDelim, max_parts: mp, trim_parts: splitTrim };
+          break;
+        }
+        case "t_rank": treq = { kind: "RankCases", columns: selCols }; break;
+        case "t_ln": treq = { kind: "MathTransform", columns: selCols, op: "ln" }; break;
+        case "t_sqrt": treq = { kind: "MathTransform", columns: selCols, op: "sqrt" }; break;
+        case "t_stack": treq = { kind: "Stack", columns: selCols, val_name: stackValName, grp_name: stackGrpName }; break;
+        case "t_unstack": treq = { kind: "Unstack", val_col: colA, grp_col: grpCol }; break;
+        case "t_aggregate": treq = { kind: "Aggregate", grp_col: grpCol, val_cols: selCols }; break;
+        default: return;
+      }
+      const resp = await api.runTransform(treq);
+      await onTransformed(resp.message);
+      onClose();
+      return;
+    }
+
+    let req: Record<string, unknown>;
+    switch (dialog) {
+      case "descriptives":
+        if (descMetrics.length === 0) {
+          notify("Select at least 1 statistic to display (e.g. Mean, SD).", true);
+          return;
+        }
+        req = { kind: "Descriptives", columns: selCols, grp_col: grpCol || null, metrics: descMetrics };
+        break;
+      case "frequencies":
+        req = {
+          kind: "Frequencies",
+          columns: selCols,
+          chart_type: freqChart,
+          display_tables: freqDisplayTables,
+          stats: freqStats.length ? freqStats : null,
+          grp_col: grpCol || null,
+        };
+        break;
+      case "normality": req = { kind: "Normality", column: colA, alpha }; break;
+      case "graphical_summary": req = { kind: "GraphicalSummary", column: colA, alpha }; break;
+      case "ratio": req = { kind: "Ratio", num_col: colA, den_col: colB, grp_col: grpCol || null }; break;
+      case "means": req = { kind: "Means", val_col: colA, grp_col: grpCol }; break;
+      case "one_sample_t": req = { kind: "OneSampleT", column: colA, mu0: parseFloat(mu0), alternative: alt, alpha }; break;
+      case "two_sample_t": req = { kind: "TwoSampleT", val_col: colA, grp_col: grpCol, g1, g2, alternative: alt, alpha }; break;
+      case "paired_t": req = { kind: "PairedT", col1: colA, col2: colB, alternative: alt, alpha }; break;
+      case "one_way_anova": req = { kind: "OneWayAnova", val_col: colA, grp_col: grpCol, alpha, show_tukey: opt1, show_bonferroni: opt2, show_games_howell: opt3 }; break;
+      case "two_way_anova": req = { kind: "TwoWayAnova", val_col: colA, factor1: colB, factor2: grpCol, alpha }; break;
+      case "one_proportion": req = { kind: "OneProportionCol", column: colA, success_val: succVal, p0: parseFloat(p0Str), alternative: alt, alpha }; break;
+      case "two_proportions": req = { kind: "TwoProportionsCol", column: colA, success_val: succVal, grp_col: grpCol, g1, g2, alternative: alt, alpha }; break;
+      case "one_variance": req = { kind: "OneVarianceCol", column: colA, sigma0: parseFloat(sigma0Str), alternative: alt, alpha }; break;
+      case "two_variances": req = { kind: "TwoVariances", val_col: colA, grp_col: grpCol, g1, g2, alpha }; break;
+      case "summarized_test": {
+        const numObj: Record<string, unknown> = { alternative: alt };
+        for (const [k, v] of Object.entries(sumP)) {
+          numObj[k] = ["n", "n1", "n2", "x", "x1", "x2"].includes(k) ? parseInt(v, 10) : parseFloat(v);
+        }
+        req = { kind: "SummarizedTest", test_type: sumType, params: numObj, alpha };
+        break;
+      }
+      case "correlation": req = { kind: "Correlation", columns: selCols, method: corrMethod }; break;
+      case "partial_corr": {
+        const cleanCtrl = selCols.filter((c) => c !== colA && c !== colB);
+        req = { kind: "PartialCorr", x_col: colA, y_col: colB, control_cols: cleanCtrl, alpha };
+        break;
+      }
+      case "regression": {
+        const cleanX = selCols.filter((c) => c !== colA);
+        req = { kind: "LinearRegression", y_col: colA, x_cols: cleanX, alpha, save_cols: saveCols };
+        break;
+      }
+      case "logistic": {
+        const cleanX = selCols.filter((c) => c !== colA);
+        req = { kind: "LogisticRegression", y_col: colA, x_cols: cleanX, alpha };
+        break;
+      }
+      case "reliability": req = { kind: "Reliability", columns: selCols }; break;
+      case "factor_pca": req = { kind: "FactorPca", columns: selCols, n_factors: nFactors.trim() ? parseInt(nFactors, 10) : null, use_varimax: opt1 }; break;
+      case "kmeans": req = { kind: "KMeans", columns: selCols, k: parseInt(kClusters, 10) || 3, save_cluster: saveCols }; break;
+      case "chisquare": req = { kind: "ChiSquare", row_col: colA, col_col: colB, alpha, show_expected: opt1 }; break;
+      case "gof_chisquare": req = { kind: "GofChiSquare", column: colA, expected_probs: expectedStr.trim() || null, alpha }; break;
+      case "mann_whitney": req = { kind: "MannWhitney", val_col: colA, grp_col: grpCol, g1, g2, alpha }; break;
+      case "wilcoxon": req = { kind: "Wilcoxon", col1: colA, col2: colB, alpha }; break;
+      case "kruskal_wallis": req = { kind: "KruskalWallis", val_col: colA, grp_col: grpCol, alpha, show_dunn: opt1 }; break;
+      case "friedman": req = { kind: "Friedman", columns: selCols, alpha }; break;
+      case "mcnemar": req = { kind: "McNemar", col1: colA, col2: colB, alpha }; break;
+      case "probability": {
+        const dp: Record<string, number> = {};
+        for (const [k, v] of Object.entries(distP)) dp[k] = parseFloat(v);
+        req = { kind: "Probability", dist_name: distName, mode: probMode, value: parseFloat(probVal), params: dp };
+        break;
+      }
+      case "power": req = { kind: "PowerAnalysis", test_type: pwTest, solve_for: pwSolve, effect_size: parseFloat(pwEffect), alpha, power_target: parseFloat(pwTarget), sample_n: parseInt(pwN, 10) || 30 }; break;
+      case "imr_chart": req = { kind: "ImrChart", column: colA }; break;
+      case "xbar_r_chart": {
+        const sg = Number(spcSubgroup);
+        if (!Number.isInteger(sg) || sg < 2 || sg > 10) {
+          notify("Xbar-R Subgroup Size must be an integer between 2 and 10.", true);
+          return;
+        }
+        req = { kind: "XbarRChart", column: colA, subgroup_size: sg };
+        break;
+      }
+      case "process_capability": {
+        const sg = Number(spcSubgroup);
+        if (!Number.isInteger(sg) || sg < 1 || sg > 10) {
+          notify("Subgroup Size must be an integer between 1 (Individuals) and 10.", true);
+          return;
+        }
+        const lslNum = capLsl.trim() === "" ? null : parseFloat(capLsl);
+        const uslNum = capUsl.trim() === "" ? null : parseFloat(capUsl);
+        const tgtNum = capTarget.trim() === "" ? null : parseFloat(capTarget);
+        if (lslNum !== null && !Number.isFinite(lslNum)) {
+          notify("Enter a valid numeric LSL or leave it blank.", true);
+          return;
+        }
+        if (uslNum !== null && !Number.isFinite(uslNum)) {
+          notify("Enter a valid numeric USL or leave it blank.", true);
+          return;
+        }
+        if (tgtNum !== null && !Number.isFinite(tgtNum)) {
+          notify("Enter a valid numeric Target or leave it blank.", true);
+          return;
+        }
+        req = {
+          kind: "ProcessCapability",
+          column: colA,
+          lsl: lslNum,
+          usl: uslNum,
+          target: tgtNum,
+          subgroup_size: sg,
+        };
+        break;
+      }
+      case "repeated_anova": req = { kind: "RepeatedAnova", columns: selCols, alpha }; break;
+      case "ancova": {
+        const cleanCovs = selCols.filter((c) => c !== colA && c !== grpCol);
+        if (cleanCovs.length === 0) {
+          notify("Select at least 1 continuous covariate for ANCOVA.", true);
+          return;
+        }
+        req = { kind: "Ancova", val_col: colA, factor_col: grpCol, cov_cols: cleanCovs, alpha };
+        break;
+      }
+      case "manova": {
+        const cleanDvs = selCols.filter((c) => c !== grpCol);
+        if (cleanDvs.length < 2) {
+          notify("Select at least 2 numeric dependent variables for MANOVA.", true);
+          return;
+        }
+        req = { kind: "Manova", dv_cols: cleanDvs, grp_col: grpCol, alpha };
+        break;
+      }
+      case "mixed_model": {
+        const cleanX = selCols.filter((c) => c !== colA && c !== grpCol);
+        req = { kind: "MixedModel", y_col: colA, x_cols: cleanX, grp_col: grpCol, reml: opt1, alpha };
+        break;
+      }
+      case "p_chart": {
+        const cleanSizeCol = attrSizeCol && attrSizeCol !== colA ? attrSizeCol : "";
+        const cs = cleanSizeCol ? null : parseFloat(attrConstSize);
+        if (!cleanSizeCol && (cs === null || !Number.isFinite(cs) || cs <= 0)) {
+          notify("Select a Subgroup Size column or enter a positive constant size (> 0).", true);
+          return;
+        }
+        req = { kind: "PChart", defectives_col: colA, size_col: cleanSizeCol || null, const_size: cs };
+        break;
+      }
+      case "u_chart": {
+        const cleanSizeCol = attrSizeCol && attrSizeCol !== colA ? attrSizeCol : "";
+        const cs = cleanSizeCol ? null : parseFloat(attrConstSize);
+        if (!cleanSizeCol && (cs === null || !Number.isFinite(cs) || cs <= 0)) {
+          notify("Select a Sample Units column or enter a positive constant size (> 0).", true);
+          return;
+        }
+        req = { kind: "UChart", defects_col: colA, size_col: cleanSizeCol || null, const_size: cs };
+        break;
+      }
+      case "gage_rr": {
+        const tolVal = gageTol.trim() === "" ? null : parseFloat(gageTol);
+        if (tolVal !== null && (!Number.isFinite(tolVal) || tolVal <= 0)) {
+          notify("Tolerance (USL − LSL) must be a positive number or left blank.", true);
+          return;
+        }
+        req = { kind: "GageRr", part_col: colA, operator_col: colB, meas_col: grpCol, tolerance: tolVal };
+        break;
+      }
+      case "kaplan_meier": req = { kind: "KaplanMeier", time_col: colA, event_col: colB, event_val: kmEventVal, grp_col: grpCol || null, alpha }; break;
+      case "cox_ph": {
+        const cleanX = selCols.filter((c) => c !== colA && c !== colB);
+        if (cleanX.length === 0) {
+          notify("Select at least 1 numeric covariate for Cox regression.", true);
+          return;
+        }
+        req = { kind: "CoxPh", time_col: colA, event_col: colB, event_val: kmEventVal, x_cols: cleanX, alpha };
+        break;
+      }
+      case "doe_factorial": {
+        const cleanF = selCols.filter((c) => c !== colA);
+        if (cleanF.length < 2 || cleanF.length > 5) {
+          notify("Select between 2 and 5 two-level factors for DoE.", true);
+          return;
+        }
+        req = { kind: "DoeFactorial", y_col: colA, factor_cols: cleanF, max_order: doeOrder === "1" ? 1 : 2, alpha };
+        break;
+      }
+      case "weibull": {
+        const evCol = colB && colB !== colA ? colB : null;
+        req = {
+          kind: "Weibull",
+          time_col: colA,
+          event_col: evCol,
+          event_val: evCol ? kmEventVal : null,
+          alpha,
+        };
+        break;
+      }
+      case "time_series": req = { kind: "TimeSeries", column: colA, ma_window: parseInt(tsMa, 10) || 5, forecast_steps: parseInt(tsFc, 10) || 5 }; break;
+      case "missing_pattern": req = { kind: "MissingPattern", columns: selCols }; break;
+      case "g_histogram": req = { kind: "Graph", graph_type: "histogram", x_col: colA, y_col: null, grp_col: null, alpha }; break;
+      case "g_boxplot": req = { kind: "Graph", graph_type: "boxplot", x_col: colA, y_col: null, grp_col: grpCol || null, alpha }; break;
+      case "g_scatter": req = { kind: "Graph", graph_type: "scatter", x_col: colA, y_col: colB, grp_col: null, alpha }; break;
+      case "g_bar": req = { kind: "Graph", graph_type: "bar", x_col: colA, y_col: colB || null, grp_col: null, alpha }; break;
+      case "g_interval": req = { kind: "Graph", graph_type: "interval_plot", x_col: colA, y_col: null, grp_col: grpCol, alpha }; break;
+      case "g_dotplot": req = { kind: "Graph", graph_type: "dotplot", x_col: colA, y_col: null, grp_col: null, alpha }; break;
+      case "g_pareto": req = { kind: "Graph", graph_type: "pareto", x_col: colA, y_col: null, grp_col: null, alpha }; break;
+      case "g_pp": req = { kind: "Graph", graph_type: "pp_plot", x_col: colA, y_col: null, grp_col: null, alpha }; break;
+      case "g_qq": req = { kind: "Graph", graph_type: "qq_plot", x_col: colA, y_col: null, grp_col: null, alpha }; break;
+      default: return;
+    }
+
+    const res = await api.runAnalysis(req);
+    onResult(res, req);
+    onClose();
+  } catch (e) {
+    notify(String(e), true);
+  }
+}

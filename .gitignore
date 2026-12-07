@@ -7,6 +7,8 @@
 # Node / Vite / Tauri
 node_modules/
 dist/
+dist-web/
+web-assets/wasm/
 src-tauri/gen/
 
 # Scratch / user data exports (never commit private datasets)

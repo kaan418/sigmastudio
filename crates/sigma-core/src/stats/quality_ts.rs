@@ -107,6 +107,7 @@ pub fn power_analysis(
         ),
         spss_syntax: format!("POWER MEANS {} /PARAMETERS SIGNIFICANCE={alpha} POWER={power_target}.", if test_type == "one_sample_t" { "ONESAMPLE" } else { "INDEPENDENT" }),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -197,6 +198,7 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
         r_code: format!("qcc::qcc(na.omit(data[[\"{col}\"]]), type = \"xbar.one\")"),
         spss_syntax: format!("SPCHART /IR={col}."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -335,6 +337,7 @@ pub fn time_series_analysis(
         r_code: format!("y <- na.omit(data[[\"{col}\"]]); t <- seq_along(y)\nfit <- lm(y ~ t); summary(fit)\npredict(fit, newdata = data.frame(t = (length(y)+1):(length(y)+{h})))"),
         spss_syntax: format!("CURVEFIT /VARIABLES={col} /MODEL=LINEAR /PREDICT."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -649,6 +652,7 @@ pub fn process_capability(
         r_code,
         spss_syntax,
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -760,6 +764,7 @@ pub fn xbar_r_control_chart(
         r_code: format!("x <- na.omit(data[[\"{col}\"]]); m <- matrix(x[1:(floor(length(x)/{subgroup_size})*{subgroup_size})], ncol = {subgroup_size}, byrow = TRUE)\nqcc::qcc(m, type = \"xbar\"); qcc::qcc(m, type = \"R\")"),
         spss_syntax: format!("* Minitab equivalent: XBARCHART '{col}' {subgroup_size}; RCHART '{col}' {subgroup_size}.\n* SPSS (requires subgroup index variable): SPCHART /XR={col} BY Subgroup."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -980,6 +985,7 @@ pub fn p_chart(
         r_code,
         spss_syntax: format!("* Minitab equivalent: PCHART '{defectives_col}' {minitab_size}."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -1120,6 +1126,7 @@ pub fn u_chart(
         r_code,
         spss_syntax: format!("* Minitab equivalent: UCHART '{defects_col}' {minitab_size}."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -1577,5 +1584,6 @@ pub fn gage_rr_crossed(
             "* Minitab equivalent: GAGE '{meas_col}' '{part_col}' '{operator_col}'; ANOVA."
         ),
         save_columns: None,
+        guards: Vec::new(),
     })
 }

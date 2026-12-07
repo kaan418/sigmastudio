@@ -1,0 +1,220 @@
+use crate::dataset::Dataset;
+use crate::stats::{mean, round2, round4, sample_var, AnalysisResult, StatTable};
+use nalgebra::{DMatrix, DVector};
+use statrs::distribution::{ContinuousCDF, ChiSquared, Normal};
+use std::collections::{BTreeSet};
+
+pub fn logistic_regression(
+    ds: &Dataset,
+    y_col: &str,
+    x_cols: &[String],
+    alpha: f64,
+) -> Result<AnalysisResult, String> {
+    if x_cols.is_empty() {
+        return Err("Select at least 1 numeric predictor (X).".into());
+    }
+    let yi = ds.col_index(y_col).ok_or_else(|| format!("Column not found: {y_col}"))?;
+    let xis: Vec<usize> = x_cols
+        .iter()
+        .map(|c| ds.col_index(c).ok_or_else(|| format!("Column not found: {c}")))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let ymeta = &ds.variables[yi];
+    let mut raw_y: Vec<String> = Vec::new();
+    let mut x_rows: Vec<Vec<f64>> = Vec::new();
+
+    for r in 0..ds.n_rows {
+        let yr = ds.columns[yi].raw_string(r);
+        if yr.is_empty() || ymeta.is_missing_code(&yr) {
+            continue;
+        }
+        let mut xrow = Vec::with_capacity(xis.len());
+        let mut ok = true;
+        for &xi in &xis {
+            let xr = ds.columns[xi].raw_string(r);
+            if xr.is_empty() || ds.variables[xi].is_missing_code(&xr) {
+                ok = false;
+                break;
+            }
+            match xr.replace(',', ".").parse::<f64>() {
+                Ok(v) if v.is_finite() => xrow.push(v),
+                _ => { ok = false; break; }
+            }
+        }
+        if ok {
+            let ylbl = ymeta.format_label(&yr).unwrap_or(&yr).to_string();
+            raw_y.push(ylbl);
+            x_rows.push(xrow);
+        }
+    }
+
+    let levels: Vec<String> = raw_y.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect();
+    if levels.len() != 2 {
+        return Err(format!("Binary Logistic Regression requires exactly 2 distinct classes in '{y_col}' (found {}).", levels.len()));
+    }
+    let pos_label = &levels[1];
+    let ys: Vec<f64> = raw_y.iter().map(|s| if s == pos_label { 1.0 } else { 0.0 }).collect();
+
+    let n = ys.len();
+    let k = x_cols.len();
+    let p = k + 1;
+    if n <= p + 2 {
+        return Err("Not enough complete observations for logistic regression.".into());
+    }
+
+    // Standardize predictors internally for numerical stability, then unscale back
+    let mut x_means = vec![0.0; k];
+    let mut x_sds = vec![1.0; k];
+    for j in 0..k {
+        let col_v: Vec<f64> = x_rows.iter().map(|r| r[j]).collect();
+        x_means[j] = mean(&col_v);
+        let sd = sample_var(&col_v).sqrt();
+        x_sds[j] = if sd > 1e-12 { sd } else { 1.0 };
+    }
+
+    let mut xm_flat = Vec::with_capacity(n * p);
+    for r in &x_rows {
+        xm_flat.push(1.0);
+        for j in 0..k {
+            xm_flat.push((r[j] - x_means[j]) / x_sds[j]);
+        }
+    }
+    let xs_mat = DMatrix::from_row_slice(n, p, &xm_flat);
+    let yv = DVector::from_column_slice(&ys);
+
+    let mut beta_s = DVector::zeros(p);
+    let p_bar = mean(&ys).clamp(1e-6, 1.0 - 1e-6);
+    beta_s[0] = (p_bar / (1.0 - p_bar)).ln();
+
+    // IRLS / Newton-Raphson
+    for _ in 0..50 {
+        let eta = &xs_mat * &beta_s;
+        let mut probs = DVector::zeros(n);
+        let mut w_diag = DVector::zeros(n);
+        for i in 0..n {
+            let pr = (1.0 / (1.0 + (-eta[i].clamp(-30.0, 30.0)).exp())).clamp(1e-9, 1.0 - 1e-9);
+            probs[i] = pr;
+            w_diag[i] = (pr * (1.0 - pr)).max(1e-9);
+        }
+        let grad = xs_mat.transpose() * (&yv - &probs);
+        let mut xtwx = DMatrix::zeros(p, p);
+        for i in 0..n {
+            let row = xs_mat.row(i);
+            xtwx += (row.transpose() * row) * w_diag[i];
+        }
+        // Small ridge safeguard
+        for d in 0..p {
+            xtwx[(d, d)] += 1e-8;
+        }
+        let step = xtwx.clone().lu().solve(&grad).ok_or_else(|| "Logistic Hessian singular.".to_string())?;
+        let norm = step.norm();
+        beta_s += &step;
+        if norm < 1e-8 {
+            break;
+        }
+    }
+
+    // Compute log-likelihoods, probabilities, accuracy, and unscaled covariance
+    let mut x_orig_flat = Vec::with_capacity(n * p);
+    for r in &x_rows {
+        x_orig_flat.push(1.0);
+        x_orig_flat.extend_from_slice(r);
+    }
+    let x_orig = DMatrix::from_row_slice(n, p, &x_orig_flat);
+    let mut beta = DVector::zeros(p);
+    let mut intercept = beta_s[0];
+    for j in 0..k {
+        let b = beta_s[j + 1] / x_sds[j];
+        beta[j + 1] = b;
+        intercept -= b * x_means[j];
+    }
+    beta[0] = intercept;
+
+    let eta = &x_orig * &beta;
+    let mut ll_model = 0.0;
+    let mut xtwx_orig = DMatrix::zeros(p, p);
+    let (mut tp, mut tn, mut fp, mut fn_) = (0usize, 0usize, 0usize, 0usize);
+    for i in 0..n {
+        let pr = (1.0 / (1.0 + (-eta[i].clamp(-30.0, 30.0)).exp())).clamp(1e-12, 1.0 - 1e-12);
+        ll_model += ys[i] * pr.ln() + (1.0 - ys[i]) * (1.0 - pr).ln();
+        let w = (pr * (1.0 - pr)).max(1e-12);
+        let row = x_orig.row(i);
+        xtwx_orig += (row.transpose() * row) * w;
+        let pred = pr >= 0.5;
+        let act = ys[i] > 0.5;
+        match (act, pred) {
+            (true, true) => tp += 1,
+            (false, false) => tn += 1,
+            (false, true) => fp += 1,
+            (true, false) => fn_ += 1,
+        }
+    }
+    let cov = xtwx_orig.try_inverse().ok_or_else(|| "Failed to invert information matrix.".to_string())?;
+    let ll_null = n as f64 * (p_bar * p_bar.ln() + (1.0 - p_bar) * (1.0 - p_bar).ln());
+    let lr_chi2 = (2.0 * (ll_model - ll_null)).max(0.0);
+    let lr_p = 1.0 - ChiSquared::new(k as f64).map_err(|e| e.to_string())?.cdf(lr_chi2);
+    let mcfadden = if ll_null.abs() > 1e-12 { 1.0 - ll_model / ll_null } else { 0.0 };
+    let acc = (tp + tn) as f64 / n as f64 * 100.0;
+
+    let z_crit = Normal::standard().inverse_cdf(1.0 - alpha / 2.0);
+    let chi1 = ChiSquared::new(1.0).map_err(|e| e.to_string())?;
+    let mut coef_rows = Vec::new();
+    for j in 0..p {
+        let name = if j == 0 { "(Intercept)".to_string() } else { x_cols[j - 1].clone() };
+        let b = beta[j];
+        let se = cov[(j, j)].max(1e-12).sqrt();
+        let wald = (b / se).powi(2);
+        let pv = 1.0 - chi1.cdf(wald);
+        let or_val = b.clamp(-20.0, 20.0).exp();
+        let or_lo = (b - z_crit * se).clamp(-20.0, 20.0).exp();
+        let or_hi = (b + z_crit * se).clamp(-20.0, 20.0).exp();
+        coef_rows.push(vec![
+            serde_json::json!(name),
+            serde_json::json!(round4(b)),
+            serde_json::json!(round4(se)),
+            serde_json::json!(round4(wald)),
+            serde_json::json!(round4(pv)),
+            serde_json::json!(round4(or_val)),
+            serde_json::json!(format!("[{or_lo:.3}, {or_hi:.3}]")),
+        ]);
+    }
+
+    let reject = lr_p < alpha;
+    Ok(AnalysisResult {
+        title: format!("Binary Logistic Regression — {y_col} (= {pos_label})"),
+        decision: format!(
+            "Omnibus LR χ²({k}) = {lr_chi2:.4}, p = {lr_p:.4}, McFadden R² = {mcfadden:.4}, Accuracy = {acc:.1}%."
+        ),
+        apa: Some(format!(
+            "Logistic regression predicting {y_col} ({pos_label}) was {}, χ²({k}) = {lr_chi2:.2}, p = {lr_p:.4}, McFadden R² = {mcfadden:.3}, correctly classifying {acc:.1}% of cases.",
+            if reject { "statistically significant" } else { "not statistically significant" }
+        )),
+        reject_h0: Some(reject),
+        decision_tone: None,
+        tables: vec![
+            StatTable {
+                caption: "Model Fit Summary".into(),
+                headers: vec!["N", "Target Class", "Log-Lik", "LR χ²", "df", "p-value", "McFadden R²", "Accuracy (%)"].into_iter().map(String::from).collect(),
+                rows: vec![vec![serde_json::json!(n), serde_json::json!(pos_label), serde_json::json!(round2(ll_model)), serde_json::json!(round4(lr_chi2)), serde_json::json!(k), serde_json::json!(round4(lr_p)), serde_json::json!(round4(mcfadden)), serde_json::json!(round2(acc))]],
+            },
+            StatTable {
+                caption: "Variables in the Equation (Odds Ratios)".into(),
+                headers: vec!["Variable", "B", "SE", "Wald χ²", "p-value", "Exp(B) [OR]", "95% OR CI"].into_iter().map(String::from).collect(),
+                rows: coef_rows,
+            },
+            StatTable {
+                caption: "Classification Table (Threshold = 0.50)".into(),
+                headers: vec!["Observed".into(), format!("Pred: {}", levels[0]), format!("Pred: {}", levels[1])],
+                rows: vec![
+                    vec![serde_json::json!(levels[0]), serde_json::json!(tn), serde_json::json!(fp)],
+                    vec![serde_json::json!(levels[1]), serde_json::json!(fn_), serde_json::json!(tp)],
+                ],
+            },
+        ],
+        charts: vec![],
+        r_code: format!("fit <- glm(factor(`{y_col}`) ~ {}, data = data, family = binomial)\nsummary(fit); exp(coef(fit))", x_cols.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" + ")),
+        spss_syntax: format!("LOGISTIC REGRESSION VARIABLES {y_col}\n  /METHOD=ENTER {} /PRINT=CI(95).", x_cols.join(" ")),
+        save_columns: None,
+        guards: Vec::new(),
+    })
+}

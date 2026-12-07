@@ -1,5 +1,5 @@
 use crate::dataset::{ColumnData, Dataset, Measure, VarType, VariableMeta};
-use crate::stats::{mean, median, sample_var};
+use crate::stats::{mean, median, quantile, sample_var};
 use std::collections::HashMap;
 
 /// Safe recursive-descent expression parser for SPSS-style Compute Variable.
@@ -614,7 +614,20 @@ pub fn remove_duplicates(ds: &mut Dataset, cols_opt: &[String]) -> Result<usize,
     let mut seen = std::collections::HashSet::new();
     let mut keep = Vec::new();
     for r in 0..ds.n_rows {
-        let key: Vec<String> = check_cols.iter().map(|&c| ds.columns[c].raw_string(r)).collect();
+        let key: Vec<String> = check_cols
+            .iter()
+            .map(|&c| {
+                let is_miss = match ds.variables[c].var_type {
+                    VarType::Numeric => ds.valid_numeric_at(c, r).is_none(),
+                    VarType::Text => ds.valid_text_at(c, r).is_none(),
+                };
+                if is_miss {
+                    String::new()
+                } else {
+                    ds.columns[c].raw_string(r)
+                }
+            })
+            .collect();
         if seen.insert(key) {
             keep.push(r);
         }
@@ -1138,4 +1151,352 @@ pub fn merge_join(
         n_rows: final_rows,
     };
     Ok((final_rows, matched_left, added_cols))
+}
+
+/// Detect and handle univariate numeric outliers using IQR fences, Z-score, or modified Z-score (MAD).
+/// Supports actions: "flag" (creates OUT_<col> 0/1 indicator), "filter_remove", "set_missing", "winsorize".
+/// Validation runs atomically across all selected columns before mutating the dataset.
+pub fn handle_outliers(
+    ds: &mut Dataset,
+    cols: &[String],
+    method: &str,
+    threshold: f64,
+    action: &str,
+) -> Result<(Vec<String>, usize, usize), String> {
+    if cols.is_empty() {
+        return Err("Select at least 1 numeric variable for outlier handling.".into());
+    }
+    if !threshold.is_finite() || threshold <= 0.0 {
+        return Err("Outlier threshold must be a finite positive number (> 0).".into());
+    }
+    if !matches!(method, "iqr" | "zscore" | "mad") {
+        return Err(format!("Unsupported outlier method: {method}. Expected iqr, zscore, or mad."));
+    }
+    if !matches!(action, "flag" | "filter_remove" | "set_missing" | "winsorize") {
+        return Err(format!(
+            "Unsupported outlier action: {action}. Expected flag, filter_remove, set_missing, or winsorize."
+        ));
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut targets: Vec<(usize, String, f64, f64)> = Vec::with_capacity(cols.len());
+    for col in cols {
+        let ci = ds
+            .col_index(col)
+            .ok_or_else(|| format!("Column not found: {col}"))?;
+        if !seen.insert(ci) {
+            continue;
+        }
+        if ds.variables[ci].var_type != VarType::Numeric {
+            return Err(format!("Outlier detection requires Numeric variable: '{col}'."));
+        }
+        let mut vals = Vec::new();
+        for r in 0..ds.n_rows {
+            if let Some(v) = ds.valid_numeric_at(ci, r) {
+                vals.push(v);
+            }
+        }
+        if vals.len() < 4 {
+            return Err(format!(
+                "'{col}' requires at least 4 valid numeric values for outlier detection."
+            ));
+        }
+
+        let (lo, hi) = match method {
+            "iqr" => {
+                vals.sort_by(|a, b| a.total_cmp(b));
+                let q1 = quantile(&vals, 0.25);
+                let q3 = quantile(&vals, 0.75);
+                let iqr = q3 - q1;
+                if iqr <= 1e-15 {
+                    return Err(format!("Cannot compute IQR outliers for '{col}': IQR is zero."));
+                }
+                (q1 - threshold * iqr, q3 + threshold * iqr)
+            }
+            "zscore" => {
+                let m = mean(&vals);
+                let sd = sample_var(&vals).sqrt();
+                if !sd.is_finite() || sd <= 1e-15 {
+                    return Err(format!(
+                        "Cannot compute Z-score outliers for '{col}': standard deviation is zero."
+                    ));
+                }
+                (m - threshold * sd, m + threshold * sd)
+            }
+            "mad" => {
+                let med = median(&vals);
+                let abs_devs: Vec<f64> = vals.iter().map(|&x| (x - med).abs()).collect();
+                let mad = median(&abs_devs);
+                if mad <= 1e-15 {
+                    return Err(format!("Cannot compute MAD outliers for '{col}': MAD is zero."));
+                }
+                let scale = mad / 0.674_489_750_196_081_7;
+                (med - threshold * scale, med + threshold * scale)
+            }
+            other => return Err(format!("Unsupported outlier method: {other}")),
+        };
+        targets.push((ci, ds.variables[ci].name.clone(), lo, hi));
+    }
+
+    let n = ds.n_rows;
+    let mut row_has_outlier = vec![false; n];
+    let mut per_col_flags: Vec<Vec<Option<bool>>> = Vec::with_capacity(targets.len());
+    let mut outlier_cells = 0usize;
+
+    for &(ci, _, lo, hi) in &targets {
+        let mut flags = Vec::with_capacity(n);
+        for (r, row_flag) in row_has_outlier.iter_mut().enumerate() {
+            match ds.valid_numeric_at(ci, r) {
+                Some(v) => {
+                    let is_out = v < lo || v > hi;
+                    if is_out {
+                        outlier_cells += 1;
+                        *row_flag = true;
+                    }
+                    flags.push(Some(is_out));
+                }
+                None => flags.push(None),
+            }
+        }
+        per_col_flags.push(flags);
+    }
+
+    let rows_affected = row_has_outlier.iter().filter(|&&b| b).count();
+
+    match action {
+        "flag" => {
+            let mut used_names: std::collections::HashSet<String> =
+                ds.variables.iter().map(|v| v.name.clone()).collect();
+            let mut created = Vec::with_capacity(targets.len());
+            for (pos, (_, name, _, _)) in targets.iter().enumerate() {
+                let out_name = unique_merged_name(&used_names, &format!("OUT_{name}"));
+                used_names.insert(out_name.clone());
+                let vals: Vec<Option<f64>> = per_col_flags[pos]
+                    .iter()
+                    .map(|opt| opt.map(|is_out| if is_out { 1.0 } else { 0.0 }))
+                    .collect();
+                let mut meta = VariableMeta::numeric(&out_name);
+                meta.decimals = 0;
+                meta.measure = Measure::Nominal;
+                meta.label = format!("Outlier flag for {name} ({method}, k={threshold})");
+                meta.value_labels.insert("0".into(), "Normal".into());
+                meta.value_labels.insert("1".into(), "Outlier".into());
+                ds.variables.push(meta);
+                ds.columns.push(ColumnData::Numeric(vals));
+                created.push(out_name);
+            }
+            Ok((created, outlier_cells, rows_affected))
+        }
+        "filter_remove" => {
+            let keep: Vec<usize> = (0..n).filter(|&r| !row_has_outlier[r]).collect();
+            *ds = ds.subset_by_indices(&keep);
+            let names = targets.into_iter().map(|(_, name, _, _)| name).collect();
+            Ok((names, outlier_cells, rows_affected))
+        }
+        "set_missing" => {
+            for (pos, &(ci, _, _, _)) in targets.iter().enumerate() {
+                if let ColumnData::Numeric(vec) = &mut ds.columns[ci] {
+                    for (r, &fl) in per_col_flags[pos].iter().enumerate() {
+                        if fl == Some(true) {
+                            vec[r] = None;
+                        }
+                    }
+                }
+            }
+            let names = targets.into_iter().map(|(_, name, _, _)| name).collect();
+            Ok((names, outlier_cells, rows_affected))
+        }
+        "winsorize" => {
+            for (pos, &(ci, _, lo, hi)) in targets.iter().enumerate() {
+                if let ColumnData::Numeric(vec) = &mut ds.columns[ci] {
+                    for (r, &fl) in per_col_flags[pos].iter().enumerate() {
+                        if fl == Some(true) {
+                            if let Some(v) = vec[r] {
+                                vec[r] = Some(v.clamp(lo, hi));
+                            }
+                        }
+                    }
+                }
+            }
+            let names = targets.into_iter().map(|(_, name, _, _)| name).collect();
+            Ok((names, outlier_cells, rows_affected))
+        }
+        other => Err(format!("Unsupported outlier action: {other}")),
+    }
+}
+
+fn collapse_whitespace_runs(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_space = false;
+    for ch in s.chars() {
+        if ch.is_whitespace() {
+            if !in_space {
+                out.push(' ');
+                in_space = true;
+            }
+        } else {
+            in_space = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn to_title_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut at_word_start = true;
+    for ch in s.chars() {
+        if ch.is_whitespace() {
+            out.push(ch);
+            at_word_start = true;
+        } else if at_word_start {
+            for uc in ch.to_uppercase() {
+                out.push(uc);
+            }
+            at_word_start = false;
+        } else {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    out
+}
+
+/// Clean text columns in-place (trim whitespace, collapse internal whitespace runs, normalize case).
+/// Skips system missing cells and user-defined missing codes; validates all columns atomically first.
+pub fn clean_text_columns(
+    ds: &mut Dataset,
+    cols: &[String],
+    trim: bool,
+    collapse_spaces: bool,
+    case_mode: &str,
+) -> Result<usize, String> {
+    if cols.is_empty() {
+        return Err("Select at least 1 Text variable to clean.".into());
+    }
+    if !matches!(case_mode, "none" | "lower" | "upper" | "title") {
+        return Err(format!(
+            "Unsupported case normalization: {case_mode}. Expected none, lower, upper, or title."
+        ));
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut col_indices = Vec::with_capacity(cols.len());
+    for c in cols {
+        let ci = ds
+            .col_index(c)
+            .ok_or_else(|| format!("Column not found: {c}"))?;
+        if ds.variables[ci].var_type != VarType::Text {
+            return Err(format!("Text cleaning requires a Text column: '{c}' is Numeric."));
+        }
+        if seen.insert(ci) {
+            col_indices.push(ci);
+        }
+    }
+
+    let mut modified_cells = 0usize;
+    for ci in col_indices {
+        let missing_codes = ds.variables[ci].missing_codes.clone();
+        if let ColumnData::Text(vec) = &mut ds.columns[ci] {
+            for cell in vec.iter_mut() {
+                let Some(orig) = cell.as_ref() else {
+                    continue;
+                };
+                if missing_codes.iter().any(|m| m == orig) {
+                    continue;
+                }
+                let mut next = orig.clone();
+                if trim {
+                    next = next.trim().to_string();
+                }
+                if collapse_spaces {
+                    next = collapse_whitespace_runs(&next);
+                    if trim {
+                        next = next.trim().to_string();
+                    }
+                }
+                next = match case_mode {
+                    "lower" => next.to_lowercase(),
+                    "upper" => next.to_uppercase(),
+                    "title" => to_title_case(&next),
+                    _ => next,
+                };
+                if next != *orig {
+                    modified_cells += 1;
+                    *cell = if next.is_empty() { None } else { Some(next) };
+                }
+            }
+        }
+    }
+    Ok(modified_cells)
+}
+
+/// Split a column by delimiter into `max_parts` new Text columns (`<col>_Part1..PartK`).
+/// Missing values remain missing across all output parts.
+pub fn split_text_column(
+    ds: &mut Dataset,
+    col_name: &str,
+    delimiter: &str,
+    max_parts: usize,
+    trim_parts: bool,
+) -> Result<(Vec<String>, usize), String> {
+    if delimiter.is_empty() {
+        return Err("Delimiter cannot be empty.".into());
+    }
+    if !(2..=20).contains(&max_parts) {
+        return Err("Maximum split parts must be between 2 and 20.".into());
+    }
+    let ci = ds
+        .col_index(col_name)
+        .ok_or_else(|| format!("Column not found: {col_name}"))?;
+
+    let n = ds.n_rows;
+    let mut part_cols: Vec<Vec<Option<String>>> = vec![Vec::with_capacity(n); max_parts];
+    let mut rows_split = 0usize;
+
+    for r in 0..n {
+        let is_miss = match ds.variables[ci].var_type {
+            VarType::Numeric => ds.valid_numeric_at(ci, r).is_none(),
+            VarType::Text => ds.valid_text_at(ci, r).is_none(),
+        };
+        if is_miss {
+            for col_vec in &mut part_cols {
+                col_vec.push(None);
+            }
+            continue;
+        }
+        let raw = ds.columns[ci].raw_string(r);
+        let pieces: Vec<&str> = raw.splitn(max_parts, delimiter).collect();
+        if pieces.len() >= 2 {
+            rows_split += 1;
+        }
+        for (p_idx, col_vec) in part_cols.iter_mut().enumerate() {
+            if let Some(&piece) = pieces.get(p_idx) {
+                let val = if trim_parts { piece.trim() } else { piece };
+                col_vec.push(if val.is_empty() {
+                    None
+                } else {
+                    Some(val.to_string())
+                });
+            } else {
+                col_vec.push(None);
+            }
+        }
+    }
+
+    let mut used_names: std::collections::HashSet<String> =
+        ds.variables.iter().map(|v| v.name.clone()).collect();
+    let mut created_names = Vec::with_capacity(max_parts);
+    for (i, data) in part_cols.into_iter().enumerate() {
+        let cname = unique_merged_name(&used_names, &format!("{col_name}_Part{}", i + 1));
+        used_names.insert(cname.clone());
+        let mut meta = VariableMeta::text(&cname);
+        meta.label = format!("Part {} of {col_name} (split by '{delimiter}')", i + 1);
+        ds.variables.push(meta);
+        ds.columns.push(ColumnData::Text(data));
+        created_names.push(cname);
+    }
+
+    Ok((created_names, rows_split))
 }

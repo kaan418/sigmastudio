@@ -58,10 +58,34 @@ export interface StatTable {
   rows: (string | number | null)[][];
 }
 
+export type PlotThemeId = "default" | "apa_grayscale" | "nature" | "colorblind" | "minimal_dark";
+
+export interface PlotStyle {
+  title?: string;
+  subtitle?: string;
+  xLabel?: string;
+  yLabel?: string;
+  theme?: PlotThemeId;
+  fontSize?: number;
+  fontFamily?: "sans" | "serif" | "mono";
+  showGrid?: boolean;
+  showLegend?: boolean;
+  aspect?: "wide" | "standard" | "square";
+}
+
 export interface ChartSpec {
   title: string;
   chart_type: string;
   payload: Record<string, unknown>;
+  style?: PlotStyle;
+}
+
+export interface AssumptionGuard {
+  severity: "warning" | "info";
+  assumption: string;
+  message: string;
+  action_label?: string | null;
+  action_request?: Record<string, unknown> | null;
 }
 
 export interface AnalysisResult {
@@ -75,6 +99,7 @@ export interface AnalysisResult {
   r_code: string;
   spss_syntax: string;
   save_columns?: [string, (number | null)[]][] | null;
+  guards?: AssumptionGuard[];
 }
 
 export interface OutputItem {
@@ -89,6 +114,83 @@ export interface TransformResponse {
   meta: DatasetMetaDto;
 }
 
+export type RecipeStep =
+  | {
+      step_type: "Transform";
+      label: string;
+      request: Record<string, unknown>;
+    }
+  | {
+      step_type: "SetFilter";
+      col_name: string;
+      operator: string;
+      value: string;
+    }
+  | {
+      step_type: "ClearFilter";
+    }
+  | {
+      step_type: "SetSplit";
+      col_name: string | null;
+    }
+  | {
+      step_type: "Analysis";
+      label: string;
+      request: Record<string, unknown>;
+      chart_styles?: (PlotStyle | null)[];
+    };
+
+export interface SigmaRecipe {
+  format: string;
+  version: string;
+  name: string;
+  description: string;
+  created_at: string;
+  steps: RecipeStep[];
+}
+
+export interface RecipeCompatibility {
+  required_columns: string[];
+  matched_columns: string[];
+  missing_columns: string[];
+  suggested_map: Record<string, string>;
+  available_columns: string[];
+  transform_count: number;
+  view_step_count: number;
+  analysis_count: number;
+}
+
+export interface RecipeStepReport {
+  step_index: number;
+  kind: string;
+  label: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface RecipeOutputEntry {
+  step_index: number;
+  label: string;
+  request: Record<string, unknown>;
+  result: AnalysisResult;
+  chart_styles?: (PlotStyle | null)[];
+}
+
+export interface RecipeRunResult {
+  recipe_name: string;
+  total_steps: number;
+  succeeded_steps: number;
+  failed_steps: number;
+  aborted: boolean;
+  step_reports: RecipeStepReport[];
+  outputs: RecipeOutputEntry[];
+}
+
+export interface ApplyRecipeDto {
+  meta: DatasetMetaDto;
+  report: RecipeRunResult;
+}
+
 export type DialogKind =
   | null
   | "descriptives"
@@ -97,6 +199,7 @@ export type DialogKind =
   | "graphical_summary"
   | "ratio"
   | "means"
+  | "missing_pattern"
   | "one_sample_t"
   | "two_sample_t"
   | "paired_t"
@@ -104,6 +207,11 @@ export type DialogKind =
   | "two_way_anova"
   | "repeated_anova"
   | "ancova"
+  | "manova"
+  | "mixed_model"
+  | "cox_ph"
+  | "doe_factorial"
+  | "weibull"
   | "one_proportion"
   | "two_proportions"
   | "one_variance"
@@ -154,6 +262,9 @@ export type DialogKind =
   | "t_impute"
   | "t_find_replace"
   | "t_remove_dups"
+  | "t_outliers"
+  | "t_clean_text"
+  | "t_split_col"
   | "t_rank"
   | "t_ln"
   | "t_sqrt"

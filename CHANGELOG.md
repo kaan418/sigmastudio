@@ -3,6 +3,31 @@
 All notable changes to **SigmaStudio** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-07
+
+Major statistical, visualization, workflow automation, and browser-demo release — adding Data Wrangling, Deterministic Assumption Guard, Plot Studio, `.sigmarecipe` pipelines, a 100% client-side WASM web demo, MANOVA, Linear Mixed Models (HLM), Cox Proportional Hazards, $2^k$ Factorial DoE, Weibull Reliability MLE, and a Mini-Syntax Runner in pure Rust (`sigma-core`).
+
+### Added
+- **Data Wrangling Suite:**
+  - **Missing Value Pattern Analysis (`missing_value_pattern`):** Case/variable completeness summary, top missingness patterns, and an interactive Missing Matrix heatmap.
+  - **Outlier Detection & Handling (`handle_outliers`):** IQR ($1.5\times\text{IQR}$ / $3\times$), Z-Score, and Modified Z-Score (MAD) detection with **Flag**, **Winsorize**, **Set Missing**, and **Filter** actions plus value labels.
+  - **Text & Deduplication Utilities:** **Clean Text Columns** (trim, collapse whitespace, case normalization with missing-code preservation), **Split Text Column** (delimiter split with max-parts & collision-safe naming), and **Remove Duplicate Rows** (full or subset key).
+- **Deterministic Assumption Guard (`stats/guards.rs` + `AssumptionGuardBanner`):** Automatic non-AI diagnostic checks across parametric, correlation, regression, chi-square, and ANCOVA outputs (normality, variance/sphericity, VIF multicollinearity, expected cell counts, homogeneity of slopes) with **1-click nonparametric or robust fallback actions**.
+- **Plot Studio & Publication Exports (`PlotStudioModal`):** Live chart theme editor (*Default*, *APA Grayscale*, *Nature / NPG*, *Colorblind-Safe*, *Minimal Dark*), custom titles/subtitles/axis labels, font & aspect-ratio presets, plus **300 DPI PNG** and script-sanitized **Vector SVG** export.
+- **Reproducible Analysis Recipes (`.sigmarecipe`, `pipeline.rs`, `recipe.rs`, `RecipeModal`):** Export dataset-agnostic workflows (transforms, filters, splits, analyses, and chart styles) and apply them to new datasets with automatic column normalization/mapping, derived-column tracking, and atomic rollback on transform errors.
+- **100% Client-Side WASM Browser Demo (`crates/sigma-wasm`, `build:web`, `.github/workflows/pages.yml`):** Full statistical core compiled to WebAssembly (`wasm32-unknown-unknown`) for zero-backend GitHub Pages demos alongside updated `docs/demo.gif` and UI screenshots.
+- **Advanced SPSS & Minitab Models:**
+  - **One-Way MANOVA:** Pillai's Trace, Wilks' Lambda, Hotelling–Lawley Trace, and Roy's Largest Root with exact/approximated $F$-tests.
+  - **Linear Mixed Models / HLM:** Random-intercept models via REML and ML estimation with Intraclass Correlation Coefficient (ICC).
+  - **Cox Proportional Hazards Regression:** Breslow tie handling, Hazard Ratios, 95% CIs, Wald/LR tests, and interactive **Forest Plot**.
+  - **$2^k$ Factorial Design of Experiments (`doe.rs`):** Replicated OLS effects/ANOVA and unreplicated **Lenth PSE** with standardized-effects **Pareto Chart** (`doe_pareto`).
+  - **2-Parameter Weibull Reliability Analysis (`weibull.rs`):** Exact MLE with right censoring, shape ($\beta$), scale ($\eta$), MTTF, and $B_1$–$B_{95}$ reliability percentiles.
+  - **Mini-Syntax / Script Runner (`syntax.rs` + `SyntaxModal`):** Batch SPSS/Minitab-style command execution with parse validation and atomic dataset rollback on error.
+- **Command Palette & Verification:** Expanded searchable Command Palette (`Ctrl+K`) to **77 commands** and expanded the automated Rust verification suite to **105 workspace tests** (`99` `sigma-core` + `6` `sigma-wasm`).
+
+### Changed
+- **Internal Architecture Refactor:** Split `crates/sigma-core/src/stats/advanced.rs` into 6 focused modules under `crates/sigma-core/src/stats/advanced/` and split `src/components/AnalysisDialogs.tsx` into 8 modular dialog files under `src/components/dialogs/`.
+
 ## [0.2.0] - 2026-12-04
 
 Full quality engineering, ANCOVA, repeated-measures, survival analysis, external file merging, rich PNG-embedded reporting, small-sample exact permutation tests, and signed opt-in in-app updates — built in 100% pure Rust (`sigma-core`) with zero `.unwrap()`/`.expect()` calls.

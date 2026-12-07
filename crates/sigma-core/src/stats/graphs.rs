@@ -51,6 +51,7 @@ pub fn standalone_graph(
                 r_code: format!("hist(data[[\"{x_col}\"]], prob = TRUE, main = \"{x_col}\")"),
                 spss_syntax: format!("GRAPH /HISTOGRAM(NORMAL)={x_col}."),
                 save_columns: None,
+                guards: Vec::new(),
             })
         }
         "boxplot" => {
@@ -101,6 +102,7 @@ pub fn standalone_graph(
                 r_code: format!("boxplot(data[[\"{x_col}\"]])"),
                 spss_syntax: format!("EXAMINE VARIABLES={x_col} /PLOT=BOXPLOT."),
                 save_columns: None,
+                guards: Vec::new(),
             })
         }
         "scatter" => {
@@ -143,6 +145,7 @@ pub fn standalone_graph(
                 r_code: format!("plot(data[[\"{x_col}\"]], data[[\"{yc}\"]]); abline(lm(data[[\"{yc}\"]] ~ data[[\"{x_col}\"]]), col=\"red\")"),
                 spss_syntax: format!("GRAPH /SCATTERPLOT(BIVAR)={x_col} WITH {yc}."),
                 save_columns: None,
+                guards: Vec::new(),
             })
         }
         "bar" => {
@@ -168,6 +171,7 @@ pub fn standalone_graph(
                     r_code: format!("barplot(tapply(data[[\"{yc}\"]], data[[\"{x_col}\"]], mean, na.rm=TRUE))"),
                     spss_syntax: format!("GRAPH /BAR(SIMPLE)=MEAN({yc}) BY {x_col}."),
                     save_columns: None,
+                    guards: Vec::new(),
                 });
             }
             let vals = ds.labeled_values(x_col)?;
@@ -189,6 +193,7 @@ pub fn standalone_graph(
                 r_code: format!("barplot(table(data[[\"{x_col}\"]]))"),
                 spss_syntax: format!("GRAPH /BAR(SIMPLE)=COUNT BY {x_col}."),
                 save_columns: None,
+                guards: Vec::new(),
             })
         }
         "interval_plot" => {
@@ -243,6 +248,7 @@ pub fn standalone_graph(
                 r_code: format!("# {pct}% CI Interval plot for {x_col} by {gc}"),
                 spss_syntax: format!("GRAPH /ERRORBAR(CI {pct})={x_col} BY {gc}."),
                 save_columns: None,
+                guards: Vec::new(),
             })
         }
         "dotplot" => {
@@ -272,6 +278,7 @@ pub fn standalone_graph(
                 r_code: format!("stripchart(data[[\"{x_col}\"]], method = \"stack\", pch = 19)"),
                 spss_syntax: format!("GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES={x_col}."),
                 save_columns: None,
+                guards: Vec::new(),
             })
         }
         "pareto" => {
@@ -315,6 +322,7 @@ pub fn standalone_graph(
                 r_code: format!("qcc::pareto.chart(table(data[[\"{x_col}\"]]))"),
                 spss_syntax: format!("GRAPH /PARETO={x_col}."),
                 save_columns: None,
+                guards: Vec::new(),
             })
         }
         "pp_plot" => {
@@ -340,6 +348,7 @@ pub fn standalone_graph(
                 r_code: format!("# Normal P-P Plot for {x_col}"),
                 spss_syntax: format!("PPLOT /VARIABLES={x_col} /TYPE=P-P /DIST=NORMAL."),
                 save_columns: None,
+                guards: Vec::new(),
             })
         }
         "qq_plot" => {
@@ -364,6 +373,7 @@ pub fn standalone_graph(
                 r_code: format!("qqnorm(data[[\"{x_col}\"]]); qqline(data[[\"{x_col}\"]], col = \"red\")"),
                 spss_syntax: format!("PPLOT /VARIABLES={x_col} /TYPE=Q-Q /DIST=NORMAL."),
                 save_columns: None,
+                guards: Vec::new(),
             })
         }
         other => Err(format!("Unsupported graph type: {other}")),

@@ -170,6 +170,7 @@ pub fn mann_whitney_test(
         r_code: format!("wilcox.test(`{val_col}` ~ `{grp_col}`, data = data, exact = {})", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
         spss_syntax: format!("NPAR TESTS /M-W= {val_col} BY {grp_col}('{g1}' '{g2}')."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -234,6 +235,7 @@ pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result
         r_code: format!("wilcox.test(data[[\"{col1}\"]], data[[\"{col2}\"]], paired = TRUE, exact = {})", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
         spss_syntax: format!("NPAR TESTS /WILCOXON={col1} WITH {col2} (PAIRED)."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -332,6 +334,7 @@ pub fn kruskal_wallis_test(
         r_code: format!("kruskal.test(`{val_col}` ~ as.factor(`{grp_col}`), data = data)"),
         spss_syntax: format!("NPAR TESTS /K-W={val_col} BY {grp_col}(1 {k})."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -390,6 +393,7 @@ pub fn friedman_test(ds: &Dataset, cols: &[String], alpha: f64) -> Result<Analys
         r_code: format!("friedman.test(as.matrix(na.omit(data[, c({})])))", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         spss_syntax: format!("NPAR TESTS /FRIEDMAN={}.", cols.join(" ")),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -452,6 +456,7 @@ pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<
         r_code: format!("mcnemar.test(table(data[[\"{col1}\"]], data[[\"{col2}\"]]))"),
         spss_syntax: format!("NPAR TESTS /MCNEMAR={col1} WITH {col2} (PAIRED)."),
         save_columns: None,
+        guards: Vec::new(),
     })
 }
 
@@ -626,5 +631,6 @@ pub fn probability_calc(
         r_code: format!("# {dist_name} distribution ({mode}, value = {value})"),
         spss_syntax: String::new(),
         save_columns: None,
+        guards: Vec::new(),
     })
 }

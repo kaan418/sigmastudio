@@ -13,7 +13,9 @@ import {
   FolderOpen,
   Info,
   Lightbulb,
+  ListChecks,
   Moon,
+  Palette,
   Printer,
   Redo2,
   RotateCw,
@@ -23,25 +25,33 @@ import {
   Sun,
   Table2,
   Tag,
+  Terminal,
   Trash2,
   Undo2,
   Upload,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, isWebDemo, openBrowserFileObject } from "./api";
+import { isTauriRuntime } from "./runtime";
 import { AnalysisDialogModal, CommandPalette } from "./components/AnalysisDialogs";
-import { EChartBox } from "./components/EChartBox";
+import { EChartBox, PLOT_THEMES } from "./components/EChartBox";
+import { PlotStudioModal } from "./components/PlotStudioModal";
+import { RecipeModal } from "./components/RecipeModal";
 import { SigmaLogo } from "./components/SigmaLogo";
-import { AssumptionBadges, ColumnPeekBar, WhichTestWizard } from "./components/StudyTools";
+import { SyntaxModal } from "./components/SyntaxModal";
+import { AssumptionBadges, AssumptionGuardBanner, ColumnPeekBar, WhichTestWizard } from "./components/StudyTools";
 import { UpdaterModal } from "./components/UpdaterModal";
 import type {
   AnalysisResult,
+  ApplyRecipeDto,
   ColumnPeek,
   DatasetMetaDto,
   DialogKind,
   GridSlice,
   Measure,
   OutputItem,
+  PlotStyle,
+  SigmaRecipe,
   VarType,
   VariableMeta,
 } from "./types";
@@ -62,6 +72,10 @@ export default function App() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [updaterOpen, setUpdaterOpen] = useState(false);
+  const [recipeOpen, setRecipeOpen] = useState(false);
+  const [syntaxOpen, setSyntaxOpen] = useState(false);
+  const [droppedRecipe, setDroppedRecipe] = useState<SigmaRecipe | null>(null);
+  const [plotStudioTarget, setPlotStudioTarget] = useState<{ outputId: string; chartIdx: number } | null>(null);
   const [addVarModal, setAddVarModal] = useState<{ isText: boolean; name: string } | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
@@ -134,45 +148,95 @@ export default function App() {
     document.body.classList.toggle("dark", dark);
   }, [dark]);
 
-  // Native Tauri window file Drag & Drop (.sav, .xlsx, .csv, .sigmastudio)
+  // Native Tauri window file Drag & Drop or Browser HTML5 Drag & Drop
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    getCurrentWebview()
-      .onDragDropEvent(async (event) => {
-        if (event.payload.type === "enter" || event.payload.type === "over") {
-          setIsDraggingFile(true);
-        } else if (event.payload.type === "leave") {
-          setIsDraggingFile(false);
-        } else if (event.payload.type === "drop") {
-          setIsDraggingFile(false);
-          const first = event.payload.paths?.[0];
-          if (first) {
-            try {
-              const lower = first.toLowerCase();
-              if (lower.endsWith(".sigma") || lower.endsWith(".sigmastudio")) {
-                const proj = await api.openSigmaProjectPath(first);
-                setOutputs(proj.outputs ?? []);
-                setPeek(null);
-                await refreshData(showLabels, false);
-                notify(`Loaded project ${first.split(/[\\/]/).pop()} (${proj.outputs?.length ?? 0} analyses)`);
-              } else {
-                await api.openDataFilePath(first);
-                setPeek(null);
-                await refreshData(showLabels, false);
-                notify(`Loaded ${first.split(/[\\/]/).pop()}`);
+    if (isTauriRuntime()) {
+      let unlisten: (() => void) | null = null;
+      getCurrentWebview()
+        .onDragDropEvent(async (event) => {
+          if (event.payload.type === "enter" || event.payload.type === "over") {
+            setIsDraggingFile(true);
+          } else if (event.payload.type === "leave") {
+            setIsDraggingFile(false);
+          } else if (event.payload.type === "drop") {
+            setIsDraggingFile(false);
+            const first = event.payload.paths?.[0];
+            if (first) {
+              try {
+                const lower = first.toLowerCase();
+                if (lower.endsWith(".sigmarecipe")) {
+                  const loadedRecipe = await api.loadRecipePath(first);
+                  setDroppedRecipe(loadedRecipe);
+                  setRecipeOpen(true);
+                  notify(`Loaded recipe "${loadedRecipe.name}" (${loadedRecipe.steps.length} steps)`);
+                } else if (lower.endsWith(".sigma") || lower.endsWith(".sigmastudio")) {
+                  const proj = await api.openSigmaProjectPath(first);
+                  setOutputs(proj.outputs ?? []);
+                  setPeek(null);
+                  await refreshData(showLabels, false);
+                  notify(`Loaded project ${first.split(/[\\/]/).pop()} (${proj.outputs?.length ?? 0} analyses)`);
+                } else {
+                  await api.openDataFilePath(first);
+                  setPeek(null);
+                  await refreshData(showLabels, false);
+                  notify(`Loaded ${first.split(/[\\/]/).pop()}`);
+                }
+              } catch (err) {
+                notify(String(err), true);
               }
-            } catch (err) {
-              notify(String(err), true);
             }
           }
+        })
+        .then((fn) => {
+          unlisten = fn;
+        })
+        .catch(() => {});
+      return () => {
+        if (unlisten) unlisten();
+      };
+    }
+
+    const onDragOver = (e: DragEvent) => {
+      e.preventDefault();
+      setIsDraggingFile(true);
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (e.relatedTarget === null) {
+        setIsDraggingFile(false);
+      }
+    };
+    const onDrop = async (e: DragEvent) => {
+      e.preventDefault();
+      setIsDraggingFile(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      try {
+        const opened = await openBrowserFileObject(file);
+        if (opened.kind === "recipe") {
+          setDroppedRecipe(opened.recipe);
+          setRecipeOpen(true);
+          notify(`Loaded recipe "${opened.recipe.name}" (${opened.recipe.steps.length} steps)`);
+        } else if (opened.kind === "project") {
+          setOutputs(opened.project.outputs ?? []);
+          setPeek(null);
+          await refreshData(showLabels, false);
+          notify(`Loaded project ${file.name} (${opened.project.outputs?.length ?? 0} analyses)`);
+        } else {
+          setPeek(null);
+          await refreshData(showLabels, false);
+          notify(`Loaded ${file.name}`);
         }
-      })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(() => {});
+      } catch (err) {
+        notify(String(err), true);
+      }
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
     return () => {
-      if (unlisten) unlisten();
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
     };
   }, [refreshData, showLabels, notify]);
 
@@ -246,20 +310,23 @@ export default function App() {
         if (openMenu) { setOpenMenu(null); return; }
         if (paletteOpen) { setPaletteOpen(false); return; }
         if (wizardOpen) { setWizardOpen(false); return; }
+        if (plotStudioTarget) { setPlotStudioTarget(null); return; }
+        if (recipeOpen) { setRecipeOpen(false); setDroppedRecipe(null); return; }
+        if (syntaxOpen) { setSyntaxOpen(false); return; }
         if (aboutOpen) { setAboutOpen(false); return; }
         if (addVarModal) { setAddVarModal(null); return; }
         if (dialog) { setDialog(null); return; }
       }
       if (updaterOpen) return;
       if (mod && keyLower === "k") {
-        if (dialog || wizardOpen || aboutOpen || addVarModal) return;
+        if (dialog || wizardOpen || plotStudioTarget || recipeOpen || syntaxOpen || aboutOpen || addVarModal) return;
         e.preventDefault();
         setOpenMenu(null);
         setPaletteOpen((p) => !p);
         return;
       }
       if (mod && keyLower === "h") {
-        if (paletteOpen || wizardOpen || aboutOpen || addVarModal) return;
+        if (paletteOpen || wizardOpen || plotStudioTarget || recipeOpen || syntaxOpen || aboutOpen || addVarModal) return;
         e.preventDefault();
         setOpenMenu(null);
         setDialog("t_find_replace");
@@ -268,7 +335,7 @@ export default function App() {
 
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       const inInput = tag === "input" || tag === "textarea" || tag === "select";
-      if (inInput || dialog || paletteOpen || wizardOpen || aboutOpen || updaterOpen || addVarModal) return;
+      if (inInput || dialog || paletteOpen || wizardOpen || plotStudioTarget || recipeOpen || syntaxOpen || aboutOpen || updaterOpen || addVarModal) return;
 
       // Global Undo / Redo
       if (mod && keyLower === "z" && !e.shiftKey) {
@@ -341,12 +408,12 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, openMenu, dialog, paletteOpen, wizardOpen, aboutOpen, updaterOpen, addVarModal, editing, selectedCell, getRowAt, meta, refreshData, notify, safeRun, rowVirtualizer]);
+  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, addVarModal, editing, selectedCell, getRowAt, meta, refreshData, notify, safeRun, rowVirtualizer]);
 
   // Multi-cell Ctrl+V paste in Data View / Split View
   useEffect(() => {
     const onPaste = async (e: ClipboardEvent) => {
-      if ((view !== "data" && view !== "split") || dialog || paletteOpen || wizardOpen || aboutOpen || updaterOpen || addVarModal || editing) return;
+      if ((view !== "data" && view !== "split") || dialog || paletteOpen || wizardOpen || plotStudioTarget || recipeOpen || syntaxOpen || aboutOpen || updaterOpen || addVarModal || editing) return;
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
       const text = e.clipboardData?.getData("text/plain");
@@ -360,7 +427,7 @@ export default function App() {
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [view, dialog, paletteOpen, wizardOpen, aboutOpen, updaterOpen, addVarModal, editing, selectedCell, refreshData, notify, safeRun]);
+  }, [view, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, addVarModal, editing, selectedCell, refreshData, notify, safeRun]);
 
   const allVars = meta?.variables ?? [];
   const openDialog = (kind: DialogKind) => {
@@ -636,8 +703,8 @@ export default function App() {
             <div style={{ display: "flex", justifyContent: "center" }}><SigmaLogo size={42} /></div>
             <h3>Ready to Analyze</h3>
             <p>
-              Run any statistical test from <strong>Analyze</strong>, press <strong>Ctrl+K</strong> to search 68 commands,
-              or drop a <strong>.sav / .xlsx / .csv</strong> file anywhere onto this window.
+              Run any statistical test from <strong>Analyze</strong>, press <strong>Ctrl+K</strong> to search 77 commands,
+              or drop a {isWebDemo ? <strong>.sav / .csv / .sigma / .sigmarecipe</strong> : <strong>.sav / .xlsx / .csv</strong>} file anywhere onto this window.
             </p>
             <div className="welcome-chips">
               <button className="tb-btn primary" onClick={() => setWizardOpen(true)}><Compass size={13} /> Which Test Should I Use?</button>
@@ -688,7 +755,18 @@ export default function App() {
                 <strong>Interpretation:</strong> {item.result.decision}
               </div>
 
-              {showHints && (
+              <AssumptionGuardBanner
+                guards={item.result.guards}
+                onRunRequest={(req, label) => {
+                  safeRun(async () => {
+                    const res = await api.runAnalysis(req);
+                    handleAnalysisResult(res, req);
+                    notify(`Ran alternative: ${label}`);
+                  });
+                }}
+              />
+
+              {showHints && !(item.result.guards && item.result.guards.length > 0) && (
                 <AssumptionBadges
                   res={item.result}
                   alpha={typeof item.request?.alpha === "number" ? item.request.alpha : defaultAlpha}
@@ -726,9 +804,56 @@ export default function App() {
                 </div>
               ))}
 
-              {item.result.charts.map((ch, ci) => (
-                <EChartBox key={ci} spec={ch} dark={dark} />
-              ))}
+              {item.result.charts.map((ch, ci) => {
+                const activeTheme = ch.style?.theme && ch.style.theme !== "default" ? PLOT_THEMES[ch.style.theme]?.label : null;
+                return (
+                  <div key={ci} className="chart-card">
+                    <div className="chart-card-bar">
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <strong>{ch.style?.title?.trim() || ch.title}</strong>
+                        {activeTheme && <span className="chart-theme-badge">{activeTheme}</span>}
+                      </span>
+                      <div className="chart-card-actions">
+                        <button
+                          type="button"
+                          className="tb-btn ghost"
+                          onClick={() => setPlotStudioTarget({ outputId: item.id, chartIdx: ci })}
+                          title="Customize title, axes, journal themes, font, and export"
+                        >
+                          <Palette size={12} /> Plot Studio
+                        </button>
+                        <button
+                          type="button"
+                          className="tb-btn ghost"
+                          onClick={() =>
+                            safeRun(async () => {
+                              const msg = await api.saveChartPngDialog(ch);
+                              if (msg) notify(msg);
+                            })
+                          }
+                          title="Export 300 DPI PNG"
+                        >
+                          <Download size={12} /> PNG
+                        </button>
+                        <button
+                          type="button"
+                          className="tb-btn ghost"
+                          onClick={() =>
+                            safeRun(async () => {
+                              const msg = await api.saveChartSvgDialog(ch);
+                              if (msg) notify(msg);
+                            })
+                          }
+                          title="Export Vector SVG"
+                        >
+                          <Download size={12} /> SVG
+                        </button>
+                      </div>
+                    </div>
+                    <EChartBox spec={ch} dark={dark} />
+                  </div>
+                );
+              })}
 
               {(item.result.r_code || item.result.spss_syntax) && (
                 <details>
@@ -839,6 +964,8 @@ export default function App() {
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); safeRun(async () => { const m = await api.saveFileDialog("xlsx"); if (m) notify(m); }); }}><span>Export Excel (.xlsx)...</span>{hint("Workbook")}</button>
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); safeRun(async () => { const m = await api.saveFileDialog("csv"); if (m) notify(m); }); }}><span>Export CSV (.csv)...</span>{hint("Plain text")}</button>
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); safeRun(async () => { const m = await api.saveProjectDialog(outputs); if (m) notify(m); }); }}><span>Save Project (.sigma)...</span>{hint("Data + Analyses")}</button>
+                  <button className="drop-btn" onClick={() => { setOpenMenu(null); setDroppedRecipe(null); setRecipeOpen(true); }}><span>Analysis Recipes (Save / Apply)...</span>{hint(".sigmarecipe")}</button>
+                  <button className="drop-btn" onClick={() => { setOpenMenu(null); setSyntaxOpen(true); }}><span>Syntax / Script Runner...</span>{hint("CLI / Batch")}</button>
                   <div className="drop-sep" />
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); setUpdaterOpen(true); }}><span>Check for Updates...</span>{hint("Signed releases")}</button>
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); setAboutOpen(true); }}><span>About SigmaStudio &amp; License...</span>{hint("MIT / Legal")}</button>
@@ -853,7 +980,10 @@ export default function App() {
                   <button className="drop-btn" onClick={() => openDialog("d_split_file")}><span>Split File...</span>{hint("Group-by all")}</button>
                   <button className="drop-btn" onClick={() => openDialog("d_select_cases")}><span>Select Cases (Filter)...</span>{hint("Active subset")}</button>
                   <button className="drop-btn" onClick={() => openDialog("d_merge_external")}><span>Merge / Join External File...</span>{hint("Join / Append")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("missing_pattern")}><span>Missing Value Pattern...</span>{hint("NA map")}</button>
                   <div className="drop-sep" />
+                  <button className="drop-btn" onClick={() => openDialog("t_outliers")}><span>Detect / Handle Outliers...</span>{hint("IQR / Z / MAD")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("t_split_col")}><span>Split Column by Delimiter...</span>{hint("Text → Parts")}</button>
                   <button className="drop-btn" onClick={() => openDialog("t_sort")}><span>Sort Cases...</span>{hint("Asc / Desc")}</button>
                   <button className="drop-btn" onClick={() => openDialog("t_find_replace")}><span>Find &amp; Replace...</span>{hint("Ctrl+H")}</button>
                   <button className="drop-btn" onClick={() => openDialog("t_remove_dups")}><span>Remove Duplicates...</span>{hint("Unique rows")}</button>
@@ -884,6 +1014,7 @@ export default function App() {
                   <button className="drop-btn" onClick={() => openDialog("t_sqrt")}><span>Square Root (√x)...</span>{hint("SQRT_var")}</button>
                   <div className="drop-sep" />
                   <button className="drop-btn" onClick={() => openDialog("t_impute")}><span>Impute Missing Values...</span>{hint("Mean / Median")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("t_clean_text")}><span>Clean Text (Trim / Case)...</span>{hint("Text wrangle")}</button>
                 </div>
               )}
             </div>
@@ -909,6 +1040,8 @@ export default function App() {
                   <button className="drop-btn" onClick={() => openDialog("two_way_anova")}><span>Two-Way ANOVA...</span>{hint("Interaction")}</button>
                   <button className="drop-btn" onClick={() => openDialog("repeated_anova")}><span>Repeated Measures ANOVA...</span>{hint("Within-Subj + GG ε")}</button>
                   <button className="drop-btn" onClick={() => openDialog("ancova")}><span>One-Way ANCOVA...</span>{hint("Type III + EMM")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("manova")}><span>One-Way MANOVA...</span>{hint("Pillai / Wilks / Roy")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("mixed_model")}><span>Linear Mixed Model (HLM)...</span>{hint("Random Intercept + ICC")}</button>
                   <button className="drop-btn" onClick={() => openDialog("one_proportion")}><span>1-Proportion Test...</span>{hint("Exact Binomial")}</button>
                   <button className="drop-btn" onClick={() => openDialog("two_proportions")}><span>2-Proportions Test...</span>{hint("Pooled z")}</button>
                   <button className="drop-btn" onClick={() => openDialog("one_variance")}><span>1-Variance Test...</span>{hint("vs σ₀")}</button>
@@ -946,6 +1079,9 @@ export default function App() {
                   <button className="drop-btn" onClick={() => openDialog("gage_rr")}><span>Gage R&amp;R (Crossed ANOVA)...</span>{hint("AIAG MSA / ndc")}</button>
                   <button className="drop-btn" onClick={() => openDialog("process_capability")}><span>Process Capability (Cp/Cpk)...</span>{hint("Six Sigma PPM")}</button>
                   <button className="drop-btn" onClick={() => openDialog("kaplan_meier")}><span>Kaplan-Meier Survival...</span>{hint("Log-Rank + S(t)")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("cox_ph")}><span>Cox Proportional Hazards...</span>{hint("Hazard Ratios + C")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("doe_factorial")}><span>Design of Experiments (2^k)...</span>{hint("Pareto + Lenth PSE")}</button>
+                  <button className="drop-btn" onClick={() => openDialog("weibull")}><span>Reliability / Weibull Analysis...</span>{hint("β, η, MTTF, B10")}</button>
                   <button className="drop-btn" onClick={() => openDialog("time_series")}><span>Time Series &amp; Forecast...</span>{hint("Trend + MA + ACF")}</button>
                 </div>
               )}
@@ -972,6 +1108,19 @@ export default function App() {
           </div>
 
           <div className="menubar-right">
+            {isWebDemo && (
+              <div className="wasm-demo-pill" title="Running 100% pure-Rust sigma-core in browser WebAssembly — zero server uploads">
+                <span className="wasm-demo-dot" />
+                <span>WASM Demo · 100% Client-Side</span>
+                <a
+                  href="https://github.com/kaan418/sigmastudio/releases"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Desktop App ↗
+                </a>
+              </div>
+            )}
             <button className="search-pill" onClick={() => setPaletteOpen(true)}>
               <Search size={13} />
               <span>Search analyses...</span>
@@ -1042,6 +1191,12 @@ export default function App() {
                 <RotateCw size={13} /> Re-run All
               </button>
             )}
+            <button className="tb-btn" onClick={() => { setDroppedRecipe(null); setRecipeOpen(true); }} title="Build, Save, or Apply Analysis Recipe">
+              <ListChecks size={13} /> Recipes
+            </button>
+            <button className="tb-btn" onClick={() => setSyntaxOpen(true)} title="Run SPSS/Minitab-style Syntax Script">
+              <Terminal size={13} /> Syntax
+            </button>
             <button className={`tb-btn ${view === "split" ? "active" : ""}`} onClick={() => setView(view === "split" ? "data" : "split")} title="Side-by-side Data & Output">
               <Columns2 size={13} /> Split View
             </button>
@@ -1224,7 +1379,7 @@ export default function App() {
               onClick={() => setAboutOpen(true)}
               title="About SigmaStudio"
             >
-              SigmaStudio v0.2.0
+              SigmaStudio v0.3.0
             </button>
             <span className="status-mono">
               {meta
@@ -1242,8 +1397,12 @@ export default function App() {
         <div className="drop-overlay">
           <div className="drop-box">
             <Upload size={34} strokeWidth={1.6} color="var(--primary)" />
-            <h3 style={{ margin: "10px 0 4px" }}>Drop Dataset to Open</h3>
-            <p style={{ margin: 0, color: "var(--text-muted)" }}>Supports .sigma, .sav (SPSS), .xlsx, .csv, and .sigmastudio</p>
+            <h3 style={{ margin: "10px 0 4px" }}>Drop Dataset or Recipe to Open</h3>
+            <p style={{ margin: 0, color: "var(--text-muted)" }}>
+              {isWebDemo
+                ? "Supports .sigma, .sigmarecipe, .sav (SPSS), .csv, and .sigmastudio (client-side WASM)"
+                : "Supports .sigma, .sigmarecipe, .sav (SPSS), .xlsx, .csv, and .sigmastudio"}
+            </p>
           </div>
         </div>
       )}
@@ -1251,6 +1410,112 @@ export default function App() {
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onSelect={(k) => openDialog(k)} />
 
       <WhichTestWizard open={wizardOpen} onClose={() => setWizardOpen(false)} onPick={(k) => openDialog(k)} />
+
+      <PlotStudioModal
+        spec={
+          plotStudioTarget
+            ? outputs.find((o) => o.id === plotStudioTarget.outputId)?.result.charts[plotStudioTarget.chartIdx] ?? null
+            : null
+        }
+        dark={dark}
+        onClose={() => setPlotStudioTarget(null)}
+        onApply={(updatedStyle: PlotStyle) => {
+          if (!plotStudioTarget) return;
+          const { outputId, chartIdx } = plotStudioTarget;
+          setOutputs((prev) =>
+            prev.map((o) => {
+              if (o.id !== outputId) return o;
+              const nextCharts = o.result.charts.map((c, idx) =>
+                idx === chartIdx
+                  ? {
+                      ...c,
+                      title: updatedStyle.title?.trim() || c.title,
+                      style: updatedStyle,
+                    }
+                  : c
+              );
+              return { ...o, result: { ...o.result, charts: nextCharts } };
+            })
+          );
+          notify("Plot Studio style applied (saved in report & .sigma exports)");
+        }}
+        notify={notify}
+      />
+
+      <RecipeModal
+        open={recipeOpen}
+        initialRecipe={droppedRecipe}
+        outputs={outputs}
+        onClose={() => {
+          setRecipeOpen(false);
+          setDroppedRecipe(null);
+        }}
+        onApplied={async (dto: ApplyRecipeDto, replaceOutputs: boolean) => {
+          const baseStamp = Date.now();
+          const nowStr = new Date().toLocaleTimeString();
+          const newItems: OutputItem[] = dto.report.outputs.map((entry, idx) => {
+            const styledCharts = (entry.result.charts ?? []).map((ch, ci) => {
+              const savedStyle = entry.chart_styles?.[ci];
+              if (!savedStyle) return ch;
+              return {
+                ...ch,
+                title: savedStyle.title?.trim() || ch.title,
+                style: savedStyle,
+              };
+            });
+            return {
+              id: `out_${baseStamp}_${idx}`,
+              time: nowStr,
+              request: entry.request,
+              result: {
+                ...entry.result,
+                charts: styledCharts,
+              },
+            };
+          });
+          const chronologicalNewestFirst = [...newItems].reverse();
+          setOutputs((prev) =>
+            replaceOutputs ? chronologicalNewestFirst : [...chronologicalNewestFirst, ...prev]
+          );
+          setPeek(null);
+          await refreshData(showLabels, false);
+          if (newItems.length > 0 && view === "data") {
+            setView("output");
+          }
+          notify(
+            `Applied recipe "${dto.report.recipe_name}" (${dto.report.succeeded_steps}/${dto.report.total_steps} steps ok, ${newItems.length} output(s))`
+          );
+        }}
+        notify={notify}
+      />
+
+      <SyntaxModal
+        open={syntaxOpen}
+        onClose={() => setSyntaxOpen(false)}
+        onExecuted={async (dto: ApplyRecipeDto, replaceOutputs: boolean) => {
+          const baseStamp = Date.now();
+          const nowStr = new Date().toLocaleTimeString();
+          const newItems: OutputItem[] = dto.report.outputs.map((entry, idx) => ({
+            id: `out_${baseStamp}_${idx}`,
+            time: nowStr,
+            request: entry.request,
+            result: entry.result,
+          }));
+          const chronologicalNewestFirst = [...newItems].reverse();
+          setOutputs((prev) =>
+            replaceOutputs ? chronologicalNewestFirst : [...chronologicalNewestFirst, ...prev]
+          );
+          setPeek(null);
+          await refreshData(showLabels, false);
+          if (newItems.length > 0 && view === "data") {
+            setView("output");
+          }
+          notify(
+            `Syntax finished (${dto.report.succeeded_steps}/${dto.report.total_steps} steps ok, ${newItems.length} output(s))`
+          );
+        }}
+        notify={notify}
+      />
 
       <AnalysisDialogModal
         dialog={dialog}
@@ -1344,7 +1609,7 @@ export default function App() {
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                 <SigmaLogo size={44} />
                 <div>
-                  <strong style={{ fontSize: 15 }}>SigmaStudio Desktop v0.2.0</strong>
+                  <strong style={{ fontSize: 15 }}>SigmaStudio Desktop v0.3.0</strong>
                   <div style={{ color: "var(--text-muted)", fontSize: 12 }}>
                     100% Pure-Rust Statistical Workbench · Tauri v2 · Apache ECharts
                   </div>
@@ -1380,7 +1645,7 @@ export default function App() {
         </div>
       )}
 
-      <UpdaterModal open={updaterOpen} currentVersion="0.2.0" onClose={() => setUpdaterOpen(false)} />
+      <UpdaterModal open={updaterOpen} currentVersion="0.3.0" onClose={() => setUpdaterOpen(false)} />
 
       {toast && <div className={`toast ${toast.err ? "err" : ""}`}>{toast.msg}</div>}
     </div>

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Compass, X } from "lucide-react";
-import type { AnalysisResult, ColumnPeek, DialogKind } from "../types";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Compass, Info, X } from "lucide-react";
+import type { AnalysisResult, AssumptionGuard, ColumnPeek, DialogKind } from "../types";
 
 interface WizardProps {
   open: boolean;
@@ -401,6 +401,38 @@ export function AssumptionBadges({
             </button>
           )}
         </span>
+      ))}
+    </div>
+  );
+}
+
+export function AssumptionGuardBanner({
+  guards,
+  onRunRequest,
+}: {
+  guards?: AssumptionGuard[];
+  onRunRequest: (req: Record<string, unknown>, label: string) => void;
+}) {
+  if (!guards || guards.length === 0) return null;
+
+  return (
+    <div className="guard-stack">
+      {guards.map((g, i) => (
+        <div key={i} className={`guard-banner ${g.severity === "warning" ? "warning" : "info"}`}>
+          {g.severity === "warning" ? <AlertTriangle size={15} /> : <Info size={15} />}
+          <span className="guard-text">
+            <strong>{g.assumption}:</strong> {g.message}
+          </span>
+          {g.action_label && g.action_request && (
+            <button
+              type="button"
+              className="guard-action-btn"
+              onClick={() => onRunRequest(g.action_request!, g.action_label!)}
+            >
+              {g.action_label}
+            </button>
+          )}
+        </div>
       ))}
     </div>
   );

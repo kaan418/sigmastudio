@@ -1,0 +1,438 @@
+use crate::stats::descriptive::shapiro_wilk;
+use crate::stats::AssumptionGuard;
+
+fn shapiro_check(vals: &[f64]) -> Option<(f64, f64)> {
+    if vals.len() < 3 || vals.len() > 5000 {
+        return None;
+    }
+    let mut sorted = vals.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    if let (Some(&lo), Some(&hi)) = (sorted.first(), sorted.last()) {
+        if !lo.is_finite() || !hi.is_finite() || (hi - lo).abs() <= 1e-15 {
+            return None;
+        }
+    } else {
+        return None;
+    }
+    let (w, p) = shapiro_wilk(&sorted);
+    if w.is_finite() && p.is_finite() {
+        Some((w, p))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn check_one_sample_t(vals: &[f64], col: &str, alpha: f64) -> Vec<AssumptionGuard> {
+    let mut out = Vec::new();
+    if let Some((w, p)) = shapiro_check(vals) {
+        if p < alpha {
+            out.push(AssumptionGuard {
+                severity: "warning".into(),
+                assumption: "Normality (Shapiro-Wilk)".into(),
+                message: format!(
+                    "'{col}' shows departure from normality (W = {w:.4}, p = {p:.4} < α={alpha}). Inspect Q-Q plot or verify sample size robustness."
+                ),
+                action_label: Some("Run Normality & Q-Q Plot (1-Click)".into()),
+                action_request: Some(serde_json::json!({
+                    "kind": "Normality",
+                    "column": col,
+                    "alpha": alpha,
+                })),
+            });
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_two_sample_t(
+    x1: &[f64],
+    l1: &str,
+    x2: &[f64],
+    l2: &str,
+    levene_p: f64,
+    val_col: &str,
+    grp_col: &str,
+    g1: &str,
+    g2: &str,
+    alpha: f64,
+) -> Vec<AssumptionGuard> {
+    let mut out = Vec::new();
+    let mut violators: Vec<(&str, f64, f64)> = Vec::new();
+    if let Some((w, p)) = shapiro_check(x1) {
+        if p < alpha {
+            violators.push((l1, w, p));
+        }
+    }
+    if let Some((w, p)) = shapiro_check(x2) {
+        if p < alpha {
+            violators.push((l2, w, p));
+        }
+    }
+    if !violators.is_empty() {
+        let mut worst = violators[0];
+        for &v in &violators[1..] {
+            if v.2 < worst.2 {
+                worst = v;
+            }
+        }
+        let names = violators
+            .iter()
+            .map(|(n, _, _)| format!("'{n}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push(AssumptionGuard {
+            severity: "warning".into(),
+            assumption: "Normality (Shapiro-Wilk)".into(),
+            message: format!(
+                "Normality violated in {names} (lowest: '{}', W = {:.4}, p = {:.4} < α={alpha}). Consider the nonparametric Mann-Whitney U test.",
+                worst.0, worst.1, worst.2
+            ),
+            action_label: Some("Run Mann-Whitney U (1-Click)".into()),
+            action_request: Some(serde_json::json!({
+                "kind": "MannWhitney",
+                "val_col": val_col,
+                "grp_col": grp_col,
+                "g1": g1,
+                "g2": g2,
+                "alpha": alpha,
+            })),
+        });
+    }
+    if levene_p.is_finite() && levene_p < alpha {
+        out.push(AssumptionGuard {
+            severity: "info".into(),
+            assumption: "Homogeneity of Variances (Levene)".into(),
+            message: format!(
+                "Equal variances rejected (Levene p = {levene_p:.4} < α={alpha}) — interpret the Welch's t-test row above."
+            ),
+            action_label: None,
+            action_request: None,
+        });
+    }
+    out
+}
+
+pub(crate) fn check_paired_t(
+    diffs: &[f64],
+    col1: &str,
+    col2: &str,
+    alpha: f64,
+) -> Vec<AssumptionGuard> {
+    let mut out = Vec::new();
+    if let Some((w, p)) = shapiro_check(diffs) {
+        if p < alpha {
+            out.push(AssumptionGuard {
+                severity: "warning".into(),
+                assumption: "Normality of Differences (Shapiro-Wilk)".into(),
+                message: format!(
+                    "Paired differences ({col1} − {col2}) deviate from normality (W = {w:.4}, p = {p:.4} < α={alpha}). Consider Wilcoxon Signed-Rank test."
+                ),
+                action_label: Some("Run Wilcoxon Signed-Rank (1-Click)".into()),
+                action_request: Some(serde_json::json!({
+                    "kind": "Wilcoxon",
+                    "col1": col1,
+                    "col2": col2,
+                    "alpha": alpha,
+                })),
+            });
+        }
+    }
+    out
+}
+
+pub(crate) fn check_one_way_anova(
+    groups: &[(String, Vec<f64>)],
+    levene_p: f64,
+    val_col: &str,
+    grp_col: &str,
+    alpha: f64,
+) -> Vec<AssumptionGuard> {
+    let mut out = Vec::new();
+    let mut violators: Vec<(&str, f64, f64)> = Vec::new();
+    for (lbl, vals) in groups {
+        if let Some((w, p)) = shapiro_check(vals) {
+            if p < alpha {
+                violators.push((lbl.as_str(), w, p));
+            }
+        }
+    }
+    if !violators.is_empty() {
+        let mut worst = violators[0];
+        for &v in &violators[1..] {
+            if v.2 < worst.2 {
+                worst = v;
+            }
+        }
+        out.push(AssumptionGuard {
+            severity: "warning".into(),
+            assumption: "Group Normality (Shapiro-Wilk)".into(),
+            message: format!(
+                "{}/{} group(s) violate normality (worst: '{}', W = {:.4}, p = {:.4} < α={alpha}). Consider Kruskal-Wallis H + Dunn.",
+                violators.len(),
+                groups.len(),
+                worst.0,
+                worst.1,
+                worst.2
+            ),
+            action_label: Some("Run Kruskal-Wallis H + Dunn (1-Click)".into()),
+            action_request: Some(serde_json::json!({
+                "kind": "KruskalWallis",
+                "val_col": val_col,
+                "grp_col": grp_col,
+                "alpha": alpha,
+                "show_dunn": true,
+            })),
+        });
+    }
+    if levene_p.is_finite() && levene_p < alpha {
+        out.push(AssumptionGuard {
+            severity: "info".into(),
+            assumption: "Homogeneity of Variances (Levene)".into(),
+            message: format!(
+                "Group variances differ (Levene p = {levene_p:.4} < α={alpha}) — rely on Welch's ANOVA & Games-Howell post-hoc above."
+            ),
+            action_label: None,
+            action_request: None,
+        });
+    }
+    out
+}
+
+pub(crate) fn check_repeated_anova(
+    col_vals: &[(String, Vec<f64>)],
+    gg_eps: f64,
+    cols: &[String],
+    alpha: f64,
+) -> Vec<AssumptionGuard> {
+    let mut out = Vec::new();
+    if cols.len() == 2 && col_vals.len() == 2 {
+        let diffs: Vec<f64> = col_vals[0]
+            .1
+            .iter()
+            .zip(col_vals[1].1.iter())
+            .map(|(&a, &b)| a - b)
+            .collect();
+        if let Some((w, p)) = shapiro_check(&diffs) {
+            if p < alpha {
+                out.push(AssumptionGuard {
+                    severity: "warning".into(),
+                    assumption: "Normality of Differences (Shapiro-Wilk)".into(),
+                    message: format!(
+                        "Within-subject differences ({} − {}) deviate from normality (W = {w:.4}, p = {p:.4} < α={alpha}).",
+                        cols[0], cols[1]
+                    ),
+                    action_label: Some("Run Wilcoxon Signed-Rank (1-Click)".into()),
+                    action_request: Some(serde_json::json!({
+                        "kind": "Wilcoxon",
+                        "col1": cols[0],
+                        "col2": cols[1],
+                        "alpha": alpha,
+                    })),
+                });
+            }
+        }
+    } else if cols.len() >= 3 {
+        let mut violators: Vec<(&str, f64, f64)> = Vec::new();
+        for (name, vals) in col_vals {
+            if let Some((w, p)) = shapiro_check(vals) {
+                if p < alpha {
+                    violators.push((name.as_str(), w, p));
+                }
+            }
+        }
+        if !violators.is_empty() {
+            let mut worst = violators[0];
+            for &v in &violators[1..] {
+                if v.2 < worst.2 {
+                    worst = v;
+                }
+            }
+            out.push(AssumptionGuard {
+                severity: "warning".into(),
+                assumption: "Normality Across Conditions (Shapiro-Wilk)".into(),
+                message: format!(
+                    "{}/{} condition(s) deviate from normality (worst: '{}', W = {:.4}, p = {:.4} < α={alpha}). Consider the nonparametric Friedman test.",
+                    violators.len(),
+                    col_vals.len(),
+                    worst.0,
+                    worst.1,
+                    worst.2
+                ),
+                action_label: Some("Run Friedman Test (1-Click)".into()),
+                action_request: Some(serde_json::json!({
+                    "kind": "Friedman",
+                    "columns": cols,
+                    "alpha": alpha,
+                })),
+            });
+        }
+        if gg_eps.is_finite() && gg_eps < 0.75 {
+            out.push(AssumptionGuard {
+                severity: "info".into(),
+                assumption: "Sphericity (Greenhouse-Geisser)".into(),
+                message: format!(
+                    "Sphericity departure detected (Greenhouse-Geisser ε = {gg_eps:.4} < 0.75) — interpret the Greenhouse-Geisser corrected p-value above."
+                ),
+                action_label: None,
+                action_request: None,
+            });
+        }
+    }
+    out
+}
+
+pub(crate) fn check_pearson_correlation(
+    col_vals: &[(String, Vec<f64>)],
+    cols: &[String],
+    alpha: f64,
+) -> Vec<AssumptionGuard> {
+    let mut out = Vec::new();
+    let mut violators: Vec<(&str, f64, f64)> = Vec::new();
+    for (name, vals) in col_vals {
+        if let Some((w, p)) = shapiro_check(vals) {
+            if p < alpha {
+                violators.push((name.as_str(), w, p));
+            }
+        }
+    }
+    if !violators.is_empty() {
+        let mut worst = violators[0];
+        for &v in &violators[1..] {
+            if v.2 < worst.2 {
+                worst = v;
+            }
+        }
+        let names = violators
+            .iter()
+            .map(|(n, _, _)| format!("'{n}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push(AssumptionGuard {
+            severity: "warning".into(),
+            assumption: "Normality (Shapiro-Wilk)".into(),
+            message: format!(
+                "Non-normality detected in {names} (lowest: '{}', W = {:.4}, p = {:.4} < {alpha:.2}). Consider Spearman rank correlation.",
+                worst.0, worst.1, worst.2
+            ),
+            action_label: Some("Run Spearman Correlation (1-Click)".into()),
+            action_request: Some(serde_json::json!({
+                "kind": "Correlation",
+                "columns": cols,
+                "method": "spearman",
+            })),
+        });
+    }
+    out
+}
+
+pub(crate) fn check_linear_regression(
+    residuals: &[f64],
+    vifs: &[(String, f64)],
+    dw: f64,
+    alpha: f64,
+) -> Vec<AssumptionGuard> {
+    let mut out = Vec::new();
+    if let Some((w, p)) = shapiro_check(residuals) {
+        if p < alpha {
+            out.push(AssumptionGuard {
+                severity: "warning".into(),
+                assumption: "Residual Normality (Shapiro-Wilk)".into(),
+                message: format!(
+                    "OLS residuals deviate from normality (W = {w:.4}, p = {p:.4} < α={alpha}) — check Residual Plot / outliers or transform Y."
+                ),
+                action_label: None,
+                action_request: None,
+            });
+        }
+    }
+    if let Some((worst_col, max_vif)) = vifs
+        .iter()
+        .filter(|(_, v)| v.is_finite())
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+    {
+        if *max_vif >= 10.0 {
+            out.push(AssumptionGuard {
+                severity: "warning".into(),
+                assumption: "Severe Multicollinearity (VIF)".into(),
+                message: format!(
+                    "Predictor '{worst_col}' has VIF = {max_vif:.2} (≥ 10.0) — standard errors may be inflated; consider removing redundant predictors."
+                ),
+                action_label: None,
+                action_request: None,
+            });
+        } else if *max_vif >= 5.0 {
+            out.push(AssumptionGuard {
+                severity: "info".into(),
+                assumption: "Moderate Multicollinearity (VIF)".into(),
+                message: format!(
+                    "Predictor '{worst_col}' shows moderate collinearity (VIF = {max_vif:.2} ≥ 5.0)."
+                ),
+                action_label: None,
+                action_request: None,
+            });
+        }
+    }
+    if dw.is_finite() && !(1.5..=2.5).contains(&dw) {
+        out.push(AssumptionGuard {
+            severity: "info".into(),
+            assumption: "Residual Independence (Durbin-Watson)".into(),
+            message: format!(
+                "Possible residual autocorrelation detected (Durbin-Watson = {dw:.3}, outside 1.5–2.5)."
+            ),
+            action_label: None,
+            action_request: None,
+        });
+    }
+    out
+}
+
+pub(crate) fn check_chi_square(
+    expected_flat: &[f64],
+    n_rows: usize,
+    n_cols: usize,
+) -> Vec<AssumptionGuard> {
+    let mut out = Vec::new();
+    let total = expected_flat.len();
+    if total == 0 {
+        return out;
+    }
+    let n_lt5 = expected_flat.iter().filter(|&&e| e < 5.0).count();
+    let n_lt1 = expected_flat.iter().filter(|&&e| e < 1.0).count();
+    let pct_lt5 = (n_lt5 as f64 / total as f64) * 100.0;
+    if pct_lt5 > 20.0 || n_lt1 > 0 {
+        let extra = if n_rows == 2 && n_cols == 2 {
+            " For 2×2 tables, rely on Yates' Continuity Correction or Fisher's Exact Test."
+        } else {
+            " Consider collapsing sparse categories or using exact permutation methods."
+        };
+        out.push(AssumptionGuard {
+            severity: "warning".into(),
+            assumption: "Expected Cell Counts (Cochran's Rule)".into(),
+            message: format!(
+                "{n_lt5}/{total} cells ({pct_lt5:.1}%) have expected count < 5 ({n_lt1} cell(s) < 1). Asymptotic Pearson χ² may be inaccurate.{extra}"
+            ),
+            action_label: None,
+            action_request: None,
+        });
+    }
+    out
+}
+
+pub(crate) fn check_ancova_slopes(slopes_p: Option<f64>, alpha: f64) -> Vec<AssumptionGuard> {
+    let mut out = Vec::new();
+    if let Some(p) = slopes_p {
+        if p.is_finite() && p < alpha {
+            out.push(AssumptionGuard {
+                severity: "warning".into(),
+                assumption: "Homogeneity of Regression Slopes".into(),
+                message: format!(
+                    "Factor × Covariate interaction is significant (p = {p:.4} < α={alpha}) — covariate slopes differ across groups, so Adjusted Means (EMM) vary across covariate values."
+                ),
+                action_label: None,
+                action_request: None,
+            });
+        }
+    }
+    out
+}

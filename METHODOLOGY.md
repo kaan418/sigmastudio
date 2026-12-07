@@ -79,7 +79,18 @@ SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust
 
 ---
 
-## 6. Missing Values & File Format Interoperability
+## 6. v0.3.0 Advanced Multivariate, Survival, Reliability & DoE Methods
+
+- **One-Way MANOVA (`stats/advanced/manova.rs`):** Computes between-group hypothesis ($H$) and within-group error ($E$) SSCP matrices across $p$ dependent variables and $g$ groups, reporting **Pillai's Trace**, **Wilks' Lambda**, **Hotelling–Lawley Trace**, and **Roy's Largest Root** with exact/Rao $F$ approximations.
+- **Linear Mixed Models / HLM (`stats/advanced/mixed.rs`):** Fits random-intercept hierarchical linear models ($y_{ij} = X_{ij}\beta + u_j + \varepsilon_{ij}$, $u_j \sim \mathcal{N}(0, \tau^2)$) via **REML** (default) or **ML**, reporting Intraclass Correlation Coefficient ($\text{ICC} = \hat{\tau}^2 / (\hat{\tau}^2 + \hat{\sigma}^2)$) and fixed/variance components. Because the null hypothesis $\tau^2 = 0$ lies on the parameter-space boundary, the likelihood ratio test uses the **conservative $\chi^2_1$ reference distribution** rather than an asymptotic 50:50 mixture.
+- **Cox Proportional Hazards (`stats/advanced/cox.rs`):** Maximizes the partial likelihood using **Breslow tie handling** via damped Newton–Raphson, reporting log-hazard coefficients ($\hat{\beta}$), **Hazard Ratios ($\exp(\hat{\beta})$)** with $95\%$ CIs, Wald/LR tests, and an interactive Forest Plot.
+- **$2^k$ Factorial Design of Experiments (`stats/advanced/doe.rs`):** Orthogonal $\pm 1$ coded OLS model with main effects and interactions up to `max_order`. For **unreplicated** designs ($df_{\text{err}} = 0$), significance is evaluated via **Lenth's Pseudo Standard Error** ($\text{PSE} = 1.5 \cdot \operatorname{median}_{|c_j| < 2.5 s_0} |c_j|$, $s_0 = 1.5 \cdot \operatorname{median}_j |c_j|$) and plotted on a standardized-effects Pareto chart.
+- **2-Parameter Weibull Reliability (`stats/advanced/weibull.rs`):** Exact **Maximum Likelihood Estimation (MLE)** supporting complete and right-censored failure times ($t_i > 0$), solving the profile score equation for shape $\hat{\beta}$ and closed-form scale $\hat{\eta}$, with MTTF ($\hat{\eta}\,\Gamma(1 + 1/\hat{\beta})$), delta-method $B_1$–$B_{95}$ percentile CIs, and a linearized Weibull probability plot ($\ln(-\ln(1 - F))$ vs. $\ln(t)$).
+- **Deterministic Assumption Guard (`stats/guards.rs`):** Non-AI rule-based checks on normality (Shapiro–Wilk), variance/sphericity, VIF multicollinearity, chi-square expected cell counts, and ANCOVA slope homogeneity, offering 1-click nonparametric or robust fallbacks.
+
+---
+
+## 7. Missing Values & File Format Interoperability
 
 - **User-Defined Missing Codes:** Values configured in Variable View (`missing_codes`, e.g., `-99`, `999`) are excluded consistently across all descriptive, parametric, nonparametric, regression, and transform operations.
 - **SPSS `.sav` Engine (`sav.rs`):** 100% pure-Rust reader and writer following the open PSPP/SPSS System File specification. Supports uncompressed (`mode 0`), bytecode-compressed (`mode 1`), and **ZLIB-compressed `.zsav` (`mode 2`)** files, UTF-8 safe truncation, long variable names (record 7 subtype 13), variable labels, value labels (records 3/4), measurement levels (subtype 11), and numeric missing value codes.
