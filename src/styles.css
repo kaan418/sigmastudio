@@ -118,11 +118,11 @@ html, body, #root {
 
 /* TOP MENUBAR (CLEAN GRAPHITE COBALT HEADER) */
 .menubar {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
   height: 38px; padding: 0 12px; background: var(--surface);
-  border-bottom: 1px solid var(--border); user-select: none; z-index: 50;
+  border-bottom: 1px solid var(--border); user-select: none; z-index: 50; overflow: hidden;
 }
-.menubar-left, .menubar-right { display: flex; align-items: center; gap: 4px; }
+.menubar-left, .menubar-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .brand-title {
   font-weight: 700; font-size: 13px; letter-spacing: -0.01em; color: var(--text);
   padding-right: 10px; margin-right: 4px; border-right: 1px solid var(--border);
@@ -156,6 +156,7 @@ html, body, #root {
   display: inline-flex; align-items: center; gap: 7px; height: 27px; padding: 0 10px;
   background: var(--surface-alt); color: var(--text-muted); border: 1px solid var(--border);
   border-radius: 7px; font-size: 12px; cursor: pointer; transition: border-color 0.12s;
+  flex-shrink: 0; white-space: nowrap;
 }
 .search-pill:hover { border-color: var(--primary); color: var(--text); }
 .kbd {
@@ -168,8 +169,10 @@ html, body, #root {
   display: flex; align-items: center; justify-content: space-between;
   height: 40px; padding: 0 12px; background: var(--surface-alt);
   border-bottom: 1px solid var(--border); gap: 8px; flex-shrink: 0;
+  overflow-x: auto; scrollbar-width: none;
 }
-.tb-group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; overflow-x: auto; }
+.toolbar::-webkit-scrollbar { display: none; }
+.tb-group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; flex-shrink: 0; }
 .tb-sep { width: 1px; height: 18px; background: var(--border-strong); margin: 0 2px; flex-shrink: 0; }
 .tb-btn {
   display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px;
@@ -611,4 +614,20 @@ html, body, #root {
   background: var(--bg);
   color: var(--text);
   resize: vertical;
+}
+
+@media (max-width: 1360px) {
+  .wasm-demo-sub { display: none; }
+  .toolbar { gap: 6px; padding: 0 10px; }
+  .tb-btn { padding: 0 7px; font-size: 11.5px; gap: 4px; }
+}
+
+@media (max-width: 1080px) {
+  .search-label { display: none; }
+  .menu-trigger { padding: 5px 7px; }
+}
+
+@media (max-width: 860px) {
+  .brand-title { display: none; }
+  .wasm-demo-pill a { display: none; }
 }

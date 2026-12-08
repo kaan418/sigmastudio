@@ -193,7 +193,7 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
       {(dialog === "two_sample_t" || dialog === "mann_whitney" || dialog === "two_variances") && (
         <>
           <div className="modal-hint">
-            {dialog === "two_sample_t" && "Compares two independent group means using Levene's test plus Student and Welch t-tests."}
+            {dialog === "two_sample_t" && "Compares two independent group means using Welch's t-test by default (Levene's test and Student's t-test are also reported)."}
             {dialog === "mann_whitney" && "Nonparametric comparison of two independent groups using Mann-Whitney U."}
             {dialog === "two_variances" && "Tests equality of two group variances using both F-test and robust Levene's test."}
           </div>
@@ -206,14 +206,22 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
             <div className="field"><label>Group 2</label><select value={g2} onChange={(e) => setG2(e.target.value)}>{groups.map(([k, l]) => <option key={k} value={k}>{k} — {l}</option>)}</select></div>
           </div>
           {dialog === "two_sample_t" && (
-            <div className="field">
-              <label>Alternative Hypothesis (H₁)</label>
-              <select value={alt} onChange={(e) => setAlt(e.target.value as "two-sided" | "greater" | "less")}>
-                <option value="two-sided">Two-sided (μ₁ ≠ μ₂)</option>
-                <option value="greater">Right-tailed (μ₁ &gt; μ₂)</option>
-                <option value="less">Left-tailed (μ₁ &lt; μ₂)</option>
-              </select>
-            </div>
+            <>
+              <div className="field">
+                <label>Alternative Hypothesis (H₁)</label>
+                <select value={alt} onChange={(e) => setAlt(e.target.value as "two-sided" | "greater" | "less")}>
+                  <option value="two-sided">Two-sided (μ₁ ≠ μ₂)</option>
+                  <option value="greater">Right-tailed (μ₁ &gt; μ₂)</option>
+                  <option value="less">Left-tailed (μ₁ &lt; μ₂)</option>
+                </select>
+              </div>
+              <div className="check-row">
+                <label>
+                  <input type="checkbox" checked={opt1} onChange={(e) => setOpt1(e.target.checked)} />
+                  Assume equal variances (Student&apos;s t-test; default is Welch&apos;s)
+                </label>
+              </div>
+            </>
           )}
         </>
       )}

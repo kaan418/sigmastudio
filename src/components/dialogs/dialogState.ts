@@ -399,6 +399,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     } else if (dialog === "two_sample_t" || dialog === "mann_whitney" || dialog === "two_variances") {
       setColA(defaultNum("Claim_Amount"));
       loadGroups(defaultCat("Gender"));
+      if (dialog === "two_sample_t") setOpt1(false);
     } else if (dialog === "one_proportion") {
       loadColGroups(defaultCat("Policy_Type"));
       setP0Str("0.5");
@@ -740,7 +741,7 @@ export async function submitDialogAction(
       case "ratio": req = { kind: "Ratio", num_col: colA, den_col: colB, grp_col: grpCol || null }; break;
       case "means": req = { kind: "Means", val_col: colA, grp_col: grpCol }; break;
       case "one_sample_t": req = { kind: "OneSampleT", column: colA, mu0: parseFloat(mu0), alternative: alt, alpha }; break;
-      case "two_sample_t": req = { kind: "TwoSampleT", val_col: colA, grp_col: grpCol, g1, g2, alternative: alt, alpha }; break;
+      case "two_sample_t": req = { kind: "TwoSampleT", val_col: colA, grp_col: grpCol, g1, g2, alternative: alt, alpha, assume_equal_var: opt1 }; break;
       case "paired_t": req = { kind: "PairedT", col1: colA, col2: colB, alternative: alt, alpha }; break;
       case "one_way_anova": req = { kind: "OneWayAnova", val_col: colA, grp_col: grpCol, alpha, show_tukey: opt1, show_bonferroni: opt2, show_games_howell: opt3 }; break;
       case "two_way_anova": req = { kind: "TwoWayAnova", val_col: colA, factor1: colB, factor2: grpCol, alpha }; break;

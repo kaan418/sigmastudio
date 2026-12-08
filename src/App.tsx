@@ -967,7 +967,9 @@ export default function App() {
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); setDroppedRecipe(null); setRecipeOpen(true); }}><span>Analysis Recipes (Save / Apply)...</span>{hint(".sigmarecipe")}</button>
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); setSyntaxOpen(true); }}><span>Syntax / Script Runner...</span>{hint("CLI / Batch")}</button>
                   <div className="drop-sep" />
-                  <button className="drop-btn" onClick={() => { setOpenMenu(null); setUpdaterOpen(true); }}><span>Check for Updates...</span>{hint("Signed releases")}</button>
+                  {!isWebDemo && (
+                    <button className="drop-btn" onClick={() => { setOpenMenu(null); setUpdaterOpen(true); }}><span>Check for Updates...</span>{hint("Signed releases")}</button>
+                  )}
                   <button className="drop-btn" onClick={() => { setOpenMenu(null); setAboutOpen(true); }}><span>About SigmaStudio &amp; License...</span>{hint("MIT / Legal")}</button>
                 </div>
               )}
@@ -1111,7 +1113,7 @@ export default function App() {
             {isWebDemo && (
               <div className="wasm-demo-pill" title="Running 100% pure-Rust sigma-core in browser WebAssembly — zero server uploads">
                 <span className="wasm-demo-dot" />
-                <span>WASM Demo · 100% Client-Side</span>
+                <span>WASM Demo<span className="wasm-demo-sub"> · 100% Client-Side</span></span>
                 <a
                   href="https://github.com/kaan418/sigmastudio/releases"
                   target="_blank"
@@ -1123,7 +1125,7 @@ export default function App() {
             )}
             <button className="search-pill" onClick={() => setPaletteOpen(true)}>
               <Search size={13} />
-              <span>Search analyses...</span>
+              <span className="search-label">Search analyses...</span>
               <span className="kbd">Ctrl+K</span>
             </button>
           </div>
@@ -1629,15 +1631,17 @@ export default function App() {
                 respective owners.
               </p>
               <div className="modal-foot">
-                <button
-                  className="tb-btn"
-                  onClick={() => {
-                    setAboutOpen(false);
-                    setUpdaterOpen(true);
-                  }}
-                >
-                  Check for Updates
-                </button>
+                {!isWebDemo && (
+                  <button
+                    className="tb-btn"
+                    onClick={() => {
+                      setAboutOpen(false);
+                      setUpdaterOpen(true);
+                    }}
+                  >
+                    Check for Updates
+                  </button>
+                )}
                 <button className="tb-btn primary" onClick={() => setAboutOpen(false)}>Close</button>
               </div>
             </div>
@@ -1645,7 +1649,9 @@ export default function App() {
         </div>
       )}
 
-      <UpdaterModal open={updaterOpen} currentVersion="0.3.0" onClose={() => setUpdaterOpen(false)} />
+      {!isWebDemo && (
+        <UpdaterModal open={updaterOpen} currentVersion="0.3.0" onClose={() => setUpdaterOpen(false)} />
+      )}
 
       {toast && <div className={`toast ${toast.err ? "err" : ""}`}>{toast.msg}</div>}
     </div>
