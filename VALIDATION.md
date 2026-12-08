@@ -1,12 +1,12 @@
 # Mathematical Validation Report
 
-SigmaStudio's statistical core (`sigma-core`) is verified continuously by **99 automated Rust integration tests** (plus **6 WASM host integration tests** in `sigma-wasm` = **105 workspace tests**) spanning five independent verification pillars:
+SigmaStudio's statistical core (`sigma-core`) is verified continuously by **102 automated Rust integration tests** (plus **6 WASM host integration tests** in `sigma-wasm` = **108 workspace tests**) spanning five independent verification pillars:
 
 1. **NIST StRD (15-Digit Certified Reference Benchmarks)** — `crates/sigma-core/tests/nist.rs`
 2. **SciPy & Statsmodels Cross-Validation (36 Frozen Fixtures)** — `crates/sigma-core/tests/golden.rs`
 3. **Edge-Case, Zero-Panic & ReadStat (`.sav`) Interoperability Suite** — `crates/sigma-core/tests/edge_cases.rs` & `tests/golden.rs`
 4. **v0.2.0 Quality, ANCOVA, Repeated-Measures, Survival, Merge/Join, Rich Report & Exact Permutation Suite** — `crates/sigma-core/tests/v02_features.rs` (18 tests covering AIAG Process Capability, ASTM E2587 Xbar-R, p-Chart & u-Chart, AIAG Crossed Gage R&R ANOVA, One-Way ANCOVA Type III + EMM, SciPy Repeated Measures ANOVA + Greenhouse-Geisser $\varepsilon$, exact Mantel-Cox Kaplan-Meier Log-Rank, Likert Reverse Coding, Merge/Join + Append, DOCX/HTML embedded PNG charts, small-sample exact permutation $p$-values, and independent audit regressions)
-5. **v0.3.0 Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull & Syntax Suite** — `crates/sigma-core/tests/v03_*.rs` (40 tests) + `crates/sigma-wasm` (6 tests)
+5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & APA 7 / Welch Polish** — `crates/sigma-core/tests/v03_*.rs` (40 tests) + `crates/sigma-core/tests/v031_polish.rs` (3 tests) + `crates/sigma-wasm` (6 tests)
 
 All tests execute locally in **< 0.15 seconds** via `cargo test -p sigma-core` with zero network access and zero external runtimes.
 
@@ -71,7 +71,7 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
 
 ---
 
-## 4. v0.3.0 Suite (Wrangling, Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull & Syntax — 40 `sigma-core` + 6 `sigma-wasm` Tests)
+## 4. v0.3.x Suite (Wrangling, Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Polish — 43 `sigma-core` + 6 `sigma-wasm` Tests)
 
 - **Data Wrangling (`tests/v03_wrangling.rs` — 8 Tests):** Missing-value pattern matrices, IQR/Z-Score/MAD outlier flagging, winsorizing, missing-setting, filtering, text cleaning, delimiter splitting with collision safety, and key-based deduplication.
 - **Deterministic Assumption Guard (`tests/v03_guards.rs` — 8 Tests):** Automated triggers for non-normal One-Sample/$t$/Paired-$t$/ANOVA/RM-ANOVA/Pearson Correlation, regression VIF & residual normality, chi-square expected counts, and ANCOVA slope homogeneity.
@@ -80,6 +80,7 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
 - **Advanced Multivariate & Survival Models (`tests/v03_advanced_models.rs` — 7 Tests):** Statsmodels cross-validated One-Way MANOVA (multi-group & exact 2-group $F$), REML/ML Linear Mixed Models (HLM + boundary zero), Breslow Cox PH regression, edge-case zero-panic checks, and recipe remapping.
 - **DoE, Weibull & Syntax Runner (`tests/v03_stage8b.rs` — 8 Tests):** Statsmodels-matched $2^k$ replicated DoE, exact unreplicated Lenth PSE, SciPy-matched complete & right-censored 2-parameter Weibull MLE, multi-step Syntax Runner execution, UTF-8-safe option parsing & modal template coverage, parse errors with atomic rollback, and recipe remapping.
 - **WASM Host Bindings (`crates/sigma-wasm` — 6 Tests):** In-memory CSV/SAV roundtrip, sample ANOVA with Assumption Guard, recipe serialization/apply/rollback, DOCX/HTML report byte generation, syntax execution/rollback, and Excel upload messaging.
+- **v0.3.1 Academic & Guard Polish (`tests/v031_polish.rs` — 3 Tests):** APA 7 $p$-value formatting (`p < .001`, no leading zero), Welch's $t$-test default with Student opt-in & legacy JSON compatibility, and Nominal/Ordinal predictor warnings in linear/logistic regression.
 
 ---
 

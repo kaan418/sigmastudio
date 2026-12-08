@@ -13,7 +13,7 @@
 [![Release](https://img.shields.io/github/v/release/kaan418/sigmastudio?color=2563EB)](https://github.com/kaan418/sigmastudio/releases)
 [![Live WASM Demo](https://img.shields.io/badge/Live%20Demo-Browser%20WASM-10B981.svg)](https://kaan418.github.io/sigmastudio/)
 [![NIST StRD](https://img.shields.io/badge/NIST%20StRD-10%2F10%20Certified-10B981.svg)](VALIDATION.md)
-[![Tests](https://img.shields.io/badge/Tests-103%2F103%20Passing-10B981.svg)](VALIDATION.md)
+[![Tests](https://img.shields.io/badge/Tests-108%2F108%20Passing-10B981.svg)](VALIDATION.md)
 [![Zero Panic](https://img.shields.io/badge/Production%20Unwrap-0-0F172A.svg)](METHODOLOGY.md)
 
 </div>
@@ -71,7 +71,7 @@ Traditional statistical desktop suites are either expensive, proprietary, or shi
 | **Core Engine** | **100% Pure Rust (`f64`)** | C++ / Java | C++ | R runtime bundled |
 | **Installer Size** | **~3.7–5.6 MB** (Windows `.exe`/`.msi`, macOS `.dmg`, Linux `.deb`) | 2+ GB | 1+ GB | 1.5 – 4 GB |
 | **Cold Startup Time** | **< 1 second** | 10–25 seconds | 5–15 seconds | 5–12 seconds |
-| **Academic + Quality (SPC)** | **Both (35+ tests, SPC/Capability, Survival, RM-ANOVA)** | Academic focus | Quality/SPC focus | Academic focus |
+| **Academic + Quality (SPC)** | **Both (40+ procedures, SPC/Capability, DoE, Survival, Reliability)** | Academic focus | Quality/SPC focus | Academic focus |
 | **Native `.sav` Read & Write** | **Pure Rust (Modes 0, 1, 2/ZLIB)** | Native | Import only | Read only (ReadStat) |
 | **Reproducible `.sigma` + Re-run All** | **Yes (1-click refresh all outputs)** | Syntax scripts | Project file | Yes |
 | **Offline & Privacy** | **100% Offline · Strict CSP · Zero Telemetry** | License server | License server | Offline |
@@ -84,7 +84,7 @@ Traditional statistical desktop suites are either expensive, proprietary, or shi
   - **Descriptive & Exploration:** Descriptives (15 selectable metrics + Group By), Frequencies (`Display frequency tables`, Bar/Pie/Histogram, 13 optional stats), Normality (Shapiro–Wilk AS R94, Anderson–Darling, K–S + Q-Q Plot), Minitab Graphical Summary, Ratio Statistics (PRD/COD), Means & Eta ($\eta^2$).
   - **Compare Means, Proportions & Variances:** One-Sample $t$, Independent Samples $t$ (Brown–Forsythe Levene + Student & Welch), Paired $t$, One-Way ANOVA (Welch + Tukey HSD, Bonferroni, Games–Howell), Two-Way ANOVA (Type II SS + Interaction Plot), **Repeated Measures ANOVA** (Within-Subjects + Greenhouse–Geisser $\varepsilon$ + Bonferroni), **One-Way ANCOVA**, **One-Way MANOVA** (Pillai, Wilks, Hotelling–Lawley, Roy), **Linear Mixed Models / HLM** (REML/ML Random Intercept, ICC, BLUP), 1/2-Proportions, 1/2-Variances, and 6 Minitab Summarized Hypothesis Tests (no raw data needed).
   - **Relationships & Multivariate:** Pearson / Spearman / Kendall Correlation Matrix + Heatmap, Partial Correlation, Multiple Linear Regression (centered/scaled SVD OLS, VIF, Durbin–Watson, `PRE_`/`RES_` saving), Binary Logistic Regression (IRLS + Odds Ratios), Crosstabs Chi-Square & Cramér's $V$, Goodness-of-Fit, Cronbach's $\alpha$, Factor Analysis / PCA (KMO, Bartlett, Varimax, Scree), K-Means + Silhouette.
-  - **Nonparametric, Quality (SPC), DoE, Survival & Reliability:** Mann–Whitney $U$, Wilcoxon Signed-Rank, Kruskal–Wallis $H$ (+ Dunn), Friedman (+ Kendall's $W$), McNemar, Probability Calculator (6 distributions), Power & Sample Size, I-MR & **Xbar-R Control Charts** (ASTM E2587), $p$-Chart & $u$-Chart, Crossed Gage R&R, **Process Capability (`Cp, Cpk, Pp, Ppk, Cpm`, PPM)**, **Design of Experiments ($2^k$ Factorial + Lenth PSE + Pareto)**, **Kaplan–Meier Survival (+ Exact Mantel–Cox Log-Rank)**, **Cox Proportional Hazards** (Breslow HR, Harrell's $C$), **Weibull Reliability MLE** (right-censoring, $\beta/\eta$, MTTF, $B_1$–$B_{95}$), and Time Series (Trend, MA, ACF, Forecast).
+  - **Nonparametric, Quality (SPC), DoE, Survival & Reliability:** Mann–Whitney $U$, Wilcoxon Signed-Rank, Kruskal–Wallis $H$ (+ Dunn), Friedman (+ Kendall's $W$), McNemar, Probability Calculator (6 distributions), Power & Sample Size, I-MR & **Xbar-R Control Charts** (ASTM E2587), $p$-Chart & $u$-Chart, Crossed Gage R&R, **Process Capability (`Cp, Cpk, Pp, Ppk, Cpm`, PPM)**, **Design of Experiments ($2^k$ Factorial + Lenth PSE + Pareto)**, **Kaplan–Meier Survival (+ Exact Mantel–Cox Log-Rank)**, **Cox Proportional Hazards** (Breslow HR, Harrell's $C$), **Weibull Reliability MLE** (right-censoring, $\beta/\eta$, MTTF, B<sub>1</sub>–B<sub>95</sub>), and Time Series (Trend, MA, ACF, Forecast).
 - **20+ Data Wrangling & Transform Tools:** Compute Variable (recursive-descent parser with scientific notation & functions), Recode, **Likert Reverse Code** (`1–5`/`1–7`/custom), **Outlier Handling** (IQR / Z-score / Modified Z MAD: Flag, Remove, Set Missing, Winsorize), **Missing Value Pattern** matrix, **Clean Text** (trim, collapse whitespace, case conversion), **Split Column by Delimiter**, Sort, Filter / Select Cases, Split File, Standardize (Z-Score), Missing Imputation, Find & Replace (`Ctrl+H`), Remove Duplicates, Clean Empty Rows, Rank Cases, `ln` / `√x`, Stack / Unstack, Aggregate by Group, and **Merge / Join External File**.
 - **Deterministic Assumption Guard (Zero AI):** Automatically checks normality (Shapiro–Wilk), homogeneity of variance (Levene), expected cell counts, multicollinearity (VIF), and ANCOVA slope homogeneity across core tests — surfacing exact test metrics with **1-click nonparametric/robust alternative buttons**.
 - **Plot Studio & Publication Exports:** Live chart theme editor (*APA Grayscale*, *Nature / NPG*, *Colorblind-Safe*, *Minimal Dark*), custom titles/subtitles/axis labels, font & aspect ratio presets, plus **300 DPI PNG** and **Vector SVG** export.
@@ -101,7 +101,7 @@ SigmaStudio is validated automatically on every build against five independent b
 2. **36 Frozen SciPy & Statsmodels Reference Fixtures** (`crates/sigma-core/tests/golden.rs`).
 3. **12 Edge-Case, Zero-Panic & ReadStat `.sav` Interop Tests** (`crates/sigma-core/tests/edge_cases.rs`), with **0 `.unwrap()`** and **0 `.expect()`** in production Rust code.
 4. **v0.2.0 Quality, Repeated-Measures, Survival & Likert Verification Suite** (`crates/sigma-core/tests/v02_features.rs` — 18 tests) cross-checked against SciPy, AIAG, ASTM E2587, and exact Mantel–Cox reference values.
-5. **v0.3.0 Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull & Syntax Suite** (`crates/sigma-core/tests/v03_*.rs` — 40 tests + `crates/sigma-wasm` — 6 host tests) cross-checked against Statsmodels and SciPy.
+5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & APA 7 / Welch Polish** (`crates/sigma-core/tests/v03_*.rs` — 40 tests + `crates/sigma-core/tests/v031_polish.rs` — 3 tests + `crates/sigma-wasm` — 6 host tests) cross-checked against Statsmodels and SciPy.
 
 ---
 
@@ -126,7 +126,7 @@ SigmaStudio is an independent open-source project without a paid code-signing ce
 
 ### Commands
 ```bash
-# 1. Run all workspace Rust tests (105/105: NIST StRD, SciPy Golden, v0.2/v0.3 & WASM bindings)
+# 1. Run all workspace Rust tests (108/108: NIST StRD, SciPy Golden, v0.2/v0.3 & WASM bindings)
 cargo test --workspace --locked
 
 # 2. Install frontend dependencies and start desktop dev mode
@@ -149,13 +149,18 @@ npm run build:web
   - Embedded high-DPI ECharts PNGs inside exported `.docx` and `.html` reports
   - Small-sample exact permutation $p$-values for Mann–Whitney $U$ and Wilcoxon Signed-Rank ($n \le 25$)
   - Opt-in in-app **Check for Updates** (`tauri-plugin-updater` with signed GitHub Releases)
-- **v0.3.0 (Current):**
+- **v0.3.0:**
   - Internal module refactoring (`stats/advanced/` & `components/dialogs/`)
   - Data Wrangling suite (Missing Pattern, Outliers via IQR/Z-Score/MAD, Clean Text, Split Column, Remove Duplicates)
   - Deterministic Assumption Guard + 1-click nonparametric/robust fallback actions
   - Plot Studio (journal themes, custom typography/aspect ratio, 300 DPI PNG & Vector SVG export)
   - Reproducible `.sigmarecipe` pipelines & 100% client-side WASM Browser Demo (`sigma-wasm`)
   - Advanced SPSS & Minitab models: One-Way MANOVA, Linear Mixed Models (HLM), Cox Proportional Hazards, $2^k$ Factorial DoE + Lenth PSE, 2-Parameter Weibull Reliability MLE, and Mini-Syntax / Script Runner
+- **v0.3.1 (Current):**
+  - APA 7 $p$-value formatting (`p < .001`, no leading zero) across all statistical summaries
+  - Welch's $t$-test as default for Independent Samples $t$-test (with explicit Student opt-in)
+  - Categorical (`Nominal`/`Ordinal`) predictor Assumption Guard warning in linear & logistic regression
+  - Responsive menubar/toolbar layout for `1280px` / narrow WASM viewports & desktop-only updater hidden in web demo
 - **Next (v0.3.x Packaging):**
   - Winget / Scoop / Homebrew Cask packaging
 
