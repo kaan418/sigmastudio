@@ -1,6 +1,6 @@
 use crate::dataset::{Dataset, VarType};
 use crate::stats::{
-    kurtosis_unbiased, mean, quantile, round2, round4, sample_var, skewness_unbiased,
+    fmt_p_apa, kurtosis_unbiased, mean, quantile, round2, round4, sample_var, skewness_unbiased,
     AnalysisResult, ChartSpec, StatTable,
 };
 use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
@@ -328,7 +328,9 @@ pub fn normality(ds: &Dataset, col: &str, alpha: f64) -> Result<AnalysisResult, 
             }
         ),
         apa: Some(format!(
-            "Normality of {col} was assessed via Shapiro-Wilk (W = {sw_w:.4}, p = {sw_p:.4}) and Anderson-Darling (A² = {ad_a2:.4}, p = {ad_p:.4})."
+            "Normality of {col} was assessed via Shapiro-Wilk (W = {sw_w:.4}, {}) and Anderson-Darling (A² = {ad_a2:.4}, {}).",
+            fmt_p_apa(sw_p),
+            fmt_p_apa(ad_p)
         )),
         reject_h0: Some(!(sw_ok && ad_ok)),
         decision_tone: Some(if sw_ok && ad_ok { "positive" } else { "warning" }.into()),

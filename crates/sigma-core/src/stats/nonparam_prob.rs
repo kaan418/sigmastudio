@@ -1,6 +1,6 @@
 use crate::dataset::Dataset;
 use crate::stats::{
-    median, quantile, rank_data, round4, AnalysisResult, ChartSpec, StatTable,
+    fmt_p_apa, median, quantile, rank_data, round4, AnalysisResult, ChartSpec, StatTable,
 };
 use statrs::distribution::{
     Binomial, ChiSquared, Continuous, ContinuousCDF, Discrete, DiscreteCDF, FisherSnedecor, Normal,
@@ -148,7 +148,7 @@ pub fn mann_whitney_test(
     Ok(AnalysisResult {
         title: format!("Mann-Whitney U Test — {val_col} by {grp_col}"),
         decision: format!("U = {u1:.2}, p = {p_val:.4} ({method_lbl}) → {}.", if reject { "Reject H₀; groups differ significantly" } else { "Fail to reject H₀" }),
-        apa: Some(format!("Mann-Whitney U = {u1:.1}, p = {p_val:.4} ({method_lbl}).")),
+        apa: Some(format!("Mann-Whitney U = {u1:.1}, {} ({method_lbl}).", fmt_p_apa(p_val))),
         reject_h0: Some(reject),
         decision_tone: None,
         tables: vec![
@@ -213,7 +213,7 @@ pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result
     Ok(AnalysisResult {
         title: format!("Wilcoxon Signed-Rank Test — {col1} vs {col2}"),
         decision: format!("W = {w:.2}, p = {p_val:.4} ({method_lbl}) → {}.", if reject { "Reject H₀; significant paired difference" } else { "Fail to reject H₀" }),
-        apa: Some(format!("Wilcoxon signed-rank test: W = {w:.1}, p = {p_val:.4} ({method_lbl}).")),
+        apa: Some(format!("Wilcoxon signed-rank test: W = {w:.1}, {} ({method_lbl}).", fmt_p_apa(p_val))),
         reject_h0: Some(reject),
         decision_tone: None,
         tables: vec![
@@ -326,7 +326,7 @@ pub fn kruskal_wallis_test(
     Ok(AnalysisResult {
         title: format!("Kruskal-Wallis H Test — {val_col} by {grp_col}"),
         decision: format!("H({}) = {h_stat:.4}, p = {p_val:.4} → {}.", k - 1, if reject { "Reject H₀; groups differ significantly" } else { "Fail to reject H₀" }),
-        apa: Some(format!("Kruskal-Wallis H({}) = {h_stat:.2}, p = {p_val:.4}.", k - 1)),
+        apa: Some(format!("Kruskal-Wallis H({}) = {h_stat:.2}, {}.", k - 1, fmt_p_apa(p_val))),
         reject_h0: Some(reject),
         decision_tone: None,
         tables,
@@ -382,7 +382,7 @@ pub fn friedman_test(ds: &Dataset, cols: &[String], alpha: f64) -> Result<Analys
     Ok(AnalysisResult {
         title: "Friedman Test (Repeated Measures)".into(),
         decision: format!("χ²({}) = {chi2:.4}, p = {p_val:.4}, Kendall's W = {kendall_w:.3} → {}.", k - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-        apa: Some(format!("Friedman χ²({}) = {chi2:.2}, p = {p_val:.4}, W = {kendall_w:.3}.", k - 1)),
+        apa: Some(format!("Friedman χ²({}) = {chi2:.2}, {}, W = {kendall_w:.3}.", k - 1, fmt_p_apa(p_val))),
         reject_h0: Some(reject),
         decision_tone: None,
         tables: vec![
@@ -434,7 +434,7 @@ pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<
     Ok(AnalysisResult {
         title: format!("McNemar Test — {col1} vs {col2}"),
         decision: format!("Discordant pairs: {b} vs {c}. Exact p = {exact_p:.4} → {}.", if reject { "Reject H₀; significant change" } else { "Fail to reject H₀" }),
-        apa: Some(format!("McNemar's test exact p = {exact_p:.4} (χ² = {chi2_cc:.2}).")),
+        apa: Some(format!("McNemar's test exact {} (χ² = {chi2_cc:.2}).", fmt_p_apa(exact_p))),
         reject_h0: Some(reject),
         decision_tone: None,
         tables: vec![

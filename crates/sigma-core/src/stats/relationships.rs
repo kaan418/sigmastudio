@@ -1,6 +1,6 @@
 use crate::dataset::Dataset;
 use crate::stats::{
-    mean, rank_data, round2, round4, sample_var, AnalysisResult, ChartSpec, StatTable,
+    fmt_p_apa, mean, rank_data, round2, round4, sample_var, AnalysisResult, ChartSpec, StatTable,
 };
 use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
@@ -244,7 +244,7 @@ pub fn partial_correlation(
             control_cols.join(", "), df as usize,
             if reject { "Significant partial correlation" } else { "No significant partial correlation" }
         ),
-        apa: Some(format!("Partial correlation controlling for {}: r({}) = {r_part:.3}, p = {p_part:.4}.", control_cols.join(", "), df as usize)),
+        apa: Some(format!("Partial correlation controlling for {}: r({}) = {r_part:.3}, {}.", control_cols.join(", "), df as usize, fmt_p_apa(p_part))),
         reject_h0: Some(reject),
         decision_tone: None,
         tables: vec![StatTable {
@@ -550,7 +550,8 @@ pub fn linear_regression(
         .zip(vifs.iter())
         .filter_map(|(name, v)| v.map(|val| (name.clone(), val)))
         .collect();
-    let reg_guards = crate::stats::guards::check_linear_regression(resid, &vif_pairs, dw, alpha);
+    let mut reg_guards = crate::stats::guards::check_linear_regression(resid, &vif_pairs, dw, alpha);
+    reg_guards.extend(crate::stats::guards::check_categorical_predictors(ds, x_cols));
 
     Ok(AnalysisResult {
         title: format!("Linear Regression — {y_col}"),
@@ -559,10 +560,11 @@ pub fn linear_regression(
             n - p, r2 * 100.0
         ),
         apa: Some(format!(
-            "A {} linear regression {} {y_col}, F({k}, {}) = {f_val:.2}, p = {f_p:.4}, R² = {r2:.3}, Adj. R² = {adj_r2:.3}.",
+            "A {} linear regression {} {y_col}, F({k}, {}) = {f_val:.2}, {}, R² = {r2:.3}, Adj. R² = {adj_r2:.3}.",
             if k == 1 { "simple" } else { "multiple" },
             if reject { "significantly predicted" } else { "did not significantly predict" },
-            n - p
+            n - p,
+            fmt_p_apa(f_p)
         )),
         reject_h0: Some(reject),
         decision_tone: None,
@@ -675,7 +677,7 @@ pub fn chi_square_crosstab(
     Ok(AnalysisResult {
         title: format!("Crosstabs & Chi-Square — {row_col} × {col_col}"),
         decision: format!("χ²({dof}) = {chi2:.4}, p = {p_val:.4} → {} (Cramér's V = {cramers_v:.4}).", if reject { "Reject H₀; significant association" } else { "Fail to reject H₀ (independent)" }),
-        apa: Some(format!("A chi-square test of independence showed {} association between {row_col} and {col_col}, χ²({dof}, N = {n}) = {chi2:.2}, p = {p_val:.4}, V = {cramers_v:.3}.", if reject { "a significant" } else { "no significant" })),
+        apa: Some(format!("A chi-square test of independence showed {} association between {row_col} and {col_col}, χ²({dof}, N = {n}) = {chi2:.2}, {}, V = {cramers_v:.3}.", if reject { "a significant" } else { "no significant" }, fmt_p_apa(p_val))),
         reject_h0: Some(reject),
         decision_tone: None,
         tables,
@@ -738,7 +740,7 @@ pub fn gof_chisquare(
     Ok(AnalysisResult {
         title: format!("Chi-Square Goodness-of-Fit — {col}"),
         decision: format!("χ²({}) = {chi2:.4}, p = {p_val:.4} → {}.", k - 1, if reject { "Reject H₀; observed proportions differ from expected" } else { "Fail to reject H₀; fits expected proportions" }),
-        apa: Some(format!("χ²({}) = {chi2:.2}, p = {p_val:.4}.", k - 1)),
+        apa: Some(format!("χ²({}) = {chi2:.2}, {}.", k - 1, fmt_p_apa(p_val))),
         reject_h0: Some(reject),
         decision_tone: None,
         tables: vec![

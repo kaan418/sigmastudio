@@ -1,3 +1,4 @@
+use crate::dataset::{Dataset, Measure};
 use crate::stats::descriptive::shapiro_wilk;
 use crate::stats::AssumptionGuard;
 
@@ -104,7 +105,7 @@ pub(crate) fn check_two_sample_t(
             severity: "info".into(),
             assumption: "Homogeneity of Variances (Levene)".into(),
             message: format!(
-                "Equal variances rejected (Levene p = {levene_p:.4} < α={alpha}) — interpret the Welch's t-test row above."
+                "Equal variances rejected (Levene p = {levene_p:.4} < α={alpha}) — Welch's t-test (default) does not assume equal variances."
             ),
             action_label: None,
             action_request: None,
@@ -435,4 +436,33 @@ pub(crate) fn check_ancova_slopes(slopes_p: Option<f64>, alpha: f64) -> Vec<Assu
         }
     }
     out
+}
+
+pub(crate) fn check_categorical_predictors(
+    ds: &Dataset,
+    x_cols: &[String],
+) -> Vec<AssumptionGuard> {
+    let mut flagged = Vec::new();
+    for col in x_cols {
+        if let Some(idx) = ds.col_index(col) {
+            match ds.variables[idx].measure {
+                Measure::Nominal => flagged.push(format!("'{col}' (Nominal)")),
+                Measure::Ordinal => flagged.push(format!("'{col}' (Ordinal)")),
+                Measure::Scale => {}
+            }
+        }
+    }
+    if flagged.is_empty() {
+        return Vec::new();
+    }
+    vec![AssumptionGuard {
+        severity: "warning".into(),
+        assumption: "Categorical Predictor Coding".into(),
+        message: format!(
+            "Predictor(s) {} are marked as Nominal/Ordinal and are currently entered as continuous numeric values. Consider creating 0/1 dummy variables in Transform (native dummy coding is planned for v0.3.2).",
+            flagged.join(", ")
+        ),
+        action_label: None,
+        action_request: None,
+    }]
 }

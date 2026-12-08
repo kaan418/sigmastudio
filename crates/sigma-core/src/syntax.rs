@@ -430,6 +430,7 @@ pub fn parse_syntax_script(script: &str) -> Result<Vec<RecipeStep>, String> {
                             g2,
                             alternative: "two-sided".to_string(),
                             alpha: 0.05,
+                            assume_equal_var: false,
                         },
                         chart_styles: Vec::new(),
                     });

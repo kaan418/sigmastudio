@@ -284,7 +284,7 @@ pub fn factor_pca(
     Ok(AnalysisResult {
         title: format!("Factor Analysis / PCA ({})", if use_varimax { "Varimax" } else { "Unrotated" }),
         decision: format!("KMO = {kmo:.3} ({kmo_lbl}), Bartlett p = {bartlett_p:.4}. {k_keep} factor(s) explain {explained:.1}% of total variance."),
-        apa: Some(format!("PCA with {} rotation retained {k_keep} factors explaining {explained:.1}% of variance (KMO = {kmo:.3}, Bartlett χ²({bartlett_df}) = {bartlett_chi2:.2}, p = {bartlett_p:.4}).", if use_varimax { "Varimax" } else { "no" })),
+        apa: Some(format!("PCA with {} rotation retained {k_keep} factors explaining {explained:.1}% of variance (KMO = {kmo:.3}, Bartlett χ²({bartlett_df}) = {bartlett_chi2:.2}, {}).", if use_varimax { "Varimax" } else { "no" }, crate::stats::fmt_p_apa(bartlett_p))),
         reject_h0: Some(bartlett_p < 0.05 && kmo >= 0.6),
         decision_tone: None,
         tables: vec![

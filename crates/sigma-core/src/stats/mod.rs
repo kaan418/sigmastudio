@@ -18,7 +18,8 @@ pub use advanced::{
 };
 pub use compare_means::{
     one_proportion_col, one_sample_t, one_variance_col, one_way_anova, one_way_anova_core,
-    paired_t, summarized_test, two_proportions_col, two_sample_t, OneWayAnovaCore,
+    paired_t, summarized_test, two_proportions_col, two_sample_t, two_sample_t_with_opts,
+    OneWayAnovaCore,
 };
 pub use descriptive::{
     column_quick_peek, descriptives, descriptives_custom, descriptives_grouped, frequencies,
@@ -94,6 +95,26 @@ pub(crate) fn round2(x: f64) -> f64 {
         return 0.0;
     }
     (x * 100.0).round() / 100.0
+}
+
+/// Format a p-value according to APA 7 (`p < .001`, `p = .042`, `p = .598`).
+pub(crate) fn fmt_p_apa(p: f64) -> String {
+    if !p.is_finite() {
+        return "p = NaN".into();
+    }
+    let p = p.clamp(0.0, 1.0);
+    if p < 0.001 {
+        return "p < .001".into();
+    }
+    if p >= 0.9995 {
+        return "p > .999".into();
+    }
+    let s = format!("{p:.3}");
+    if let Some(rest) = s.strip_prefix("0.") {
+        format!("p = .{rest}")
+    } else {
+        format!("p = {s}")
+    }
 }
 
 /// Public full-precision Welford mean (IEEE-754 f64).
@@ -278,17 +299,10 @@ pub(crate) fn studentized_range_sf(q: f64, k: usize, df: f64) -> f64 {
     }
 
     // Outer integral over chi / sqrt(df) using substitution s = x / sqrt(df)
-    // Log-density of s where df * s^2 ~ Chi2(df)
-    let half_df = 0.5 * df;
-    let ln_gamma = statrs::function::gamma::ln_gamma(half_df);
-    let ln_const = (half_df + 0.5 * df.ln() - 1.0) * 0.0
-        + (1.0 - half_df) * 2.0_f64.ln()
-        + half_df * df.ln()
-        - ln_gamma
-        + 2.0_f64.ln();
     // Exact PDF of S = sqrt(X/df) where X ~ Chi2(df):
     // f_S(s) = 2 * df^(df/2) / (2^(df/2) * Gamma(df/2)) * s^(df-1) * exp(-df * s^2 / 2)
-    let _ = ln_const;
+    let half_df = 0.5 * df;
+    let ln_gamma = statrs::function::gamma::ln_gamma(half_df);
     let ln_pref = 2.0_f64.ln() + half_df * (df / 2.0).ln() - ln_gamma;
 
     let s_std = (1.0 / (2.0 * df)).sqrt();

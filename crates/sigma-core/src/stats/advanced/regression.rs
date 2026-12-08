@@ -186,8 +186,9 @@ pub fn logistic_regression(
             "Omnibus LR χ²({k}) = {lr_chi2:.4}, p = {lr_p:.4}, McFadden R² = {mcfadden:.4}, Accuracy = {acc:.1}%."
         ),
         apa: Some(format!(
-            "Logistic regression predicting {y_col} ({pos_label}) was {}, χ²({k}) = {lr_chi2:.2}, p = {lr_p:.4}, McFadden R² = {mcfadden:.3}, correctly classifying {acc:.1}% of cases.",
-            if reject { "statistically significant" } else { "not statistically significant" }
+            "Logistic regression predicting {y_col} ({pos_label}) was {}, χ²({k}) = {lr_chi2:.2}, {}, McFadden R² = {mcfadden:.3}, correctly classifying {acc:.1}% of cases.",
+            if reject { "statistically significant" } else { "not statistically significant" },
+            crate::stats::fmt_p_apa(lr_p)
         )),
         reject_h0: Some(reject),
         decision_tone: None,
@@ -215,6 +216,6 @@ pub fn logistic_regression(
         r_code: format!("fit <- glm(factor(`{y_col}`) ~ {}, data = data, family = binomial)\nsummary(fit); exp(coef(fit))", x_cols.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" + ")),
         spss_syntax: format!("LOGISTIC REGRESSION VARIABLES {y_col}\n  /METHOD=ENTER {} /PRINT=CI(95).", x_cols.join(" ")),
         save_columns: None,
-        guards: Vec::new(),
+        guards: crate::stats::guards::check_categorical_predictors(ds, x_cols),
     })
 }

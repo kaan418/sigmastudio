@@ -338,9 +338,10 @@ pub fn kaplan_meier_survival(
             format!("Fail to reject H₀ — No significant survival difference across groups (Log-Rank χ²({df}) = {chi2:.3}, p = {p_val:.4}).")
         };
         let apa_s = format!(
-            "Kaplan-Meier survival analysis with a Mantel-Cox log-rank test (N = {}) revealed {} difference between groups, χ²({df}) = {chi2:.2}, p = {p_val:.4}.",
+            "Kaplan-Meier survival analysis with a Mantel-Cox log-rank test (N = {}) revealed {} difference between groups, χ²({df}) = {chi2:.2}, {}.",
             records.len(),
-            if rej { "a statistically significant" } else { "no statistically significant" }
+            if rej { "a statistically significant" } else { "no statistically significant" },
+            crate::stats::fmt_p_apa(p_val)
         );
         (dec, Some(apa_s), Some(rej))
     } else {

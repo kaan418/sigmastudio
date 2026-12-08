@@ -460,12 +460,14 @@ pub fn manova_one_way(
             )
         },
         apa: Some(format!(
-            "A one-way MANOVA revealed a {} multivariate effect of {grp_col} on [{dv_joined}], Pillai's Trace = {pillai_val:.3}, F({:.0}, {:.0}) = {pillai_f:.2}, p = {pillai_p:.4}, partial η² = {pillai_eta:.3}; Wilks' Λ = {wilks_val:.3}, F({:.0}, {:.1}) = {wilks_f:.2}, p = {wilks_p:.4}.",
+            "A one-way MANOVA revealed a {} multivariate effect of {grp_col} on [{dv_joined}], Pillai's Trace = {pillai_val:.3}, F({:.0}, {:.0}) = {pillai_f:.2}, {}, partial η² = {pillai_eta:.3}; Wilks' Λ = {wilks_val:.3}, F({:.0}, {:.1}) = {wilks_f:.2}, {}.",
             if reject { "statistically significant" } else { "non-significant" },
             pillai_df1,
             pillai_df2,
+            crate::stats::fmt_p_apa(pillai_p),
             wilks_df1,
-            wilks_df2
+            wilks_df2,
+            crate::stats::fmt_p_apa(wilks_p)
         )),
         reject_h0: Some(reject),
         decision_tone: None,

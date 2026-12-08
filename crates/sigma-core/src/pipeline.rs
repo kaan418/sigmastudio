@@ -8,7 +8,7 @@ use crate::stats::{
     mixed_linear_model, normality, one_proportion_col, one_sample_t, one_variance_col,
     one_way_anova, p_chart, paired_t, partial_correlation, power_analysis, probability_calc,
     process_capability, ratio_stats, reliability_cronbach, repeated_measures_anova,
-    standalone_graph, summarized_test, time_series_analysis, two_proportions_col, two_sample_t,
+    standalone_graph, summarized_test, time_series_analysis, two_proportions_col, two_sample_t_with_opts,
     two_variances_test, two_way_anova, u_chart, weibull_reliability, wilcoxon_test,
     xbar_r_control_chart, AnalysisResult,
 };
@@ -144,6 +144,8 @@ pub enum AnalysisRequest {
         alternative: String,
         #[serde(default = "default_alpha")]
         alpha: f64,
+        #[serde(default)]
+        assume_equal_var: bool,
     },
     PairedT {
         col1: String,
@@ -634,15 +636,16 @@ pub fn execute_analysis_request(
             g2,
             alternative,
             alpha,
+            assume_equal_var,
         } => {
             if g1.is_empty() && g2.is_empty() {
                 let grps = ds.unique_groups(grp_col)?;
                 if grps.len() < 2 {
                     return Err(format!("Grouping column '{grp_col}' needs at least 2 distinct groups."));
                 }
-                two_sample_t(ds, val_col, grp_col, &grps[0].0, &grps[1].0, alternative, *alpha)
+                two_sample_t_with_opts(ds, val_col, grp_col, &grps[0].0, &grps[1].0, alternative, *alpha, *assume_equal_var)
             } else {
-                two_sample_t(ds, val_col, grp_col, g1, g2, alternative, *alpha)
+                two_sample_t_with_opts(ds, val_col, grp_col, g1, g2, alternative, *alpha, *assume_equal_var)
             }
         }
         AnalysisRequest::PairedT {

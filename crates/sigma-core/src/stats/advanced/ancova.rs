@@ -441,13 +441,14 @@ pub fn ancova_one_way(
     };
 
     let apa = Some(format!(
-        "A one-way ANCOVA controlling for {} showed a {} effect of {} on {}, F({:.0}, {:.0}) = {f_fac:.2}, p = {p_fac:.4}, partial η² = {eta_fac:.3} (R² = {r2:.3}, Adj. R² = {adj_r2:.3}).",
+        "A one-way ANCOVA controlling for {} showed a {} effect of {} on {}, F({:.0}, {:.0}) = {f_fac:.2}, {}, partial η² = {eta_fac:.3} (R² = {r2:.3}, Adj. R² = {adj_r2:.3}).",
         cov_cols.join(", "),
         if reject { "statistically significant" } else { "non-significant" },
         factor_col,
         val_col,
         df_fac,
-        df_err
+        df_err,
+        crate::stats::fmt_p_apa(p_fac)
     ));
 
     let mut tables = vec![

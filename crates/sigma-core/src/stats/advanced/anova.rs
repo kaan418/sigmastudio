@@ -159,7 +159,10 @@ pub fn two_way_anova(
             }
         ),
         apa: Some(format!(
-            "Two-way ANOVA: {factor1} F({df_a}, {df_err}) = {f_a:.2}, p = {p_a:.4}; {factor2} F({df_b}, {df_err}) = {f_b:.2}, p = {p_b:.4}; Interaction F({df_ab}, {df_err}) = {f_ab:.2}, p = {p_ab:.4}."
+            "Two-way ANOVA: {factor1} F({df_a}, {df_err}) = {f_a:.2}, {}; {factor2} F({df_b}, {df_err}) = {f_b:.2}, {}; Interaction F({df_ab}, {df_err}) = {f_ab:.2}, {}.",
+            crate::stats::fmt_p_apa(p_a),
+            crate::stats::fmt_p_apa(p_b),
+            crate::stats::fmt_p_apa(p_ab)
         )),
         reject_h0: Some(reject_int || p_a < alpha || p_b < alpha),
         decision_tone: None,
@@ -258,8 +261,12 @@ pub fn two_variances_test(
             if reject { "Reject H₀; variances differ significantly" } else { "Fail to reject H₀; equal variances plausible" }
         ),
         apa: Some(format!(
-            "Levene's test: F(1, {}) = {lev_f:.2}, p = {lev_p:.4}; F-test: F({}, {}) = {f_stat:.2}, p = {f_p:.4}.",
-            x1.len() + x2.len() - 2, x1.len() - 1, x2.len() - 1
+            "Levene's test: F(1, {}) = {lev_f:.2}, {}; F-test: F({}, {}) = {f_stat:.2}, {}.",
+            x1.len() + x2.len() - 2,
+            crate::stats::fmt_p_apa(lev_p),
+            x1.len() - 1,
+            x2.len() - 1,
+            crate::stats::fmt_p_apa(f_p)
         )),
         reject_h0: Some(reject),
         decision_tone: None,
@@ -501,8 +508,9 @@ pub fn repeated_measures_anova(
             )
         },
         apa: Some(format!(
-            "A one-way repeated measures ANOVA (N = {n}) showed {} effect of condition, F({df1_gg:.2}, {df2_gg:.2}) = {f_stat:.2}, p = {p_gg:.4}, partial η² = {partial_eta2:.3} (Greenhouse-Geisser ε = {gg_eps:.3}).",
-            if reject { "a statistically significant" } else { "no statistically significant" }
+            "A one-way repeated measures ANOVA (N = {n}) showed {} effect of condition, F({df1_gg:.2}, {df2_gg:.2}) = {f_stat:.2}, {}, partial η² = {partial_eta2:.3} (Greenhouse-Geisser ε = {gg_eps:.3}).",
+            if reject { "a statistically significant" } else { "no statistically significant" },
+            crate::stats::fmt_p_apa(p_gg)
         )),
         reject_h0: Some(reject),
         decision_tone: None,

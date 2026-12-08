@@ -435,6 +435,7 @@ fn recipe_stop_on_transform_error_aborts_while_analysis_errors_continue() {
                     g2: "GhostGroup".into(),
                     alternative: "two-sided".into(),
                     alpha: 0.05,
+                    assume_equal_var: false,
                 },
                 chart_styles: vec![],
             },

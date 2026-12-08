@@ -540,8 +540,9 @@ pub fn cox_proportional_hazards(
             }
         ),
         apa: Some(format!(
-            "A Cox proportional hazards model (N = {n_total}, events = {n_events}) predicting time-to-{event_col} from [{x_joined}] was {}, χ²({p_dim}) = {lr_chi2:.2}, p = {lr_p:.4}, Harrell's C = {c_index:.3}.",
-            if reject { "statistically significant" } else { "not statistically significant" }
+            "A Cox proportional hazards model (N = {n_total}, events = {n_events}) predicting time-to-{event_col} from [{x_joined}] was {}, χ²({p_dim}) = {lr_chi2:.2}, {}, Harrell's C = {c_index:.3}.",
+            if reject { "statistically significant" } else { "not statistically significant" },
+            crate::stats::fmt_p_apa(lr_p)
         )),
         reject_h0: Some(reject),
         decision_tone: None,

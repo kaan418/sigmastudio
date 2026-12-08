@@ -1,7 +1,7 @@
 use crate::dataset::Dataset;
 use crate::stats::{
-    mean, median, norm_p_value, round4, sample_var, studentized_range_sf, t_ci, t_p_value,
-    AnalysisResult, ChartSpec, StatTable,
+    fmt_p_apa, mean, median, norm_p_value, round4, sample_var, studentized_range_sf, t_ci,
+    t_p_value, AnalysisResult, ChartSpec, StatTable,
 };
 use statrs::distribution::{Binomial, ChiSquared, ContinuousCDF, Discrete, DiscreteCDF, FisherSnedecor, Normal, StudentsT};
 use std::collections::BTreeMap;
@@ -42,9 +42,10 @@ pub fn one_sample_t(
     let pct = ((1.0 - alpha) * 100.0).round() as i32;
 
     let apa = format!(
-        "A one-sample t-test indicated that {col} (M = {m:.2}, SD = {sd:.2}) was {}significantly different from μ₀ = {mu0}, t({}) = {t_stat:.2}, p = {p_val:.4}, d = {d:.2}.",
+        "A one-sample t-test indicated that {col} (M = {m:.2}, SD = {sd:.2}) was {}significantly different from μ₀ = {mu0}, t({}) = {t_stat:.2}, {}, d = {d:.2}.",
         if reject { "" } else { "not " },
-        n - 1
+        n - 1,
+        fmt_p_apa(p_val)
     );
 
     Ok(AnalysisResult {
@@ -100,6 +101,20 @@ pub fn two_sample_t(
     g2: &str,
     alt: &str,
     alpha: f64,
+) -> Result<AnalysisResult, String> {
+    two_sample_t_with_opts(ds, val_col, grp_col, g1, g2, alt, alpha, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn two_sample_t_with_opts(
+    ds: &Dataset,
+    val_col: &str,
+    grp_col: &str,
+    g1: &str,
+    g2: &str,
+    alt: &str,
+    alpha: f64,
+    assume_equal_var: bool,
 ) -> Result<AnalysisResult, String> {
     let v_idx = ds.col_index(val_col).ok_or_else(|| format!("Column not found: {val_col}"))?;
     let g_idx = ds.col_index(grp_col).ok_or_else(|| format!("Column not found: {grp_col}"))?;
@@ -174,26 +189,27 @@ pub fn two_sample_t(
     let ci_w = t_ci(diff, se_w, df_w, alpha, alt)?;
 
     let d = if sp2 > 0.0 { diff / sp2.sqrt() } else { 0.0 };
-    let used_p = if lev_equal { p_eq } else { p_w };
-    let used_t = if lev_equal { t_eq } else { t_w };
-    let used_df = if lev_equal { df_eq } else { df_w };
+    let used_p = if assume_equal_var { p_eq } else { p_w };
+    let used_t = if assume_equal_var { t_eq } else { t_w };
+    let used_df = if assume_equal_var { df_eq } else { df_w };
     let reject = used_p < alpha;
     let name1 = g_meta.format_label(g1).unwrap_or(g1).to_string();
     let name2 = g_meta.format_label(g2).unwrap_or(g2).to_string();
     let pct = ((1.0 - alpha) * 100.0).round() as i32;
 
     let apa = format!(
-        "An independent-samples {} t-test showed that {name1} (M = {m1:.2}, SD = {sd1:.2}) and {name2} (M = {m2:.2}, SD = {sd2:.2}) {} differ significantly in {val_col}, t({used_df:.1}) = {used_t:.2}, p = {used_p:.4}, d = {d:.2}.",
-        if lev_equal { "Student's" } else { "Welch's" },
-        if reject { "did" } else { "did not" }
+        "An independent-samples {} t-test showed that {name1} (M = {m1:.2}, SD = {sd1:.2}) and {name2} (M = {m2:.2}, SD = {sd2:.2}) {} differ significantly in {val_col}, t({used_df:.1}) = {used_t:.2}, {}, d = {d:.2}.",
+        if assume_equal_var { "Student's" } else { "Welch's" },
+        if reject { "did" } else { "did not" },
+        fmt_p_apa(used_p)
     );
 
     Ok(AnalysisResult {
         title: format!("Independent Samples t-Test — {val_col} by {grp_col}"),
         decision: format!(
-            "Levene's test p = {lev_p:.4} ({}). {} p = {used_p:.4} {} {alpha:.2} → {}.",
-            if lev_equal { "equal variances assumed" } else { "equal variances not assumed" },
-            if lev_equal { "Student t-test" } else { "Welch t-test" },
+            "{} (default: Welch; Levene p = {lev_p:.4}, {}). p = {used_p:.4} {} {alpha:.2} → {}.",
+            if assume_equal_var { "Student t-test" } else { "Welch t-test" },
+            if lev_equal { "equal variances not rejected" } else { "unequal variances detected" },
             if reject { "<" } else { "≥" },
             if reject { "Reject H₀ (significant difference)" } else { "Fail to reject H₀" }
         ),
@@ -296,9 +312,10 @@ pub fn paired_t(
             format!("t({}) = {t_stat:.4}, p = {p_val:.4} ≥ {alpha:.2} → Fail to reject H₀.", n - 1)
         },
         apa: Some(format!(
-            "A paired-samples t-test showed a {} difference between {col1} (M = {:.2}) and {col2} (M = {:.2}), t({}) = {t_stat:.2}, p = {p_val:.4}, dz = {dz:.2}.",
+            "A paired-samples t-test showed a {} difference between {col1} (M = {:.2}) and {col2} (M = {:.2}), t({}) = {t_stat:.2}, {}, dz = {dz:.2}.",
             if reject { "statistically significant" } else { "non-significant" },
-            mean(&s1), mean(&s2), n - 1
+            mean(&s1), mean(&s2), n - 1,
+            fmt_p_apa(p_val)
         )),
         reject_h0: Some(reject),
         decision_tone: None,
@@ -580,9 +597,10 @@ pub fn one_way_anova(
             if reject { "Reject H₀; significant mean difference across groups" } else { "Fail to reject H₀" }
         ),
         apa: Some(format!(
-            "A one-way ANOVA revealed a {} effect of {grp_col} on {val_col}, F({}, {}) = {f_stat:.2}, p = {p_val:.4}, η² = {eta_sq:.3}.",
+            "A one-way ANOVA revealed a {} effect of {grp_col} on {val_col}, F({}, {}) = {f_stat:.2}, {}, η² = {eta_sq:.3}.",
             if reject { "statistically significant" } else { "non-significant" },
-            k - 1, n_total - k
+            k - 1, n_total - k,
+            fmt_p_apa(p_val)
         )),
         reject_h0: Some(reject),
         decision_tone: None,
@@ -630,7 +648,7 @@ pub fn summarized_test(
             Ok(AnalysisResult {
                 title: "Summarized 1-Sample Z-Test".into(),
                 decision: format!("z = {z:.4}, p = {pv:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("z = {z:.2}, p = {pv:.4}, {pct}% CI [{:.2}, {:.2}].", m - zc * se, m + zc * se)),
+                apa: Some(format!("z = {z:.2}, {}, {pct}% CI [{:.2}, {:.2}].", fmt_p_apa(pv), m - zc * se, m + zc * se)),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -658,7 +676,7 @@ pub fn summarized_test(
             Ok(AnalysisResult {
                 title: "Summarized 1-Sample t-Test".into(),
                 decision: format!("t({}) = {t:.4}, p = {pv:.4} → {}.", n - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("t({}) = {t:.2}, p = {pv:.4}, d = {d:.2}, {pct}% Diff CI {}.", n - 1, fmt_ci(ci))),
+                apa: Some(format!("t({}) = {t:.2}, {}, d = {d:.2}, {pct}% Diff CI {}.", n - 1, fmt_p_apa(pv), fmt_ci(ci))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -690,7 +708,7 @@ pub fn summarized_test(
             Ok(AnalysisResult {
                 title: "Summarized 2-Sample t-Test".into(),
                 decision: format!("Welch t({df_w:.1}) = {t_w:.4}, p = {p_w:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("Welch t({df_w:.1}) = {t_w:.2}, p = {p_w:.4}, d = {d:.2}.")),
+                apa: Some(format!("Welch t({df_w:.1}) = {t_w:.2}, {}, d = {d:.2}.", fmt_p_apa(p_w))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -729,7 +747,7 @@ pub fn summarized_test(
             Ok(AnalysisResult {
                 title: "Summarized 1-Proportion Test".into(),
                 decision: format!("p̂ = {ph:.4} ({x}/{n}), Exact p = {exact_p:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("p̂ = {ph:.3} ({x}/{n}), exact binomial p = {exact_p:.4}, {pct}% Wilson CI [{:.3}, {:.3}].", center - half, center + half)),
+                apa: Some(format!("p̂ = {ph:.3} ({x}/{n}), exact binomial {}, {pct}% Wilson CI [{:.3}, {:.3}].", fmt_p_apa(exact_p), center - half, center + half)),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -754,7 +772,7 @@ pub fn summarized_test(
             Ok(AnalysisResult {
                 title: "Summarized 2-Proportions Test".into(),
                 decision: format!("p₁ − p₂ = {diff:.4}, z = {z:.4}, p = {pv:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("Two-proportion z-test: z = {z:.2}, p = {pv:.4}, Δp = {diff:.3}.")),
+                apa: Some(format!("Two-proportion z-test: z = {z:.2}, {}, Δp = {diff:.3}.", fmt_p_apa(pv))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -783,7 +801,7 @@ pub fn summarized_test(
             Ok(AnalysisResult {
                 title: "Summarized 1-Variance Test".into(),
                 decision: format!("χ²({}) = {chi2:.4}, p = {pv:.4} → {}.", n - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("χ²({}) = {chi2:.2}, p = {pv:.4}.", n - 1)),
+                apa: Some(format!("χ²({}) = {chi2:.2}, {}.", n - 1, fmt_p_apa(pv))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {

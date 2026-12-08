@@ -1,5 +1,5 @@
 use crate::dataset::Dataset;
-use crate::stats::{mean, round2, round4, sample_var, AnalysisResult, ChartSpec, StatTable};
+use crate::stats::{fmt_p_apa, mean, round2, round4, sample_var, AnalysisResult, ChartSpec, StatTable};
 use statrs::distribution::{Continuous, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 use std::collections::BTreeMap;
 
@@ -289,7 +289,8 @@ pub fn time_series_analysis(
             slope.abs()
         ),
         apa: Some(format!(
-            "Linear trend analysis over N = {n} periods yielded slope b = {slope:.4} (p = {p_val:.4}, R² = {r2:.3}, MAPE = {mape:.2}%)."
+            "Linear trend analysis over N = {n} periods yielded slope b = {slope:.4} ({}, R² = {r2:.3}, MAPE = {mape:.2}%).",
+            fmt_p_apa(p_val)
         )),
         reject_h0: Some(p_val < 0.05),
         decision_tone: None,

@@ -516,10 +516,11 @@ pub fn mixed_linear_model(
             }
         ),
         apa: Some(format!(
-            "A two-level linear mixed model ({method_str}) clustering {y_col} within {n_groups} {grp_col} groups (N = {n_total}) yielded ICC = {icc:.3} (τ² = {:.3}, σ² = {:.3}), with random intercepts {} model fit over OLS, χ²(1) = {lrt_chi2:.2}, p = {lrt_p:.4}.",
+            "A two-level linear mixed model ({method_str}) clustering {y_col} within {n_groups} {grp_col} groups (N = {n_total}) yielded ICC = {icc:.3} (τ² = {:.3}, σ² = {:.3}), with random intercepts {} model fit over OLS, χ²(1) = {lrt_chi2:.2}, {}.",
             fit.tau2,
             fit.sigma2,
-            if reject { "significantly improving" } else { "not significantly improving" }
+            if reject { "significantly improving" } else { "not significantly improving" },
+            crate::stats::fmt_p_apa(lrt_p)
         )),
         reject_h0: Some(reject),
         decision_tone: None,
