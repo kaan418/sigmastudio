@@ -118,9 +118,9 @@ html, body, #root {
 
 /* TOP MENUBAR (CLEAN GRAPHITE COBALT HEADER) */
 .menubar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  height: 38px; padding: 0 12px; background: var(--surface);
-  border-bottom: 1px solid var(--border); user-select: none; z-index: 50; overflow: hidden;
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  height: 38px; padding: 0 12px; background: var(--surface); flex-shrink: 0;
+  border-bottom: 1px solid var(--border); user-select: none; z-index: 50; overflow: visible;
 }
 .menubar-left, .menubar-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .brand-title {
@@ -131,6 +131,7 @@ html, body, #root {
 .menu-trigger {
   background: transparent; border: none; color: var(--text); padding: 5px 9px;
   border-radius: 6px; cursor: pointer; font-size: 12.5px; font-weight: 500;
+  white-space: nowrap;
 }
 .menu-trigger:hover, .menu-item.open > .menu-trigger { background: var(--surface-alt); color: var(--primary); }
 .dropdown {
