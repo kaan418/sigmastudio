@@ -156,11 +156,13 @@ npm run build:web
   - Plot Studio (journal themes, custom typography/aspect ratio, 300 DPI PNG & Vector SVG export)
   - Reproducible `.sigmarecipe` pipelines & 100% client-side WASM Browser Demo (`sigma-wasm`)
   - Advanced SPSS & Minitab models: One-Way MANOVA, Linear Mixed Models (HLM), Cox Proportional Hazards, $2^k$ Factorial DoE + Lenth PSE, 2-Parameter Weibull Reliability MLE, and Mini-Syntax / Script Runner
-- **v0.3.1 (Current):**
+- **v0.3.1:**
   - APA 7 $p$-value formatting (`p < .001`, no leading zero) across all statistical summaries
   - Welch's $t$-test as default for Independent Samples $t$-test (with explicit Student opt-in)
   - Categorical (`Nominal`/`Ordinal`) predictor Assumption Guard warning in linear & logistic regression
   - Responsive menubar/toolbar layout for `1280px` / narrow WASM viewports & desktop-only updater hidden in web demo
+- **v0.3.2 (Current):**
+  - Hotfix restoring menubar dropdown visibility (`File`, `Data`, `Transform`, `Analyze`, `Graphs`) across Desktop and WASM Web Demo
 - **Next (v0.3.x Packaging):**
   - Winget / Scoop / Homebrew Cask packaging
 

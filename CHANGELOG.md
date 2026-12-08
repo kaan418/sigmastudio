@@ -3,6 +3,13 @@
 All notable changes to **SigmaStudio** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-09
+
+Hotfix release restoring menubar dropdown visibility across Desktop and WASM Web Demo.
+
+### Fixed
+- **Menubar Dropdown Clipping:** Removed `overflow: hidden` from `.menubar` (`overflow: visible; position: relative; flex-shrink: 0;`) and added `white-space: nowrap` to `.menu-trigger` in `src/styles.css` so `File`, `Data`, `Transform`, `Analyze`, and `Graphs` dropdown menus render cleanly above the toolbar and data grid without clipping.
+
 ## [0.3.1] - 2026-12-09
 
 Academic polish, responsive UI refinement, and documentation/showcase refresh.
