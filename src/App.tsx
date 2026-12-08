@@ -1381,7 +1381,7 @@ export default function App() {
               onClick={() => setAboutOpen(true)}
               title="About SigmaStudio"
             >
-              SigmaStudio v0.3.0
+              SigmaStudio v0.3.1
             </button>
             <span className="status-mono">
               {meta
@@ -1611,7 +1611,7 @@ export default function App() {
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                 <SigmaLogo size={44} />
                 <div>
-                  <strong style={{ fontSize: 15 }}>SigmaStudio Desktop v0.3.0</strong>
+                  <strong style={{ fontSize: 15 }}>SigmaStudio Desktop v0.3.1</strong>
                   <div style={{ color: "var(--text-muted)", fontSize: 12 }}>
                     100% Pure-Rust Statistical Workbench · Tauri v2 · Apache ECharts
                   </div>
@@ -1650,7 +1650,7 @@ export default function App() {
       )}
 
       {!isWebDemo && (
-        <UpdaterModal open={updaterOpen} currentVersion="0.3.0" onClose={() => setUpdaterOpen(false)} />
+        <UpdaterModal open={updaterOpen} currentVersion="0.3.1" onClose={() => setUpdaterOpen(false)} />
       )}
 
       {toast && <div className={`toast ${toast.err ? "err" : ""}`}>{toast.msg}</div>}

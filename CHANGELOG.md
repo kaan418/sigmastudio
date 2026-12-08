@@ -3,6 +3,24 @@
 All notable changes to **SigmaStudio** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-09
+
+Academic polish, responsive UI refinement, and documentation/showcase refresh.
+
+### Changed
+- **APA 7 $p$-Value Formatting (`fmt_p_apa`):** All APA summary sentences across `sigma-core` now format $p$-values per APA 7 (`p < .001`, leading zero omitted such as `p = .042`, `p > .999`), eliminating `p = 0.0000`.
+- **Welch's $t$-Test as Default:** Independent Samples $t$-Test (`two_sample_t`) now uses Welch's $t$-test by default instead of Levene-gated Student/Welch switching; Levene's test and Student's $t$-test remain in the table with an explicit *"Assume equal variances (Student's t-test)"* checkbox in the dialog.
+- **Responsive Menubar & Toolbar:** Added responsive breakpoints (`1360px`, `1080px`, `860px`) so `Search analyses... Ctrl+K` and toolbar controls fit cleanly without clipping in `1280px` and narrow WASM browser viewports.
+- **Code Hygiene:** Removed unused `ln_const` dead code in `studentized_range_sf`.
+
+### Added
+- **Categorical Predictor Guard (`check_categorical_predictors`):** Linear and Binary Logistic Regression now emit an Assumption Guard warning whenever `Nominal` or `Ordinal` numeric columns are passed as continuous predictors.
+- **Verification (`v031_polish.rs`):** Added 3 regression tests verifying APA 7 $p$-formatting, Welch-default / Student opt-in + legacy JSON deserialization, and Nominal/Ordinal regression guards (**108/108** workspace tests passing).
+
+### Fixed
+- **WASM Demo Menu:** Hidden the desktop-only *Check for Updates* menu item, About button, and updater modal when running in browser WASM demo mode.
+- **Documentation & Showcase:** Fixed `B<sub>1</sub>–B<sub>95</sub>` rendering and test-count consistency in `README.md` and `VALIDATION.md`, and refreshed `v0.3.1` screenshots and `docs/demo.gif`.
+
 ## [0.3.0] - 2026-12-07
 
 Major statistical, visualization, workflow automation, and browser-demo release — adding Data Wrangling, Deterministic Assumption Guard, Plot Studio, `.sigmarecipe` pipelines, a 100% client-side WASM web demo, MANOVA, Linear Mixed Models (HLM), Cox Proportional Hazards, $2^k$ Factorial DoE, Weibull Reliability MLE, and a Mini-Syntax Runner in pure Rust (`sigma-core`).
