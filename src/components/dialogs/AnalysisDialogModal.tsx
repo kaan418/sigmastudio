@@ -19,10 +19,10 @@ export function AnalysisDialogModal(props: DialogProps) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+      <div className="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="analysis-dialog-title" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span>{title}</span>
-          <button className="tb-btn" onClick={onClose}>×</button>
+          <span id="analysis-dialog-title">{title}</span>
+          <button className="tb-btn" onClick={onClose} aria-label="Close">×</button>
         </div>
 
         <div className={`modal-body ${showHints ? "" : "hide-hints"}`}>

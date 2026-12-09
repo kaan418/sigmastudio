@@ -34,13 +34,13 @@ export function WhichTestWizard({ open, onClose, onPick }: WizardProps) {
 
   return (
     <div className="modal-backdrop" onClick={close}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="wizard-modal-title" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <span id="wizard-modal-title" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
             <Compass size={16} strokeWidth={1.75} />
             Which Statistical Test Should I Use?
           </span>
-          <button className="tb-btn ghost" onClick={close}><X size={15} /></button>
+          <button className="tb-btn ghost" onClick={close} aria-label="Close"><X size={15} /></button>
         </div>
         <div className="modal-body">
           {step !== "root" && (
