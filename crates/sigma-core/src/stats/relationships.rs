@@ -1,6 +1,7 @@
-use crate::dataset::Dataset;
+use crate::dataset::{Dataset, Measure, VarType};
 use crate::stats::{
-    fmt_p_apa, mean, rank_data, round2, round4, sample_var, AnalysisResult, ChartSpec, StatTable,
+    fmt_p_apa, mean, pearson_r_ci, rank_data, round2, round4, sample_var, AnalysisResult,
+    ChartSpec, StatTable,
 };
 use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
@@ -88,11 +89,12 @@ pub fn correlation_matrix(
     headers.extend(cols.iter().cloned());
     let mut rows = Vec::new();
     let mut z_mat: Vec<Vec<f64>> = Vec::new();
+    let mut pearson_ci_rows: Vec<Vec<serde_json::Value>> = Vec::new();
 
     for (i, c1) in cols.iter().enumerate() {
         let mut row = vec![serde_json::json!(c1)];
         let mut z_row = Vec::new();
-        for (j, _) in cols.iter().enumerate() {
+        for (j, c2) in cols.iter().enumerate() {
             if i == j {
                 row.push(serde_json::json!("1.000"));
                 z_row.push(1.0);
@@ -122,6 +124,19 @@ pub fn correlation_matrix(
                     "kendall" => kendall_tau_b(&xs, &ys),
                     _ => pearson_r_p(&xs, &ys),
                 };
+                if method == "pearson" && i < j {
+                    if let Some((ci_lo, ci_hi)) = pearson_r_ci(r_val, xs.len(), 0.05) {
+                        pearson_ci_rows.push(vec![
+                            serde_json::json!(c1),
+                            serde_json::json!(c2),
+                            serde_json::json!(round4(r_val)),
+                            serde_json::json!(round4(ci_lo)),
+                            serde_json::json!(round4(ci_hi)),
+                            serde_json::json!(round4(p_val)),
+                            serde_json::json!(xs.len()),
+                        ]);
+                    }
+                }
                 let star = if p_val < 0.01 { "**" } else if p_val < 0.05 { "*" } else { "" };
                 row.push(serde_json::json!(format!("{r_val:.4}{star} (p={p_val:.4})")));
                 z_row.push(round4(r_val));
@@ -150,6 +165,30 @@ pub fn correlation_matrix(
         Vec::new()
     };
 
+    let mut tables = vec![StatTable {
+        caption: format!("Correlations ({method})"),
+        headers,
+        rows,
+    }];
+    if method == "pearson" && !pearson_ci_rows.is_empty() {
+        tables.push(StatTable {
+            caption: "Pairwise Pearson Correlations with 95% CI (Fisher z)".into(),
+            headers: vec![
+                "Variable 1",
+                "Variable 2",
+                "r",
+                "95% CI Lower",
+                "95% CI Upper",
+                "p-value",
+                "N",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            rows: pearson_ci_rows,
+        });
+    }
+
     let c_list = cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
     Ok(AnalysisResult {
         title: format!("Correlation Matrix ({method})"),
@@ -157,11 +196,7 @@ pub fn correlation_matrix(
         apa: None,
         reject_h0: None,
         decision_tone: None,
-        tables: vec![StatTable {
-            caption: format!("Correlations ({method})"),
-            headers,
-            rows,
-        }],
+        tables,
         charts: vec![ChartSpec {
             title: format!("Correlation Heatmap ({method})"),
             chart_type: "heatmap".into(),
@@ -407,12 +442,134 @@ pub fn ols_fit_core(ys: &[f64], x_vecs: &[Vec<f64>]) -> Result<OlsFitCore, Strin
     })
 }
 
+pub(crate) struct ExpandedPredictors {
+    pub names: Vec<String>,
+    pub x_vecs: Vec<Vec<f64>>,
+    pub has_categorical: bool,
+    pub coded_summary: Vec<(String, String, usize)>,
+    pub r_terms: Vec<String>,
+}
+
+pub(crate) fn is_categorical_predictor(
+    ds: &Dataset,
+    col_idx: usize,
+    col_name: &str,
+    reference_levels: &BTreeMap<String, String>,
+) -> bool {
+    let meta = &ds.variables[col_idx];
+    meta.var_type == VarType::Text
+        || matches!(meta.measure, Measure::Nominal | Measure::Ordinal)
+        || reference_levels.contains_key(col_name)
+}
+
+pub(crate) fn build_regression_predictors(
+    ds: &Dataset,
+    x_cols: &[String],
+    valid_rows: &[usize],
+    reference_levels: &BTreeMap<String, String>,
+) -> Result<ExpandedPredictors, String> {
+    let n = valid_rows.len();
+    let mut names = Vec::new();
+    let mut x_vecs = Vec::new();
+    let mut has_categorical = false;
+    let mut coded_summary = Vec::new();
+    let mut r_terms = Vec::new();
+
+    for col in x_cols {
+        let xi = ds
+            .col_index(col)
+            .ok_or_else(|| format!("Column not found: {col}"))?;
+        let meta = &ds.variables[xi];
+        if is_categorical_predictor(ds, xi, col, reference_levels) {
+            has_categorical = true;
+            let mut row_vals = Vec::with_capacity(n);
+            let mut distinct = BTreeSet::new();
+            for &r in valid_rows {
+                let lbl = ds
+                    .valid_text_at(xi, r)
+                    .ok_or_else(|| format!("Missing categorical value in '{col}' at row {r}"))?;
+                distinct.insert(lbl.clone());
+                row_vals.push(lbl);
+            }
+            let levels: Vec<String> = distinct.into_iter().collect();
+            if levels.len() < 2 {
+                return Err(format!(
+                    "Categorical predictor '{col}' has fewer than 2 distinct levels in complete cases."
+                ));
+            }
+            if levels.len() > 50 {
+                return Err(format!(
+                    "Categorical predictor '{col}' has {} distinct levels (maximum supported for dummy coding is 50).",
+                    levels.len()
+                ));
+            }
+            let ref_lvl = if let Some(req) = reference_levels.get(col) {
+                let mapped = meta.format_label(req).unwrap_or(req).to_string();
+                if levels.contains(&mapped) {
+                    mapped
+                } else {
+                    levels[0].clone()
+                }
+            } else {
+                levels[0].clone()
+            };
+
+            let mut k_dum = 0usize;
+            for lvl in &levels {
+                if lvl == &ref_lvl {
+                    continue;
+                }
+                let indicator: Vec<f64> = row_vals
+                    .iter()
+                    .map(|v| if v == lvl { 1.0 } else { 0.0 })
+                    .collect();
+                names.push(format!("{col} [{lvl} vs {ref_lvl}]"));
+                x_vecs.push(indicator);
+                k_dum += 1;
+            }
+            let esc_ref = ref_lvl.replace('"', "\\\"");
+            r_terms.push(format!("relevel(factor(`{col}`), ref = \"{esc_ref}\")"));
+            coded_summary.push((col.clone(), ref_lvl, k_dum));
+        } else {
+            let mut col_v = Vec::with_capacity(n);
+            for &r in valid_rows {
+                let v = ds
+                    .valid_numeric_at(xi, r)
+                    .ok_or_else(|| format!("Missing numeric value in '{col}' at row {r}"))?;
+                col_v.push(v);
+            }
+            names.push(col.clone());
+            x_vecs.push(col_v);
+            r_terms.push(format!("`{col}`"));
+        }
+    }
+
+    Ok(ExpandedPredictors {
+        names,
+        x_vecs,
+        has_categorical,
+        coded_summary,
+        r_terms,
+    })
+}
+
 pub fn linear_regression(
     ds: &Dataset,
     y_col: &str,
     x_cols: &[String],
     alpha: f64,
     save_cols: bool,
+) -> Result<AnalysisResult, String> {
+    linear_regression_with_opts(ds, y_col, x_cols, alpha, save_cols, &BTreeMap::new())
+}
+
+pub fn linear_regression_with_opts(
+    ds: &Dataset,
+    y_col: &str,
+    x_cols: &[String],
+    alpha: f64,
+    save_cols: bool,
+    reference_levels: &BTreeMap<String, String>,
 ) -> Result<AnalysisResult, String> {
     if x_cols.is_empty() {
         return Err("Select at least 1 independent variable (X).".into());
@@ -425,26 +582,33 @@ pub fn linear_regression(
 
     let mut row_indices = Vec::new();
     let mut ys = Vec::new();
-    let mut x_vecs: Vec<Vec<f64>> = vec![Vec::new(); xis.len()];
     for r in 0..ds.n_rows {
-        let vy = ds.valid_numeric_at(yi, r);
-        let vx: Option<Vec<f64>> = xis.iter().map(|&xi| ds.valid_numeric_at(xi, r)).collect();
-        if let (Some(y), Some(xv)) = (vy, vx) {
+        let Some(y) = ds.valid_numeric_at(yi, r) else {
+            continue;
+        };
+        let all_x_ok = x_cols.iter().zip(xis.iter()).all(|(name, &xi)| {
+            if is_categorical_predictor(ds, xi, name, reference_levels) {
+                ds.valid_text_at(xi, r).is_some()
+            } else {
+                ds.valid_numeric_at(xi, r).is_some()
+            }
+        });
+        if all_x_ok {
             row_indices.push(r);
             ys.push(y);
-            for (k, val) in xv.into_iter().enumerate() {
-                x_vecs[k].push(val);
-            }
         }
     }
+    let expanded = build_regression_predictors(ds, x_cols, &row_indices, reference_levels)?;
+    let x_names = &expanded.names;
+    let x_vecs = &expanded.x_vecs;
     let n = ys.len();
-    let k = x_cols.len();
+    let k = x_names.len();
     let p = k + 1;
     if n <= p + 1 {
         return Err("Not enough complete observations for linear regression.".into());
     }
 
-    let fit = ols_fit_core(&ys, &x_vecs)?;
+    let fit = ols_fit_core(&ys, x_vecs)?;
     let beta = &fit.beta;
     let fitted = &fit.fitted;
     let resid = &fit.residuals;
@@ -496,7 +660,7 @@ pub fn linear_regression(
             None
         };
         let mut row = vec![
-            serde_json::json!(if j == 0 { "(Constant)".to_string() } else { x_cols[j - 1].clone() }),
+            serde_json::json!(if j == 0 { "(Constant)".to_string() } else { x_names[j - 1].clone() }),
             serde_json::json!(round4(b)),
             serde_json::json!(round4(se)),
             serde_json::json!(std_beta),
@@ -510,7 +674,7 @@ pub fn linear_regression(
     }
 
     let mut eq = format!("{y_col} = {:.4}", beta[0]);
-    for (i, name) in x_cols.iter().enumerate() {
+    for (i, name) in x_names.iter().enumerate() {
         let b = beta[i + 1];
         eq.push_str(&format!(" {} {:.4}·{name}", if b >= 0.0 { "+" } else { "-" }, b.abs()));
     }
@@ -531,11 +695,11 @@ pub fn linear_regression(
     let mut coef_headers = vec!["Variable", "B", "Std. Error", "Beta", "t", "p-value"].into_iter().map(String::from).collect::<Vec<_>>();
     if k >= 2 { coef_headers.push("VIF".into()); }
 
-    let chart = if k == 1 {
+    let chart = if k == 1 && !expanded.has_categorical {
         ChartSpec {
-            title: format!("Regression Fit: {y_col} vs {}", x_cols[0]),
+            title: format!("Regression Fit: {y_col} vs {}", x_names[0]),
             chart_type: "scatter_reg".into(),
-            payload: serde_json::json!({ "x": x_vecs[0], "y": ys, "fitted": fitted.as_slice(), "x_name": x_cols[0], "y_name": y_col }),
+            payload: serde_json::json!({ "x": x_vecs[0], "y": ys, "fitted": fitted.as_slice(), "x_name": x_names[0], "y_name": y_col }),
         }
     } else {
         ChartSpec {
@@ -545,13 +709,13 @@ pub fn linear_regression(
         }
     };
 
-    let vif_pairs: Vec<(String, f64)> = x_cols
+    let vif_pairs: Vec<(String, f64)> = x_names
         .iter()
         .zip(vifs.iter())
         .filter_map(|(name, v)| v.map(|val| (name.clone(), val)))
         .collect();
     let mut reg_guards = crate::stats::guards::check_linear_regression(resid, &vif_pairs, dw, alpha);
-    reg_guards.extend(crate::stats::guards::check_categorical_predictors(ds, x_cols));
+    reg_guards.extend(crate::stats::guards::check_categorical_coding_info(&expanded.coded_summary));
 
     Ok(AnalysisResult {
         title: format!("Linear Regression — {y_col}"),
@@ -586,7 +750,7 @@ pub fn linear_regression(
             StatTable { caption: "Coefficients".into(), headers: coef_headers, rows: coef_rows },
         ],
         charts: vec![chart],
-        r_code: format!("model <- lm(`{y_col}` ~ {}, data = data)\nsummary(model)", x_cols.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" + ")),
+        r_code: format!("model <- lm(`{y_col}` ~ {}, data = data)\nsummary(model)", expanded.r_terms.join(" + ")),
         spss_syntax: format!("REGRESSION /DEPENDENT {y_col} /METHOD=ENTER {}.", x_cols.join(" ")),
         save_columns,
         guards: reg_guards,

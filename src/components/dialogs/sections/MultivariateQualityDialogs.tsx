@@ -4,15 +4,23 @@ import type { DialogFormState } from "../dialogState";
 
 export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<DialogKind, null>; s: DialogFormState }) {
   const {
-    allNames, numNames, selCols, setSelCols, colA, setColA, colB, setColB, grpCol, setGrpCol,
+    allVars, allNames, numNames, selCols, setSelCols, colA, setColA, colB, setColB, grpCol, setGrpCol,
     corrMethod, setCorrMethod, saveCols, setSaveCols, opt1, setOpt1, nFactors, setNFactors,
-    kClusters, setKClusters, expectedStr, setExpectedStr,
+    kClusters, setKClusters, expectedStr, setExpectedStr, catRefLevels, setCatRefLevels, catLevelOptions,
     distName, setDistName, probMode, setProbMode, probVal, setProbVal, distP, setDP,
     pwTest, setPwTest, pwSolve, setPwSolve, pwEffect, setPwEffect, pwTarget, setPwTarget, pwN, setPwN,
     spcSubgroup, setSpcSubgroup, capLsl, setCapLsl, capTarget, setCapTarget, capUsl, setCapUsl,
     attrSizeCol, setAttrSizeCol, attrConstSize, setAttrConstSize, gageTol, setGageTol,
     kmEventVal, setKmEventVal, doeOrder, setDoeOrder,
   } = s;
+
+  const selectedCatPredictors = (dialog === "regression" || dialog === "logistic")
+    ? selCols.filter((c) => {
+        if (c === colA) return false;
+        const m = allVars.find((v) => v.name === c);
+        return Boolean(m && (m.var_type === "Text" || m.measure === "Nominal" || m.measure === "Ordinal"));
+      })
+    : [];
 
   return (
     <>
@@ -116,18 +124,68 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
 
       {dialog === "regression" && (
         <>
-          <div className="modal-hint">Fits Ordinary Least Squares (OLS) linear regression with R², ANOVA F, Standardized Beta, VIF, and Durbin-Watson.</div>
+          <div className="modal-hint">Fits Ordinary Least Squares (OLS) linear regression with R², ANOVA F, Standardized Beta, VIF, Durbin-Watson, and automatic dummy coding for categorical predictors.</div>
           <div className="field"><label>Dependent Variable (Y)</label><select value={colA} onChange={(e) => { const next = e.target.value; setColA(next); setSelCols((prev) => prev.filter((c) => c !== next)); }}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-          <TransferBox available={numNames.filter((n) => n !== colA)} selected={selCols.filter((n) => n !== colA)} onChange={setSelCols} rightTitle="Independent Predictors (X)" />
+          <TransferBox available={allNames.filter((n) => n !== colA)} selected={selCols.filter((n) => n !== colA)} onChange={setSelCols} rightTitle="Predictors (X — Numeric or Categorical)" />
+          {selectedCatPredictors.length > 0 && (
+            <div className="opt-panel">
+              <div style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
+                Reference Categories (Dummy Coding)
+              </div>
+              <div className="opt-panel-body">
+                {selectedCatPredictors.map((col) => {
+                  const opts = catLevelOptions[col] ?? [];
+                  const labels = Array.from(new Set(opts.map((o) => o[1] || o[0]))).sort((a, b) => a.localeCompare(b));
+                  const val = catRefLevels[col] ?? labels[0] ?? "";
+                  return (
+                    <div key={col} className="field-row" style={{ alignItems: "center" }}>
+                      <label style={{ fontSize: 12 }}>{col} reference:</label>
+                      <select
+                        value={val}
+                        onChange={(e) => setCatRefLevels((prev) => ({ ...prev, [col]: e.target.value }))}
+                      >
+                        {labels.map((lbl) => <option key={lbl} value={lbl}>{lbl}</option>)}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="check-row"><label><input type="checkbox" checked={saveCols} onChange={(e) => setSaveCols(e.target.checked)} /> Save Predicted (<code>PRE_{colA}</code>) &amp; Residuals (<code>RES_{colA}</code>)</label></div>
         </>
       )}
 
       {dialog === "logistic" && (
         <>
-          <div className="modal-hint">Fits Binary Logistic Regression via Newton-Raphson IRLS, reporting Wald χ², Odds Ratios Exp(B), McFadden R², and Classification Table.</div>
+          <div className="modal-hint">Fits Binary Logistic Regression via Newton-Raphson IRLS with Wald χ², Odds Ratios Exp(B), McFadden R², Classification Table, and automatic categorical dummy coding.</div>
           <div className="field"><label>Binary Dependent Variable (2 Classes)</label><select value={colA} onChange={(e) => { const next = e.target.value; setColA(next); setSelCols((prev) => prev.filter((c) => c !== next)); }}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-          <TransferBox available={numNames.filter((n) => n !== colA)} selected={selCols.filter((n) => n !== colA)} onChange={setSelCols} rightTitle="Numeric Predictors (X)" />
+          <TransferBox available={allNames.filter((n) => n !== colA)} selected={selCols.filter((n) => n !== colA)} onChange={setSelCols} rightTitle="Predictors (X — Numeric or Categorical)" />
+          {selectedCatPredictors.length > 0 && (
+            <div className="opt-panel">
+              <div style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
+                Reference Categories (Dummy Coding)
+              </div>
+              <div className="opt-panel-body">
+                {selectedCatPredictors.map((col) => {
+                  const opts = catLevelOptions[col] ?? [];
+                  const labels = Array.from(new Set(opts.map((o) => o[1] || o[0]))).sort((a, b) => a.localeCompare(b));
+                  const val = catRefLevels[col] ?? labels[0] ?? "";
+                  return (
+                    <div key={col} className="field-row" style={{ alignItems: "center" }}>
+                      <label style={{ fontSize: 12 }}>{col} reference:</label>
+                      <select
+                        value={val}
+                        onChange={(e) => setCatRefLevels((prev) => ({ ...prev, [col]: e.target.value }))}
+                      >
+                        {labels.map((lbl) => <option key={lbl} value={lbl}>{lbl}</option>)}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </>
       )}
 

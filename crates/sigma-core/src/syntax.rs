@@ -632,12 +632,14 @@ pub fn parse_syntax_script(script: &str) -> Result<Vec<RecipeStep>, String> {
                         x_cols,
                         alpha: 0.05,
                         save_cols: false,
+                        reference_levels: std::collections::BTreeMap::new(),
                     }
                 } else {
                     AnalysisRequest::LogisticRegression {
                         y_col: y_col.clone(),
                         x_cols,
                         alpha: 0.05,
+                        reference_levels: std::collections::BTreeMap::new(),
                     }
                 };
                 steps.push(RecipeStep::Analysis {

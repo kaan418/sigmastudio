@@ -73,6 +73,9 @@ export interface DialogFormState {
   setSaveCols: Dispatch<SetStateAction<boolean>>;
   expectedStr: string;
   setExpectedStr: Dispatch<SetStateAction<string>>;
+  catRefLevels: Record<string, string>;
+  setCatRefLevels: Dispatch<SetStateAction<Record<string, string>>>;
+  catLevelOptions: Record<string, [string, string][]>;
 
   nFactors: string;
   setNFactors: Dispatch<SetStateAction<string>>;
@@ -235,6 +238,8 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
   const [opt3, setOpt3] = useState(true);
   const [saveCols, setSaveCols] = useState(false);
   const [expectedStr, setExpectedStr] = useState("");
+  const [catRefLevels, setCatRefLevels] = useState<Record<string, string>>({});
+  const [catLevelOptions, setCatLevelOptions] = useState<Record<string, [string, string][]>>({});
 
   // Phase 3 / 4 specific states
   const [nFactors, setNFactors] = useState("");
@@ -417,9 +422,13 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setColA(defaultNum("Claim_Amount", 0));
       setSelCols([defaultNum("Vehicle_Age", 1), defaultNum("Age", 2)].filter((v, i, a) => v && v !== defaultNum("Claim_Amount", 0) && a.indexOf(v) === i));
       setSaveCols(false);
+      setCatRefLevels({});
+      setCatLevelOptions({});
     } else if (dialog === "logistic") {
       setColA(defaultCat("Policy_Type"));
       setSelCols([defaultNum("Claim_Amount", 0), defaultNum("Premium", 1)].filter((v, i, a) => v && a.indexOf(v) === i));
+      setCatRefLevels({});
+      setCatLevelOptions({});
     } else if (dialog === "reliability" || dialog === "friedman" || dialog === "repeated_anova") {
       const def = ["Baseline", "Week4", "Week8"].filter((c) => numNames.includes(c));
       const def2 = ["Claim_Amount", "Prior_Claim", "Next_Claim"].filter((c) => numNames.includes(c));
@@ -551,6 +560,44 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dialog, vlIdx]);
 
+  useEffect(() => {
+    if (dialog !== "regression" && dialog !== "logistic") return;
+    const catCols = selCols.filter((c) => {
+      const m = allVars.find((v) => v.name === c);
+      return m && (m.var_type === "Text" || m.measure === "Nominal" || m.measure === "Ordinal");
+    });
+    if (catCols.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const updates: Record<string, [string, string][]> = {};
+      for (const col of catCols) {
+        if (!catLevelOptions[col]) {
+          try {
+            updates[col] = await api.getUniqueGroups(col);
+          } catch {
+            updates[col] = [];
+          }
+        }
+      }
+      if (!cancelled && Object.keys(updates).length > 0) {
+        setCatLevelOptions((prev) => ({ ...prev, ...updates }));
+        setCatRefLevels((prev) => {
+          const next = { ...prev };
+          for (const [col, opts] of Object.entries(updates)) {
+            if (!next[col] && opts.length > 0) {
+              const sorted = [...opts].sort((a, b) => (a[1] || a[0]).localeCompare(b[1] || b[0]));
+              next[col] = sorted[0][1] || sorted[0][0];
+            }
+          }
+          return next;
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dialog, selCols, allVars, catLevelOptions]);
+
   const parsedAlpha = (() => {
     const a = parseFloat(alphaStr);
     return !Number.isNaN(a) && a > 0 && a < 0.5 ? a : null;
@@ -567,7 +614,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     freqChart, setFreqChart, freqDisplayTables, setFreqDisplayTables,
     descMetrics, setDescMetrics, freqStats, setFreqStats,
     corrMethod, setCorrMethod, opt1, setOpt1, opt2, setOpt2, opt3, setOpt3,
-    saveCols, setSaveCols, expectedStr, setExpectedStr,
+    saveCols, setSaveCols, expectedStr, setExpectedStr, catRefLevels, setCatRefLevels, catLevelOptions,
     nFactors, setNFactors, kClusters, setKClusters, pwTest, setPwTest,
     pwSolve, setPwSolve, pwEffect, setPwEffect, pwTarget, setPwTarget, pwN, setPwN,
     tsMa, setTsMa, tsFc, setTsFc,
@@ -602,7 +649,7 @@ export async function submitDialogAction(
     trTarget, trFormula, trRules, revMin, revMax, selCols, revInPlace, trAsc, trStrat, trConst,
     findTxt, replTxt, stackValName, stackGrpName, descMetrics, freqChart, freqDisplayTables, freqStats,
     mu0, alt, g1, g2, opt1, opt2, opt3, succVal, p0Str, sigma0Str, sumType, sumP, corrMethod,
-    saveCols, nFactors, kClusters, expectedStr, distName, probMode, probVal, distP,
+    saveCols, nFactors, kClusters, expectedStr, catRefLevels, distName, probMode, probVal, distP,
     pwTest, pwSolve, pwEffect, pwTarget, pwN, spcSubgroup, capLsl, capUsl, capTarget,
     attrSizeCol, attrConstSize, gageTol, doeOrder, kmEventVal, tsMa, tsFc,
     outMethod, outThresh, outAction, txtTrim, txtCollapse, txtCase, splitDelim, splitMaxParts, splitTrim,
@@ -765,12 +812,26 @@ export async function submitDialogAction(
       }
       case "regression": {
         const cleanX = selCols.filter((c) => c !== colA);
-        req = { kind: "LinearRegression", y_col: colA, x_cols: cleanX, alpha, save_cols: saveCols };
+        const refs: Record<string, string> = {};
+        for (const c of cleanX) {
+          const m = allVars.find((v) => v.name === c);
+          if (m && (m.var_type === "Text" || m.measure === "Nominal" || m.measure === "Ordinal") && catRefLevels[c]) {
+            refs[c] = catRefLevels[c];
+          }
+        }
+        req = { kind: "LinearRegression", y_col: colA, x_cols: cleanX, alpha, save_cols: saveCols, reference_levels: refs };
         break;
       }
       case "logistic": {
         const cleanX = selCols.filter((c) => c !== colA);
-        req = { kind: "LogisticRegression", y_col: colA, x_cols: cleanX, alpha };
+        const refs: Record<string, string> = {};
+        for (const c of cleanX) {
+          const m = allVars.find((v) => v.name === c);
+          if (m && (m.var_type === "Text" || m.measure === "Nominal" || m.measure === "Ordinal") && catRefLevels[c]) {
+            refs[c] = catRefLevels[c];
+          }
+        }
+        req = { kind: "LogisticRegression", y_col: colA, x_cols: cleanX, alpha, reference_levels: refs };
         break;
       }
       case "reliability": req = { kind: "Reliability", columns: selCols }; break;

@@ -144,6 +144,7 @@ fn recipe_end_to_end_wrangling_filter_split_and_analyses() {
                     x_cols: vec!["Hours".into()],
                     alpha: 0.05,
                     save_cols: true,
+                    reference_levels: Default::default(),
                 },
                 chart_styles: vec![],
             },

@@ -180,9 +180,16 @@ fn regression_guards_warn_on_nominal_and_ordinal_predictors() {
         lin_warn
             .guards
             .iter()
-            .any(|g| g.assumption == "Categorical Predictor Coding" && g.severity == "warning"),
-        "expected Categorical Predictor Coding warning in linear_regression, got: {:?}",
+            .any(|g| g.assumption == "Categorical Predictor Coding" && g.severity == "info"),
+        "expected Categorical Predictor Coding info guard in linear_regression, got: {:?}",
         lin_warn.guards
+    );
+    assert!(
+        lin_warn.tables[2]
+            .rows
+            .iter()
+            .any(|r| r[0].as_str().is_some_and(|s| s.starts_with("RegionCode ["))),
+        "expected dummy-coded RegionCode rows in Coefficients table"
     );
 
     let log_warn =
@@ -191,9 +198,16 @@ fn regression_guards_warn_on_nominal_and_ordinal_predictors() {
         log_warn
             .guards
             .iter()
-            .any(|g| g.assumption == "Categorical Predictor Coding" && g.severity == "warning"),
-        "expected Categorical Predictor Coding warning in logistic_regression, got: {:?}",
+            .any(|g| g.assumption == "Categorical Predictor Coding" && g.severity == "info"),
+        "expected Categorical Predictor Coding info guard in logistic_regression, got: {:?}",
         log_warn.guards
+    );
+    assert!(
+        log_warn.tables[1]
+            .rows
+            .iter()
+            .any(|r| r[0].as_str().is_some_and(|s| s.starts_with("RegionCode ["))),
+        "expected dummy-coded RegionCode rows in Logistic Coefficients table"
     );
 
     let lin_clean =

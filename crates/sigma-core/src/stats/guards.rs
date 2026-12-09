@@ -438,6 +438,7 @@ pub(crate) fn check_ancova_slopes(slopes_p: Option<f64>, alpha: f64) -> Vec<Assu
     out
 }
 
+#[allow(dead_code)]
 pub(crate) fn check_categorical_predictors(
     ds: &Dataset,
     x_cols: &[String],
@@ -459,9 +460,31 @@ pub(crate) fn check_categorical_predictors(
         severity: "warning".into(),
         assumption: "Categorical Predictor Coding".into(),
         message: format!(
-            "Predictor(s) {} are marked as Nominal/Ordinal and are currently entered as continuous numeric values. Consider creating 0/1 dummy variables in Transform (native dummy coding is planned for v0.3.2).",
+            "Predictor(s) {} are marked as Nominal/Ordinal and are currently entered as continuous numeric values.",
             flagged.join(", ")
         ),
+        action_label: None,
+        action_request: None,
+    }]
+}
+
+pub(crate) fn check_categorical_coding_info(
+    coded: &[(String, String, usize)],
+) -> Vec<AssumptionGuard> {
+    if coded.is_empty() {
+        return Vec::new();
+    }
+    let summary = coded
+        .iter()
+        .map(|(col, ref_lvl, k_dum)| {
+            format!("'{col}' (reference = '{ref_lvl}', {k_dum} dummy indicator{})", if *k_dum == 1 { "" } else { "s" })
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    vec![AssumptionGuard {
+        severity: "info".into(),
+        assumption: "Categorical Predictor Coding".into(),
+        message: format!("Automatically dummy-coded categorical predictor(s): {summary}."),
         action_label: None,
         action_request: None,
     }]

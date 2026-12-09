@@ -3,14 +3,14 @@ use crate::stats::{
     ancova_one_way, chi_square_crosstab, correlation_matrix, cox_proportional_hazards,
     descriptives_custom, doe_factorial, factor_pca, frequencies_custom, friedman_test,
     gage_rr_crossed, gof_chisquare, graphical_summary, imr_control_chart, kaplan_meier_survival,
-    kmeans_clustering, kruskal_wallis_test, linear_regression, logistic_regression,
-    mann_whitney_test, manova_one_way, mcnemar_test, means_report, missing_value_pattern,
-    mixed_linear_model, normality, one_proportion_col, one_sample_t, one_variance_col,
-    one_way_anova, p_chart, paired_t, partial_correlation, power_analysis, probability_calc,
-    process_capability, ratio_stats, reliability_cronbach, repeated_measures_anova,
-    standalone_graph, summarized_test, time_series_analysis, two_proportions_col, two_sample_t_with_opts,
-    two_variances_test, two_way_anova, u_chart, weibull_reliability, wilcoxon_test,
-    xbar_r_control_chart, AnalysisResult,
+    kmeans_clustering, kruskal_wallis_test, linear_regression_with_opts,
+    logistic_regression_with_opts, mann_whitney_test, manova_one_way, mcnemar_test,
+    means_report, missing_value_pattern, mixed_linear_model, normality, one_proportion_col,
+    one_sample_t, one_variance_col, one_way_anova, p_chart, paired_t, partial_correlation,
+    power_analysis, probability_calc, process_capability, ratio_stats, reliability_cronbach,
+    repeated_measures_anova, standalone_graph, summarized_test, time_series_analysis,
+    two_proportions_col, two_sample_t_with_opts, two_variances_test, two_way_anova, u_chart,
+    weibull_reliability, wilcoxon_test, xbar_r_control_chart, AnalysisResult,
 };
 use crate::transform::{
     aggregate_by_group, clean_empty_rows, clean_text_columns, compute_variable, filter_indices,
@@ -19,7 +19,7 @@ use crate::transform::{
     stack_columns, standardize_columns, unstack_column,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 fn default_alt() -> String {
     "two-sided".to_string()
@@ -234,12 +234,16 @@ pub enum AnalysisRequest {
         alpha: f64,
         #[serde(default)]
         save_cols: bool,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        reference_levels: BTreeMap<String, String>,
     },
     LogisticRegression {
         y_col: String,
         x_cols: Vec<String>,
         #[serde(default = "default_alpha")]
         alpha: f64,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        reference_levels: BTreeMap<String, String>,
     },
     Reliability {
         columns: Vec<String>,
@@ -726,12 +730,14 @@ pub fn execute_analysis_request(
             x_cols,
             alpha,
             save_cols,
-        } => linear_regression(ds, y_col, x_cols, *alpha, *save_cols),
+            reference_levels,
+        } => linear_regression_with_opts(ds, y_col, x_cols, *alpha, *save_cols, reference_levels),
         AnalysisRequest::LogisticRegression {
             y_col,
             x_cols,
             alpha,
-        } => logistic_regression(ds, y_col, x_cols, *alpha),
+            reference_levels,
+        } => logistic_regression_with_opts(ds, y_col, x_cols, *alpha, reference_levels),
         AnalysisRequest::Reliability { columns } => reliability_cronbach(ds, columns),
         AnalysisRequest::FactorPca {
             columns,
@@ -1601,10 +1607,27 @@ impl AnalysisRequest {
                 remap_str(y_col, map);
                 remap_vec(control_cols, map);
             }
-            Self::LinearRegression { y_col, x_cols, .. }
-            | Self::LogisticRegression { y_col, x_cols, .. } => {
+            Self::LinearRegression {
+                y_col,
+                x_cols,
+                reference_levels,
+                ..
+            }
+            | Self::LogisticRegression {
+                y_col,
+                x_cols,
+                reference_levels,
+                ..
+            } => {
                 remap_str(y_col, map);
                 remap_vec(x_cols, map);
+                if !reference_levels.is_empty() {
+                    let old_refs = std::mem::take(reference_levels);
+                    for (k, v) in old_refs {
+                        let new_k = map.get(&k).cloned().unwrap_or(k);
+                        reference_levels.insert(new_k, v);
+                    }
+                }
             }
             Self::ChiSquare {
                 row_col, col_col, ..

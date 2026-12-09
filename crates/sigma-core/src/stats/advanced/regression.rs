@@ -1,8 +1,9 @@
 use crate::dataset::Dataset;
+use crate::stats::relationships::{build_regression_predictors, is_categorical_predictor};
 use crate::stats::{mean, round2, round4, sample_var, AnalysisResult, StatTable};
 use nalgebra::{DMatrix, DVector};
-use statrs::distribution::{ContinuousCDF, ChiSquared, Normal};
-use std::collections::{BTreeSet};
+use statrs::distribution::{ChiSquared, ContinuousCDF, Normal};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn logistic_regression(
     ds: &Dataset,
@@ -10,8 +11,18 @@ pub fn logistic_regression(
     x_cols: &[String],
     alpha: f64,
 ) -> Result<AnalysisResult, String> {
+    logistic_regression_with_opts(ds, y_col, x_cols, alpha, &BTreeMap::new())
+}
+
+pub fn logistic_regression_with_opts(
+    ds: &Dataset,
+    y_col: &str,
+    x_cols: &[String],
+    alpha: f64,
+    reference_levels: &BTreeMap<String, String>,
+) -> Result<AnalysisResult, String> {
     if x_cols.is_empty() {
-        return Err("Select at least 1 numeric predictor (X).".into());
+        return Err("Select at least 1 predictor (X).".into());
     }
     let yi = ds.col_index(y_col).ok_or_else(|| format!("Column not found: {y_col}"))?;
     let xis: Vec<usize> = x_cols
@@ -20,31 +31,25 @@ pub fn logistic_regression(
         .collect::<Result<Vec<_>, _>>()?;
 
     let ymeta = &ds.variables[yi];
+    let mut row_indices: Vec<usize> = Vec::new();
     let mut raw_y: Vec<String> = Vec::new();
-    let mut x_rows: Vec<Vec<f64>> = Vec::new();
 
     for r in 0..ds.n_rows {
         let yr = ds.columns[yi].raw_string(r);
         if yr.is_empty() || ymeta.is_missing_code(&yr) {
             continue;
         }
-        let mut xrow = Vec::with_capacity(xis.len());
-        let mut ok = true;
-        for &xi in &xis {
-            let xr = ds.columns[xi].raw_string(r);
-            if xr.is_empty() || ds.variables[xi].is_missing_code(&xr) {
-                ok = false;
-                break;
+        let all_x_ok = x_cols.iter().zip(xis.iter()).all(|(name, &xi)| {
+            if is_categorical_predictor(ds, xi, name, reference_levels) {
+                ds.valid_text_at(xi, r).is_some()
+            } else {
+                ds.valid_numeric_at(xi, r).is_some()
             }
-            match xr.replace(',', ".").parse::<f64>() {
-                Ok(v) if v.is_finite() => xrow.push(v),
-                _ => { ok = false; break; }
-            }
-        }
-        if ok {
+        });
+        if all_x_ok {
             let ylbl = ymeta.format_label(&yr).unwrap_or(&yr).to_string();
             raw_y.push(ylbl);
-            x_rows.push(xrow);
+            row_indices.push(r);
         }
     }
 
@@ -55,11 +60,23 @@ pub fn logistic_regression(
     let pos_label = &levels[1];
     let ys: Vec<f64> = raw_y.iter().map(|s| if s == pos_label { 1.0 } else { 0.0 }).collect();
 
+    let expanded = build_regression_predictors(ds, x_cols, &row_indices, reference_levels)?;
+    let x_names = &expanded.names;
+    let x_vecs = &expanded.x_vecs;
     let n = ys.len();
-    let k = x_cols.len();
+    let k = x_names.len();
     let p = k + 1;
     if n <= p + 2 {
         return Err("Not enough complete observations for logistic regression.".into());
+    }
+
+    let mut x_rows: Vec<Vec<f64>> = Vec::with_capacity(n);
+    for i in 0..n {
+        let mut xrow = Vec::with_capacity(k);
+        for col_v in x_vecs {
+            xrow.push(col_v[i]);
+        }
+        x_rows.push(xrow);
     }
 
     // Standardize predictors internally for numerical stability, then unscale back
@@ -160,7 +177,7 @@ pub fn logistic_regression(
     let chi1 = ChiSquared::new(1.0).map_err(|e| e.to_string())?;
     let mut coef_rows = Vec::new();
     for j in 0..p {
-        let name = if j == 0 { "(Intercept)".to_string() } else { x_cols[j - 1].clone() };
+        let name = if j == 0 { "(Intercept)".to_string() } else { x_names[j - 1].clone() };
         let b = beta[j];
         let se = cov[(j, j)].max(1e-12).sqrt();
         let wald = (b / se).powi(2);
@@ -179,6 +196,17 @@ pub fn logistic_regression(
         ]);
     }
 
+    let cat_syntax = if expanded.coded_summary.is_empty() {
+        String::new()
+    } else {
+        let cats = expanded
+            .coded_summary
+            .iter()
+            .map(|(c, _, _)| c.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(" /CATEGORICAL {cats}")
+    };
     let reject = lr_p < alpha;
     Ok(AnalysisResult {
         title: format!("Binary Logistic Regression — {y_col} (= {pos_label})"),
@@ -213,9 +241,9 @@ pub fn logistic_regression(
             },
         ],
         charts: vec![],
-        r_code: format!("fit <- glm(factor(`{y_col}`) ~ {}, data = data, family = binomial)\nsummary(fit); exp(coef(fit))", x_cols.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" + ")),
-        spss_syntax: format!("LOGISTIC REGRESSION VARIABLES {y_col}\n  /METHOD=ENTER {} /PRINT=CI(95).", x_cols.join(" ")),
+        r_code: format!("fit <- glm(factor(`{y_col}`) ~ {}, data = data, family = binomial)\nsummary(fit); exp(coef(fit))", expanded.r_terms.join(" + ")),
+        spss_syntax: format!("LOGISTIC REGRESSION VARIABLES {y_col}\n  /METHOD=ENTER {}{cat_syntax} /PRINT=CI(95).", x_cols.join(" ")),
         save_columns: None,
-        guards: crate::stats::guards::check_categorical_predictors(ds, x_cols),
+        guards: crate::stats::guards::check_categorical_coding_info(&expanded.coded_summary),
     })
 }

@@ -18,7 +18,7 @@ pub use doe::doe_factorial;
 pub use manova::manova_one_way;
 pub use mixed::mixed_linear_model;
 pub use multivariate::{factor_pca, kmeans_clustering, reliability_cronbach};
-pub use regression::logistic_regression;
+pub use regression::{logistic_regression, logistic_regression_with_opts};
 pub use survival::kaplan_meier_survival;
 pub use weibull::weibull_reliability;
 

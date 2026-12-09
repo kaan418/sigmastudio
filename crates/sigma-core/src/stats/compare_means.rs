@@ -1,7 +1,7 @@
 use crate::dataset::Dataset;
 use crate::stats::{
-    fmt_p_apa, mean, median, norm_p_value, round4, sample_var, studentized_range_sf, t_ci,
-    t_p_value, AnalysisResult, ChartSpec, StatTable,
+    fmt_p_apa, hedges_j, mean, median, noncentral_f_ci, noncentral_t_ci, norm_p_value, round4,
+    sample_var, studentized_range_sf, t_ci, t_p_value, AnalysisResult, ChartSpec, StatTable,
 };
 use statrs::distribution::{Binomial, ChiSquared, ContinuousCDF, Discrete, DiscreteCDF, FisherSnedecor, Normal, StudentsT};
 use std::collections::BTreeMap;
@@ -38,6 +38,12 @@ pub fn one_sample_t(
     let diff = m - mu0;
     let ci = t_ci(diff, se, df, alpha, alt)?;
     let d = if sd > 0.0 { diff / sd } else { 0.0 };
+    let j = hedges_j(df);
+    let g = d * j;
+    let sqrt_n = (n as f64).sqrt();
+    let (ncp_lo, ncp_hi) = noncentral_t_ci(t_stat, df, alpha);
+    let (d_lo, d_hi) = (ncp_lo / sqrt_n, ncp_hi / sqrt_n);
+    let (g_lo, g_hi) = (d_lo * j, d_hi * j);
     let reject = p_val < alpha;
     let pct = ((1.0 - alpha) * 100.0).round() as i32;
 
@@ -79,6 +85,17 @@ pub fn one_sample_t(
                     serde_json::json!(ci.0.map(round4)), serde_json::json!(ci.1.map(round4)),
                     serde_json::json!(round4(d)),
                 ]],
+            },
+            StatTable {
+                caption: format!("Effect Sizes ({pct}% CI)"),
+                headers: vec![
+                    "Effect Size".into(), "Estimate".into(),
+                    format!("{pct}% CI Lower"), format!("{pct}% CI Upper"),
+                ],
+                rows: vec![
+                    vec![serde_json::json!("Cohen's d"), serde_json::json!(round4(d)), serde_json::json!(round4(d_lo)), serde_json::json!(round4(d_hi))],
+                    vec![serde_json::json!("Hedges' g"), serde_json::json!(round4(g)), serde_json::json!(round4(g_lo)), serde_json::json!(round4(g_hi))],
+                ],
             },
         ],
         charts: vec![ChartSpec {
@@ -189,6 +206,12 @@ pub fn two_sample_t_with_opts(
     let ci_w = t_ci(diff, se_w, df_w, alpha, alt)?;
 
     let d = if sp2 > 0.0 { diff / sp2.sqrt() } else { 0.0 };
+    let j = hedges_j(df_eq);
+    let g = d * j;
+    let sqrt_neff = ((n1 * n2) / (n1 + n2)).sqrt();
+    let (ncp_lo, ncp_hi) = noncentral_t_ci(t_eq, df_eq, alpha);
+    let (d_lo, d_hi) = (ncp_lo / sqrt_neff, ncp_hi / sqrt_neff);
+    let (g_lo, g_hi) = (d_lo * j, d_hi * j);
     let used_p = if assume_equal_var { p_eq } else { p_w };
     let used_t = if assume_equal_var { t_eq } else { t_w };
     let used_df = if assume_equal_var { df_eq } else { df_w };
@@ -251,6 +274,17 @@ pub fn two_sample_t_with_opts(
                     ],
                 ],
             },
+            StatTable {
+                caption: format!("Effect Sizes ({pct}% CI)"),
+                headers: vec![
+                    "Effect Size".into(), "Estimate".into(),
+                    format!("{pct}% CI Lower"), format!("{pct}% CI Upper"),
+                ],
+                rows: vec![
+                    vec![serde_json::json!("Cohen's d"), serde_json::json!(round4(d)), serde_json::json!(round4(d_lo)), serde_json::json!(round4(d_hi))],
+                    vec![serde_json::json!("Hedges' g"), serde_json::json!(round4(g)), serde_json::json!(round4(g_lo)), serde_json::json!(round4(g_hi))],
+                ],
+            },
         ],
         charts: vec![ChartSpec {
             title: format!("{val_col} by {grp_col}"),
@@ -301,6 +335,12 @@ pub fn paired_t(
     let p_val = t_p_value(t_stat, df, alt)?;
     let ci = t_ci(md, se_d, df, alpha, alt)?;
     let dz = if sd_d > 0.0 { md / sd_d } else { 0.0 };
+    let j = hedges_j(df);
+    let gz = dz * j;
+    let sqrt_n = (n as f64).sqrt();
+    let (ncp_lo, ncp_hi) = noncentral_t_ci(t_stat, df, alpha);
+    let (dz_lo, dz_hi) = (ncp_lo / sqrt_n, ncp_hi / sqrt_n);
+    let (gz_lo, gz_hi) = (dz_lo * j, dz_hi * j);
     let reject = p_val < alpha;
     let pct = ((1.0 - alpha) * 100.0).round() as i32;
 
@@ -337,6 +377,17 @@ pub fn paired_t(
                     serde_json::json!(fmt_ci(ci)), serde_json::json!(round4(t_stat)),
                     serde_json::json!(n - 1), serde_json::json!(round4(p_val)), serde_json::json!(round4(dz)),
                 ]],
+            },
+            StatTable {
+                caption: format!("Effect Sizes ({pct}% CI)"),
+                headers: vec![
+                    "Effect Size".into(), "Estimate".into(),
+                    format!("{pct}% CI Lower"), format!("{pct}% CI Upper"),
+                ],
+                rows: vec![
+                    vec![serde_json::json!("Cohen's dz"), serde_json::json!(round4(dz)), serde_json::json!(round4(dz_lo)), serde_json::json!(round4(dz_hi))],
+                    vec![serde_json::json!("Hedges' gz"), serde_json::json!(round4(gz)), serde_json::json!(round4(gz_lo)), serde_json::json!(round4(gz_hi))],
+                ],
             },
         ],
         charts: vec![ChartSpec {
@@ -413,6 +464,41 @@ pub fn one_way_anova_core(groups: &[Vec<f64>]) -> Result<OneWayAnovaCore, String
     })
 }
 
+fn levene_anova(groups: &[Vec<f64>], use_median: bool) -> Result<(f64, f64), String> {
+    let k = groups.len();
+    let n_total: usize = groups.iter().map(|g| g.len()).sum();
+    let df_b = (k - 1) as f64;
+    let df_w = (n_total - k) as f64;
+    let z_groups: Vec<Vec<f64>> = groups
+        .iter()
+        .map(|g| {
+            let center = if use_median { median(g) } else { mean(g) };
+            g.iter().map(|x| (x - center).abs()).collect()
+        })
+        .collect();
+    let z_all: Vec<f64> = z_groups.iter().flat_map(|v| v.iter().copied()).collect();
+    let z_grand = mean(&z_all);
+    let lev_ss_b: f64 = z_groups
+        .iter()
+        .map(|z| z.len() as f64 * (mean(z) - z_grand).powi(2))
+        .sum();
+    let lev_ss_w: f64 = z_groups
+        .iter()
+        .map(|z| {
+            let zm = mean(z);
+            z.iter().map(|v| (v - zm).powi(2)).sum::<f64>()
+        })
+        .sum();
+    let lev_f = if lev_ss_w > 0.0 {
+        (lev_ss_b / df_b) / (lev_ss_w / df_w)
+    } else {
+        0.0
+    };
+    let f_dist = FisherSnedecor::new(df_b, df_w).map_err(|e| e.to_string())?;
+    let lev_p = 1.0 - f_dist.cdf(lev_f);
+    Ok((lev_f, lev_p))
+}
+
 pub fn one_way_anova(
     ds: &Dataset,
     val_col: &str,
@@ -457,21 +543,14 @@ pub fn one_way_anova(
     let f_dist = FisherSnedecor::new(df_b, df_w).map_err(|e| e.to_string())?;
     let p_val = 1.0 - f_dist.cdf(f_stat);
     let eta_sq = core.r_squared;
+    let omega_sq = ((ss_b - df_b * ms_w) / (ss_t + ms_w)).max(0.0);
+    let (lam_lo, lam_hi) = noncentral_f_ci(f_stat, df_b, df_w, alpha);
+    let eta_lo = lam_lo / (lam_lo + n_total as f64);
+    let eta_hi = lam_hi / (lam_hi + n_total as f64);
+    let pct = ((1.0 - alpha) * 100.0).round() as i32;
 
-    // Levene (median-centered)
-    let z_groups: Vec<Vec<f64>> = groups.iter().map(|(_, g)| {
-        let med = median(g);
-        g.iter().map(|x| (x - med).abs()).collect()
-    }).collect();
-    let z_all: Vec<f64> = z_groups.iter().flat_map(|v| v.iter().copied()).collect();
-    let z_grand = mean(&z_all);
-    let lev_ss_b: f64 = z_groups.iter().map(|z| z.len() as f64 * (mean(z) - z_grand).powi(2)).sum();
-    let lev_ss_w: f64 = z_groups.iter().map(|z| {
-        let zm = mean(z);
-        z.iter().map(|v| (v - zm).powi(2)).sum::<f64>()
-    }).sum();
-    let lev_f = if lev_ss_w > 0.0 { (lev_ss_b / df_b) / (lev_ss_w / df_w) } else { 0.0 };
-    let lev_p = 1.0 - f_dist.cdf(lev_f);
+    let (lev_mean_f, lev_mean_p) = levene_anova(&raw_groups, false)?;
+    let (lev_f, lev_p) = levene_anova(&raw_groups, true)?;
 
     // Welch ANOVA
     let ws: Vec<f64> = groups.iter().map(|(_, g)| g.len() as f64 / sample_var(g).max(1e-12)).collect();
@@ -587,6 +666,50 @@ pub fn one_way_anova(
             rows: gh_rows,
         });
     }
+
+    tables.push(StatTable {
+        caption: "Test of Homogeneity of Variances (Levene)".into(),
+        headers: vec!["Method", "Levene F", "df1", "df2", "p-value"].into_iter().map(String::from).collect(),
+        rows: vec![
+            vec![
+                serde_json::json!("Based on Mean (Classic SPSS)"),
+                serde_json::json!(round4(lev_mean_f)),
+                serde_json::json!(k - 1),
+                serde_json::json!(n_total - k),
+                serde_json::json!(round4(lev_mean_p)),
+            ],
+            vec![
+                serde_json::json!("Based on Median (Brown–Forsythe)"),
+                serde_json::json!(round4(lev_f)),
+                serde_json::json!(k - 1),
+                serde_json::json!(n_total - k),
+                serde_json::json!(round4(lev_p)),
+            ],
+        ],
+    });
+    tables.push(StatTable {
+        caption: format!("ANOVA Effect Sizes ({pct}% CI)"),
+        headers: vec![
+            "Effect Size".into(),
+            "Estimate".into(),
+            format!("{pct}% CI Lower"),
+            format!("{pct}% CI Upper"),
+        ],
+        rows: vec![
+            vec![
+                serde_json::json!("Eta-squared (η²)"),
+                serde_json::json!(round4(eta_sq)),
+                serde_json::json!(round4(eta_lo)),
+                serde_json::json!(round4(eta_hi)),
+            ],
+            vec![
+                serde_json::json!("Omega-squared (ω²)"),
+                serde_json::json!(round4(omega_sq)),
+                serde_json::json!(round4(eta_lo)),
+                serde_json::json!(round4(eta_hi)),
+            ],
+        ],
+    });
 
     let reject = p_val < alpha;
     Ok(AnalysisResult {

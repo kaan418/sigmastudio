@@ -12,9 +12,9 @@ use statrs::distribution::{Continuous, ContinuousCDF, Normal, StudentsT};
 
 pub use advanced::{
     ancova_one_way, cox_proportional_hazards, doe_factorial, factor_pca, kaplan_meier_survival,
-    kmeans_clustering, logistic_regression, manova_one_way, mixed_linear_model,
-    reliability_cronbach, repeated_measures_anova, two_variances_test, two_way_anova,
-    weibull_reliability,
+    kmeans_clustering, logistic_regression, logistic_regression_with_opts, manova_one_way,
+    mixed_linear_model, reliability_cronbach, repeated_measures_anova, two_variances_test,
+    two_way_anova, weibull_reliability,
 };
 pub use compare_means::{
     one_proportion_col, one_sample_t, one_variance_col, one_way_anova, one_way_anova_core,
@@ -36,8 +36,8 @@ pub use quality_ts::{
     time_series_analysis, u_chart, xbar_r_control_chart,
 };
 pub use relationships::{
-    chi_square_crosstab, correlation_matrix, gof_chisquare, linear_regression, ols_fit_core,
-    partial_correlation, OlsFitCore,
+    chi_square_crosstab, correlation_matrix, gof_chisquare, linear_regression,
+    linear_regression_with_opts, ols_fit_core, partial_correlation, OlsFitCore,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -319,4 +319,197 @@ pub(crate) fn studentized_range_sf(q: f64, k: usize, df: f64) -> f64 {
         }
     }
     (1.0 - cdf).clamp(0.0, 1.0)
+}
+
+/// Exact Hedges' small-sample bias correction factor J(df).
+pub(crate) fn hedges_j(df: f64) -> f64 {
+    if !df.is_finite() || df <= 1.0 {
+        return 1.0;
+    }
+    if df > 170.0 {
+        return 1.0 - 3.0 / (4.0 * df - 1.0);
+    }
+    let j = (statrs::function::gamma::ln_gamma(df / 2.0)
+        - 0.5 * (df / 2.0).ln()
+        - statrs::function::gamma::ln_gamma((df - 1.0) / 2.0))
+    .exp();
+    if j.is_finite() {
+        j
+    } else {
+        1.0 - 3.0 / (4.0 * df - 1.0)
+    }
+}
+
+/// Noncentral t cumulative distribution function P(T <= t | df, ncp).
+pub(crate) fn noncentral_t_cdf(t: f64, df: f64, ncp: f64) -> f64 {
+    if !t.is_finite() || !df.is_finite() || !ncp.is_finite() || df <= 0.0 {
+        return f64::NAN;
+    }
+    if ncp == 0.0 {
+        return StudentsT::new(0.0, 1.0, df)
+            .map(|d| d.cdf(t))
+            .unwrap_or(f64::NAN);
+    }
+    let norm = Normal::standard();
+    let (s_lo, s_hi) = if df > 400.0 {
+        let s_std = 1.0 / (2.0 * df).sqrt();
+        ((1.0 - 6.0 * s_std).max(1e-4), 1.0 + 6.0 * s_std)
+    } else if let Ok(chi) = statrs::distribution::ChiSquared::new(df) {
+        let lo = (chi.inverse_cdf(1e-12) / df).max(1e-12).sqrt();
+        let hi = (chi.inverse_cdf(1.0 - 1e-12) / df).max(lo + 1e-6).sqrt();
+        (lo, hi)
+    } else {
+        let s_std = 1.0 / (2.0 * df).sqrt();
+        ((1.0 - 6.0 * s_std).max(1e-4), 1.0 + 6.0 * s_std)
+    };
+
+    let half_df = 0.5 * df;
+    let ln_gamma = statrs::function::gamma::ln_gamma(half_df);
+    let ln_pref = 2.0_f64.ln() + half_df * (df / 2.0).ln() - ln_gamma;
+    let n_s = 96usize;
+    let hs = (s_hi - s_lo) / n_s as f64;
+    let mut cdf = 0.0;
+    for i in 0..n_s {
+        let s = s_lo + (i as f64 + 0.5) * hs;
+        let df_term = if (df - 1.0).abs() < 1e-15 {
+            0.0
+        } else {
+            (df - 1.0) * s.ln()
+        };
+        let log_f = ln_pref + df_term - 0.5 * df * s * s;
+        if log_f > -60.0 {
+            cdf += log_f.exp() * norm.cdf(t * s - ncp) * hs;
+        }
+    }
+    cdf.clamp(0.0, 1.0)
+}
+
+/// Exact two-sided (1 - alpha) confidence interval for the noncentrality parameter of t(df).
+pub(crate) fn noncentral_t_ci(t_obs: f64, df: f64, alpha: f64) -> (f64, f64) {
+    let solve = |target: f64| -> f64 {
+        let mut lo = t_obs - 5.0;
+        let mut hi = t_obs + 5.0;
+        let mut step = 5.0;
+        while noncentral_t_cdf(t_obs, df, lo) < target && step < 1e6 {
+            lo -= step;
+            step *= 2.0;
+        }
+        step = 5.0;
+        while noncentral_t_cdf(t_obs, df, hi) > target && step < 1e6 {
+            hi += step;
+            step *= 2.0;
+        }
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            let val = noncentral_t_cdf(t_obs, df, mid);
+            if val > target {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+            if (hi - lo).abs() < 1e-9 {
+                break;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    (solve(1.0 - alpha / 2.0), solve(alpha / 2.0))
+}
+
+/// Noncentral F cumulative distribution function P(F <= x | df1, df2, ncp).
+pub(crate) fn noncentral_f_cdf(x: f64, df1: f64, df2: f64, ncp: f64) -> f64 {
+    if !x.is_finite() || !df1.is_finite() || !df2.is_finite() || !ncp.is_finite() || x <= 0.0 {
+        return 0.0;
+    }
+    let y = (df1 * x) / (df1 * x + df2);
+    let a0 = 0.5 * df1;
+    let b0 = 0.5 * df2;
+    let lam = ncp.max(0.0);
+    if lam == 0.0 {
+        return statrs::function::beta::beta_reg(a0, b0, y).clamp(0.0, 1.0);
+    }
+    if lam > 10_000.0 {
+        let nu_star = (df1 + lam).powi(2) / (df1 + 2.0 * lam);
+        let f_star = (df1 * x) / (df1 + lam);
+        let y_star = (nu_star * f_star) / (nu_star * f_star + df2);
+        return statrs::function::beta::beta_reg(0.5 * nu_star, 0.5 * df2, y_star).clamp(0.0, 1.0);
+    }
+    let half_lam = 0.5 * lam;
+    let j0 = half_lam.floor() as usize;
+    let log_w0 = (j0 as f64) * half_lam.ln() - half_lam - statrs::function::gamma::ln_gamma((j0 + 1) as f64);
+    let w0 = log_w0.exp();
+    let mut sum = w0 * statrs::function::beta::beta_reg(a0 + j0 as f64, b0, y);
+
+    let mut w_up = w0;
+    for j in (j0 + 1)..(j0 + 5000) {
+        w_up *= half_lam / (j as f64);
+        if w_up < 1e-14 {
+            break;
+        }
+        sum += w_up * statrs::function::beta::beta_reg(a0 + j as f64, b0, y);
+    }
+
+    let mut w_dn = w0;
+    let j_min = j0.saturating_sub(5000).max(1);
+    for j in (j_min..=j0).rev() {
+        w_dn *= (j as f64) / half_lam;
+        if w_dn < 1e-14 {
+            break;
+        }
+        let jm1 = j - 1;
+        sum += w_dn * statrs::function::beta::beta_reg(a0 + jm1 as f64, b0, y);
+    }
+
+    sum.clamp(0.0, 1.0)
+}
+
+/// Exact two-sided (1 - alpha) confidence interval for the noncentrality parameter of F(df1, df2).
+pub(crate) fn noncentral_f_ci(f_obs: f64, df1: f64, df2: f64, alpha: f64) -> (f64, f64) {
+    let p0 = noncentral_f_cdf(f_obs, df1, df2, 0.0);
+    let solve = |target: f64| -> f64 {
+        let mut lo = 0.0_f64;
+        let mut hi = (f_obs * df1).max(10.0);
+        while noncentral_f_cdf(f_obs, df1, df2, hi) > target && hi < 1e8 {
+            hi *= 2.0;
+        }
+        for _ in 0..64 {
+            let mid = 0.5 * (lo + hi);
+            let val = noncentral_f_cdf(f_obs, df1, df2, mid);
+            if val > target {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+            if (hi - lo).abs() < 1e-9 {
+                break;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    let lam_lo = if p0 <= 1.0 - alpha / 2.0 {
+        0.0
+    } else {
+        solve(1.0 - alpha / 2.0)
+    };
+    let lam_hi = if p0 <= alpha / 2.0 {
+        0.0
+    } else {
+        solve(alpha / 2.0)
+    };
+    (lam_lo, lam_hi)
+}
+
+/// Fisher z confidence interval for Pearson correlation coefficient r.
+pub(crate) fn pearson_r_ci(r: f64, n: usize, alpha: f64) -> Option<(f64, f64)> {
+    if n < 4 || !r.is_finite() {
+        return None;
+    }
+    if r.abs() >= 1.0 - 1e-14 {
+        let s = r.signum();
+        return Some((s, s));
+    }
+    let z = r.atanh();
+    let se = 1.0 / ((n - 3) as f64).sqrt();
+    let zc = Normal::standard().inverse_cdf(1.0 - alpha / 2.0);
+    Some(((z - zc * se).tanh(), (z + zc * se).tanh()))
 }
