@@ -13,7 +13,7 @@
 [![Release](https://img.shields.io/github/v/release/kaan418/sigmastudio?color=2563EB)](https://github.com/kaan418/sigmastudio/releases)
 [![Live WASM Demo](https://img.shields.io/badge/Live%20Demo-Browser%20WASM-10B981.svg)](https://kaan418.github.io/sigmastudio/)
 [![NIST StRD](https://img.shields.io/badge/NIST%20StRD-10%2F10%20Certified-10B981.svg)](VALIDATION.md)
-[![Tests](https://img.shields.io/badge/Tests-108%2F108%20Passing-10B981.svg)](VALIDATION.md)
+[![Tests](https://img.shields.io/badge/Tests-113%2F113%20Passing-10B981.svg)](VALIDATION.md)
 [![Zero Panic](https://img.shields.io/badge/Production%20Unwrap-0-0F172A.svg)](METHODOLOGY.md)
 
 </div>
@@ -126,7 +126,7 @@ SigmaStudio is an independent open-source project without a paid code-signing ce
 
 ### Commands
 ```bash
-# 1. Run all workspace Rust tests (108/108: NIST StRD, SciPy Golden, v0.2/v0.3 & WASM bindings)
+# 1. Run all workspace Rust tests (113/113: NIST StRD, SciPy Golden, v0.2/v0.3 & WASM bindings)
 cargo test --workspace --locked
 
 # 2. Install frontend dependencies and start desktop dev mode
@@ -161,8 +161,12 @@ npm run build:web
   - Welch's $t$-test as default for Independent Samples $t$-test (with explicit Student opt-in)
   - Categorical (`Nominal`/`Ordinal`) predictor Assumption Guard warning in linear & logistic regression
   - Responsive menubar/toolbar layout for `1280px` / narrow WASM viewports & desktop-only updater hidden in web demo
-- **v0.3.2 (Current):**
+- **v0.3.2:**
   - Hotfix restoring menubar dropdown visibility (`File`, `Data`, `Transform`, `Analyze`, `Graphs`) across Desktop and WASM Web Demo
+- **v0.3.3 (Current):**
+  - Exact 95% effect size CIs (noncentral $t$ for Cohen's $d$/$d_z$ & Hedges' $g$/$g_z$, noncentral $F$ for ANOVA $\eta^2$/$\omega^2$, Fisher $z$ for Pearson $r$), SPSS-parity One-Way ANOVA Levene table (Mean + Median/Brown–Forsythe), and native categorical (`Text`/`Nominal`/`Ordinal`) dummy coding with Reference Category selection
+  - Blank Desktop startup, Excel/SPSS multi-cell grid selection & keyboard navigation (`Shift`/`Ctrl+Arrow`, `Ctrl+A`/`C`/`V`, `Delete`), and unsaved-changes close guard
+  - WASM size optimization (`[profile.wasm]` + Brotli + streaming progress), ECharts `6.1`, Playwright E2E smoke suite in CI, and modularized/accessible UI components
 - **Next (v0.3.x Packaging):**
   - Winget / Scoop / Homebrew Cask packaging
 

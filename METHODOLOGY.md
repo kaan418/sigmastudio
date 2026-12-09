@@ -94,3 +94,14 @@ SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust
 
 - **User-Defined Missing Codes:** Values configured in Variable View (`missing_codes`, e.g., `-99`, `999`) are excluded consistently across all descriptive, parametric, nonparametric, regression, and transform operations.
 - **SPSS `.sav` Engine (`sav.rs`):** 100% pure-Rust reader and writer following the open PSPP/SPSS System File specification. Supports uncompressed (`mode 0`), bytecode-compressed (`mode 1`), and **ZLIB-compressed `.zsav` (`mode 2`)** files, UTF-8 safe truncation, long variable names (record 7 subtype 13), variable labels, value labels (records 3/4), measurement levels (subtype 11), and numeric missing value codes.
+
+---
+
+## 8. v0.3.3 Effect Size Confidence Intervals, Levene Mean/Median & Categorical Dummy Coding
+
+- **Exact Noncentral Effect Size CIs (`stats/mod.rs`, `compare_means.rs`):**
+  - **Cohen's $d$, $d_z$ and Hedges' $g$, $g_z$:** Exact small-sample bias correction $J(\nu) = \exp(\ln\Gamma(\nu/2) - \frac{1}{2}\ln(\nu/2) - \ln\Gamma((\nu-1)/2))$ and two-sided $95\%$ confidence intervals via inversion of the **noncentral $t$-distribution** CDF (composite numerical integration over $\sqrt{\chi^2_\nu / \nu}$).
+  - **ANOVA $\eta^2$ and $\omega^2$:** Exact $95\%$ confidence intervals via inversion of the **noncentral $F$-distribution** CDF (Poisson-weighted regularized incomplete beta series), mapped via $\text{CI} = \lambda / (\lambda + N)$.
+  - **Pearson $r$:** Two-sided $95\%$ CI via Fisher's $z$-transformation ($z = \operatorname{atanh}(r)$, $\text{SE} = 1/\sqrt{N - 3}$).
+- **One-Way ANOVA Levene Parity (`stats/compare_means.rs`):** Reports both **Based on Mean (Classic SPSS)** and **Based on Median (Brown–Forsythe)** in the *Test of Homogeneity of Variances (Levene)* table; Assumption Guard continues to use median-centered Levene for robustness on skewed data.
+- **Native Categorical Predictor Dummy Coding (`stats/relationships.rs`, `stats/advanced/regression.rs`):** Text, Nominal, and Ordinal predictors in OLS Linear Regression and Binary Logistic Regression are automatically expanded into $0/1$ dummy indicators with user-selectable reference categories (`reference_levels`).

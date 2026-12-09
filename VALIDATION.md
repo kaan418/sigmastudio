@@ -1,6 +1,6 @@
 # Mathematical Validation Report
 
-SigmaStudio's statistical core (`sigma-core`) is verified continuously by **102 automated Rust integration tests** (plus **6 WASM host integration tests** in `sigma-wasm` = **108 workspace tests**) spanning five independent verification pillars:
+SigmaStudio's statistical core (`sigma-core`) is verified continuously by **107 automated Rust integration tests** (plus **6 WASM host integration tests** in `sigma-wasm` = **113 workspace tests**) spanning five independent verification pillars:
 
 1. **NIST StRD (15-Digit Certified Reference Benchmarks)** — `crates/sigma-core/tests/nist.rs`
 2. **SciPy & Statsmodels Cross-Validation (36 Frozen Fixtures)** — `crates/sigma-core/tests/golden.rs`
@@ -80,7 +80,8 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
 - **Advanced Multivariate & Survival Models (`tests/v03_advanced_models.rs` — 7 Tests):** Statsmodels cross-validated One-Way MANOVA (multi-group & exact 2-group $F$), REML/ML Linear Mixed Models (HLM + boundary zero), Breslow Cox PH regression, edge-case zero-panic checks, and recipe remapping.
 - **DoE, Weibull & Syntax Runner (`tests/v03_stage8b.rs` — 8 Tests):** Statsmodels-matched $2^k$ replicated DoE, exact unreplicated Lenth PSE, SciPy-matched complete & right-censored 2-parameter Weibull MLE, multi-step Syntax Runner execution, UTF-8-safe option parsing & modal template coverage, parse errors with atomic rollback, and recipe remapping.
 - **WASM Host Bindings (`crates/sigma-wasm` — 6 Tests):** In-memory CSV/SAV roundtrip, sample ANOVA with Assumption Guard, recipe serialization/apply/rollback, DOCX/HTML report byte generation, syntax execution/rollback, and Excel upload messaging.
-- **v0.3.1 Academic & Guard Polish (`tests/v031_polish.rs` — 3 Tests):** APA 7 $p$-value formatting (`p < .001`, no leading zero), Welch's $t$-test default with Student opt-in & legacy JSON compatibility, and Nominal/Ordinal predictor warnings in linear/logistic regression.
+- **v0.3.1 Academic & Guard Polish (`tests/v031_polish.rs` — 3 Tests):** APA 7 $p$-value formatting (`p < .001`, no leading zero), Welch's $t$-test default with Student opt-in & legacy JSON compatibility, and Nominal/Ordinal predictor coding checks in linear/logistic regression.
+- **v0.3.3 Effect Size CIs, Levene Mean/Median, Dummy Coding & Grid Primitives (`tests/v033_stats.rs` — 4 Tests):** Cross-validated against R 4.6.1 for Cohen's $d$/Hedges' $g$ 95% CIs, Pearson $r$ Fisher-$z$ 95% CI, ANOVA $\eta^2$/$\omega^2$ 95% CIs + both Levene rows, categorical dummy coding with custom reference levels in Linear & Logistic regression, and range copy/clear/sparse-paste/edge-jump grid primitives.
 
 ---
 
@@ -90,4 +91,4 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
 cargo test --workspace --locked
 ```
 
-Expected result: **105 passed; 0 failed** (`99` in `sigma-core`: `tests/nist.rs` 7, `tests/golden.rs` 22, `tests/edge_cases.rs` 12, `tests/v02_features.rs` 18, `tests/v03_wrangling.rs` 8, `tests/v03_guards.rs` 8, `tests/v03_plot_studio.rs` 2, `tests/v03_recipe.rs` 7, `tests/v03_advanced_models.rs` 7, `tests/v03_stage8b.rs` 8; plus `6` host tests in `sigma-wasm`).
+Expected result: **113 passed; 0 failed** (`107` in `sigma-core`: `tests/nist.rs` 7, `tests/golden.rs` 22, `tests/edge_cases.rs` 12, `tests/v02_features.rs` 18, `tests/v03_wrangling.rs` 8, `tests/v03_guards.rs` 8, `tests/v03_plot_studio.rs` 2, `tests/v03_recipe.rs` 7, `tests/v03_advanced_models.rs` 7, `tests/v03_stage8b.rs` 8, `tests/v031_polish.rs` 3, `tests/v033_stats.rs` 5; plus `6` host tests in `sigma-wasm`). Plus Playwright Web WASM E2E smoke tests (`npm run test:e2e`).
