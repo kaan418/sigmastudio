@@ -26,6 +26,9 @@ interface RawWasmWorkspace {
   set_select_cases(colName?: string | null, operator?: string | null, value?: string | null): string;
   set_cell(row: number, col: number, value: string): string;
   paste_tsv(startRow: number, startCol: number, tsv: string): string;
+  clear_range(r1: number, c1: number, r2: number, c2: number): string;
+  copy_range_tsv(r1: number, c1: number, r2: number, c2: number, showLabels: boolean): string;
+  find_edge_cell(row: number, col: number, dr: number, dc: number): string;
   add_rows(count: number): string;
   add_column(name: string, isText: boolean): string;
   delete_column(col: number): string;
@@ -61,8 +64,36 @@ interface RawWasmWorkspace {
 }
 
 interface RawWasmModule {
-  default(moduleOrPath?: string | URL): Promise<unknown>;
+  default(moduleOrPath?: string | URL | { module_or_path: ArrayBuffer | BufferSource }): Promise<unknown>;
   WasmWorkspace: new () => RawWasmWorkspace;
+}
+
+export interface WasmLoadState {
+  status: "idle" | "loading" | "ready" | "error";
+  loaded: number;
+  total: number | null;
+  percent: number | null;
+  error?: string;
+}
+
+let wasmLoadState: WasmLoadState = { status: "idle", loaded: 0, total: null, percent: null };
+const loadListeners = new Set<(s: WasmLoadState) => void>();
+
+function emitLoadState(next: WasmLoadState) {
+  wasmLoadState = next;
+  for (const fn of loadListeners) fn(next);
+}
+
+export function getWasmLoadState(): WasmLoadState {
+  return wasmLoadState;
+}
+
+export function subscribeWasmLoad(fn: (s: WasmLoadState) => void): () => void {
+  loadListeners.add(fn);
+  fn(wasmLoadState);
+  return () => {
+    loadListeners.delete(fn);
+  };
 }
 
 let workspacePromise: Promise<RawWasmWorkspace> | null = null;
@@ -73,17 +104,74 @@ function baseUrl(): string {
   return base.endsWith("/") ? base : `${base}/`;
 }
 
+async function fetchWasmWithProgress(wasmUrl: string): Promise<ArrayBuffer> {
+  emitLoadState({ status: "loading", loaded: 0, total: null, percent: 0 });
+  const resp = await fetch(wasmUrl);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch WASM engine (${resp.status} ${resp.statusText})`);
+  }
+  const lenHdr = resp.headers.get("Content-Length");
+  const total = lenHdr ? parseInt(lenHdr, 10) : null;
+  const validTotal = total && Number.isFinite(total) && total > 0 ? total : null;
+
+  if (!resp.body) {
+    const buf = await resp.arrayBuffer();
+    emitLoadState({ status: "loading", loaded: buf.byteLength, total: buf.byteLength, percent: 100 });
+    return buf;
+  }
+
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      loaded += value.byteLength;
+      const percent = validTotal ? Math.min(99, Math.round((loaded / validTotal) * 100)) : null;
+      emitLoadState({ status: "loading", loaded, total: validTotal, percent });
+    }
+  }
+
+  const out = new Uint8Array(loaded);
+  let offset = 0;
+  for (const ch of chunks) {
+    out.set(ch, offset);
+    offset += ch.byteLength;
+  }
+  emitLoadState({ status: "loading", loaded, total: validTotal ?? loaded, percent: 100 });
+  return out.buffer;
+}
+
 async function getWorkspace(): Promise<RawWasmWorkspace> {
   if (!workspacePromise) {
     workspacePromise = (async () => {
       const root = baseUrl();
       const jsUrl = `${root}wasm/sigma_wasm.js`;
       const wasmUrl = `${root}wasm/sigma_wasm_bg.wasm`;
-      const mod = (await import(/* @vite-ignore */ jsUrl)) as RawWasmModule;
-      await mod.default(wasmUrl);
-      return new mod.WasmWorkspace();
+      const [mod, wasmBytes] = await Promise.all([
+        import(/* @vite-ignore */ jsUrl) as Promise<RawWasmModule>,
+        fetchWasmWithProgress(wasmUrl),
+      ]);
+      await mod.default({ module_or_path: wasmBytes });
+      const ws = new mod.WasmWorkspace();
+      emitLoadState({
+        status: "ready",
+        loaded: wasmLoadState.loaded,
+        total: wasmLoadState.total,
+        percent: 100,
+      });
+      return ws;
     })().catch((err) => {
       workspacePromise = null;
+      emitLoadState({
+        status: "error",
+        loaded: wasmLoadState.loaded,
+        total: wasmLoadState.total,
+        percent: null,
+        error: String(err),
+      });
       throw err;
     });
   }
@@ -202,6 +290,12 @@ export const wasmApi = {
     parseJson<DatasetMetaDto>((await getWorkspace()).set_cell(row, col, value)),
   pasteTsv: async (startRow: number, startCol: number, tsv: string) =>
     parseJson<DatasetMetaDto>((await getWorkspace()).paste_tsv(startRow, startCol, tsv)),
+  clearRange: async (r1: number, c1: number, r2: number, c2: number) =>
+    parseJson<DatasetMetaDto>((await getWorkspace()).clear_range(r1, c1, r2, c2)),
+  copyRangeTsv: async (r1: number, c1: number, r2: number, c2: number, showLabels: boolean) =>
+    (await getWorkspace()).copy_range_tsv(r1, c1, r2, c2, showLabels),
+  findEdgeCell: async (row: number, col: number, dr: number, dc: number) =>
+    parseJson<[number, number]>((await getWorkspace()).find_edge_cell(row, col, dr, dc)),
   addRows: async (count: number) =>
     parseJson<DatasetMetaDto>((await getWorkspace()).add_rows(count)),
   addColumn: async (name: string, isText: boolean) =>

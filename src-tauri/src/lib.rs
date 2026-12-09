@@ -88,8 +88,7 @@ struct AppState {
 
 impl AppState {
     fn new() -> Self {
-        let initial = load_golden_grid_json(EMBEDDED_SAMPLE_JSON)
-            .unwrap_or_else(|_| Dataset::new_blank(50, 8));
+        let initial = Dataset::new_blank(50, 8);
         Self {
             dataset: RwLock::new(initial),
             undo_stack: RwLock::new(Vec::new()),
@@ -316,6 +315,48 @@ fn paste_tsv(
     let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
     state.push_undo(old);
     Ok(meta_dto(&state))
+}
+
+#[tauri::command]
+fn clear_range(
+    state: State<AppState>,
+    r1: usize,
+    c1: usize,
+    r2: usize,
+    c2: usize,
+) -> Result<DatasetMetaDto, String> {
+    let mut ds = read_lock(&state.dataset).clone();
+    let cleared = ds.clear_range(r1, c1, r2, c2)?;
+    if cleared > 0 {
+        let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
+        state.push_undo(old);
+    }
+    Ok(meta_dto(&state))
+}
+
+#[tauri::command]
+fn copy_range_tsv(
+    state: State<AppState>,
+    r1: usize,
+    c1: usize,
+    r2: usize,
+    c2: usize,
+    show_labels: bool,
+) -> Result<String, String> {
+    let ds = read_lock(&state.dataset);
+    ds.copy_range_tsv(r1, c1, r2, c2, show_labels)
+}
+
+#[tauri::command]
+fn find_edge_cell(
+    state: State<AppState>,
+    row: usize,
+    col: usize,
+    dr: isize,
+    dc: isize,
+) -> (usize, usize) {
+    let ds = read_lock(&state.dataset);
+    ds.find_edge_cell(row, col, dr, dc)
 }
 
 #[tauri::command]
@@ -997,6 +1038,9 @@ pub fn run() {
             set_select_cases,
             set_cell,
             paste_tsv,
+            clear_range,
+            copy_range_tsv,
+            find_edge_cell,
             add_rows,
             add_column,
             delete_column,

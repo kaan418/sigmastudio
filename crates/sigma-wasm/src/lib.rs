@@ -374,6 +374,44 @@ impl WasmWorkspace {
         to_json(&self.meta_dto())
     }
 
+    pub fn inner_clear_range(
+        &mut self,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+    ) -> Result<String, String> {
+        let mut ds = self.dataset.clone();
+        let cleared = ds.clear_range(r1, c1, r2, c2)?;
+        if cleared > 0 {
+            let old = std::mem::replace(&mut self.dataset, ds);
+            self.push_undo(old);
+        }
+        to_json(&self.meta_dto())
+    }
+
+    pub fn inner_copy_range_tsv(
+        &self,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+        show_labels: bool,
+    ) -> Result<String, String> {
+        self.dataset.copy_range_tsv(r1, c1, r2, c2, show_labels)
+    }
+
+    pub fn inner_find_edge_cell(
+        &self,
+        row: usize,
+        col: usize,
+        dr: isize,
+        dc: isize,
+    ) -> Result<String, String> {
+        let (r, c) = self.dataset.find_edge_cell(row, col, dr, dc);
+        to_json(&(r, c))
+    }
+
     pub fn inner_add_rows(&mut self, count: usize) -> Result<String, String> {
         let mut ds = self.dataset.clone();
         ds.add_rows(count);
@@ -1010,6 +1048,39 @@ impl WasmWorkspace {
         tsv: &str,
     ) -> Result<String, JsValue> {
         self.inner_paste_tsv(start_row, start_col, tsv)
+            .map_err(to_js_err)
+    }
+
+    pub fn clear_range(
+        &mut self,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+    ) -> Result<String, JsValue> {
+        self.inner_clear_range(r1, c1, r2, c2).map_err(to_js_err)
+    }
+
+    pub fn copy_range_tsv(
+        &self,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+        show_labels: bool,
+    ) -> Result<String, JsValue> {
+        self.inner_copy_range_tsv(r1, c1, r2, c2, show_labels)
+            .map_err(to_js_err)
+    }
+
+    pub fn find_edge_cell(
+        &self,
+        row: usize,
+        col: usize,
+        dr: isize,
+        dc: isize,
+    ) -> Result<String, JsValue> {
+        self.inner_find_edge_cell(row, col, dr, dc)
             .map_err(to_js_err)
     }
 

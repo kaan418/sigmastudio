@@ -455,13 +455,11 @@ impl Dataset {
     }
 
     pub fn paste_tsv(&mut self, start_row: usize, start_col: usize, tsv: &str) -> Result<usize, String> {
-        let lines: Vec<&str> = tsv
-            .lines()
-            .filter(|l| !l.is_empty())
-            .collect();
-        if lines.is_empty() {
+        let trimmed = tsv.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
             return Ok(0);
         }
+        let lines: Vec<&str> = trimmed.split('\n').map(|l| l.trim_end_matches('\r')).collect();
         let mut count = 0usize;
         for (dr, line) in lines.iter().enumerate() {
             let cells: Vec<&str> = line.split('\t').collect();
@@ -481,6 +479,123 @@ impl Dataset {
             }
         }
         Ok(count)
+    }
+
+    pub fn clear_range(&mut self, r1: usize, c1: usize, r2: usize, c2: usize) -> Result<usize, String> {
+        if self.n_rows == 0 || self.columns.is_empty() {
+            return Ok(0);
+        }
+        let r_lo = r1.min(r2).min(self.n_rows - 1);
+        let r_hi = r1.max(r2).min(self.n_rows - 1);
+        let c_lo = c1.min(c2).min(self.columns.len() - 1);
+        let c_hi = c1.max(c2).min(self.columns.len() - 1);
+        let mut cleared = 0usize;
+        for col in &mut self.columns[c_lo..=c_hi] {
+            match col {
+                ColumnData::Numeric(v) => {
+                    for cell in &mut v[r_lo..=r_hi] {
+                        if cell.is_some() {
+                            *cell = None;
+                            cleared += 1;
+                        }
+                    }
+                }
+                ColumnData::Text(v) => {
+                    for cell in &mut v[r_lo..=r_hi] {
+                        if cell.is_some() {
+                            *cell = None;
+                            cleared += 1;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(cleared)
+    }
+
+    pub fn copy_range_tsv(
+        &self,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+        show_labels: bool,
+    ) -> Result<String, String> {
+        if self.n_rows == 0 || self.columns.is_empty() {
+            return Ok(String::new());
+        }
+        let r_lo = r1.min(r2).min(self.n_rows - 1);
+        let r_hi = r1.max(r2).min(self.n_rows - 1);
+        let c_lo = c1.min(c2).min(self.columns.len() - 1);
+        let c_hi = c1.max(c2).min(self.columns.len() - 1);
+        let n_cells = (r_hi - r_lo + 1).saturating_mul(c_hi - c_lo + 1);
+        if n_cells > 1_000_000 {
+            return Err("Selection exceeds 1,000,000 cells copy limit.".into());
+        }
+        let mut out_rows = Vec::with_capacity(r_hi - r_lo + 1);
+        for row in r_lo..=r_hi {
+            let mut cells = Vec::with_capacity(c_hi - c_lo + 1);
+            for col in c_lo..=c_hi {
+                let raw = self.columns[col].raw_string(row);
+                if show_labels && !raw.is_empty() {
+                    if let Some(lbl) = self.variables[col].format_label(&raw) {
+                        cells.push(lbl.to_string());
+                        continue;
+                    }
+                }
+                cells.push(raw);
+            }
+            out_rows.push(cells.join("\t"));
+        }
+        Ok(out_rows.join("\n"))
+    }
+
+    pub fn find_edge_cell(&self, row: usize, col: usize, dr: isize, dc: isize) -> (usize, usize) {
+        if self.n_rows == 0 || self.columns.is_empty() {
+            return (0, 0);
+        }
+        let max_r = self.n_rows - 1;
+        let max_c = self.columns.len() - 1;
+        let mut r = row.min(max_r);
+        let mut c = col.min(max_c);
+        let is_filled = |rr: usize, cc: usize| -> bool { !self.columns[cc].raw_string(rr).is_empty() };
+        let step = |rr: usize, cc: usize| -> Option<(usize, usize)> {
+            let nr = rr as isize + dr;
+            let nc = cc as isize + dc;
+            if nr < 0 || nr > max_r as isize || nc < 0 || nc > max_c as isize {
+                None
+            } else {
+                Some((nr as usize, nc as usize))
+            }
+        };
+        let Some((nr, nc)) = step(r, c) else {
+            return (r, c);
+        };
+        if is_filled(r, c) && is_filled(nr, nc) {
+            r = nr;
+            c = nc;
+            while let Some((tr, tc)) = step(r, c) {
+                if is_filled(tr, tc) {
+                    r = tr;
+                    c = tc;
+                } else {
+                    break;
+                }
+            }
+            (r, c)
+        } else {
+            r = nr;
+            c = nc;
+            while !is_filled(r, c) {
+                if let Some((tr, tc)) = step(r, c) {
+                    r = tr;
+                    c = tc;
+                } else {
+                    break;
+                }
+            }
+            (r, c)
+        }
     }
 
     pub fn delete_column(&mut self, col: usize) -> Result<(), String> {

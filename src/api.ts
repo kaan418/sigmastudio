@@ -32,6 +32,26 @@ export interface ExternalFileInfo {
 
 export const isWebDemo = isWebDemoMode();
 
+export type { WasmLoadState } from "./wasmApi";
+
+export function subscribeWasmLoad(fn: (s: import("./wasmApi").WasmLoadState) => void): () => void {
+  if (isTauriRuntime()) {
+    fn({ status: "ready", loaded: 0, total: null, percent: 100 });
+    return () => {};
+  }
+  let unsub: (() => void) | null = null;
+  let cancelled = false;
+  loadWasmModule().then((mod) => {
+    if (!cancelled) {
+      unsub = mod.subscribeWasmLoad(fn);
+    }
+  });
+  return () => {
+    cancelled = true;
+    unsub?.();
+  };
+}
+
 let wasmApiModulePromise: Promise<typeof import("./wasmApi")> | null = null;
 function loadWasmModule() {
   if (!wasmApiModulePromise) {
@@ -78,6 +98,18 @@ export const api = {
     isTauriRuntime()
       ? invoke<DatasetMetaDto>("paste_tsv", { startRow, startCol, tsv })
       : (await getWasmApi()).pasteTsv(startRow, startCol, tsv),
+  clearRange: async (r1: number, c1: number, r2: number, c2: number) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("clear_range", { r1, c1, r2, c2 })
+      : (await getWasmApi()).clearRange(r1, c1, r2, c2),
+  copyRangeTsv: async (r1: number, c1: number, r2: number, c2: number, showLabels: boolean) =>
+    isTauriRuntime()
+      ? invoke<string>("copy_range_tsv", { r1, c1, r2, c2, showLabels })
+      : (await getWasmApi()).copyRangeTsv(r1, c1, r2, c2, showLabels),
+  findEdgeCell: async (row: number, col: number, dr: number, dc: number) =>
+    isTauriRuntime()
+      ? invoke<[number, number]>("find_edge_cell", { row, col, dr, dc })
+      : (await getWasmApi()).findEdgeCell(row, col, dr, dc),
   addRows: async (count: number) =>
     isTauriRuntime()
       ? invoke<DatasetMetaDto>("add_rows", { count })
