@@ -87,3 +87,46 @@ jobs:
 
       - name: Run sigma-wasm host tests
         run: cargo test -p sigma-wasm --locked
+
+  playwright-e2e:
+    name: Playwright Web WASM E2E Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install wasm-bindgen-cli matching Cargo.lock
+        run: |
+          WB_VER=$(awk '/name = "wasm-bindgen"/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+          URL="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WB_VER}/wasm-bindgen-${WB_VER}-x86_64-unknown-linux-musl.tar.gz"
+          if curl -fsSL "$URL" -o /tmp/wb.tar.gz; then
+            mkdir -p /tmp/wb-unpack "$HOME/.cargo/bin"
+            tar -xzf /tmp/wb.tar.gz -C /tmp/wb-unpack
+            find /tmp/wb-unpack -name wasm-bindgen -type f -exec cp {} "$HOME/.cargo/bin/wasm-bindgen" \;
+            chmod +x "$HOME/.cargo/bin/wasm-bindgen"
+          else
+            cargo install wasm-bindgen-cli --version "$WB_VER" --locked
+          fi
+
+      - name: Install frontend dependencies & Playwright Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Build WASM web demo
+        env:
+          VITE_DEMO_MODE: "true"
+        run: npm run build:web
+
+      - name: Run Playwright E2E smoke tests
+        run: npm run test:e2e

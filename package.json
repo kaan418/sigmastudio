@@ -14,7 +14,8 @@
     "build:wasm": "node scripts/build-wasm.mjs",
     "build:web": "node scripts/build-wasm.mjs && node scripts/build-web.mjs",
     "preview": "vite preview",
-    "preview:web": "vite preview --outDir dist-web --port 4173 --strictPort",
+    "preview:web": "vite preview --outDir dist-web --host 127.0.0.1 --port 4173 --strictPort",
+    "test:e2e": "playwright test",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -23,12 +24,13 @@
     "@tauri-apps/plugin-dialog": "^2.2.1",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
-    "echarts": "^5.6.0",
+    "echarts": "^6.1.0",
     "lucide-react": "^1.85.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tauri-apps/cli": "^2.4.1",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",

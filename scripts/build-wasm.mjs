@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -43,15 +44,15 @@ if (extraPaths.length > 0) {
   env.PATH = `${extraPaths.join(path.delimiter)}${path.delimiter}${env.PATH || ""}`;
 }
 
-console.log("[build-wasm] Building sigma-wasm for wasm32-unknown-unknown (release)...");
+console.log("[build-wasm] Building sigma-wasm for wasm32-unknown-unknown (profile wasm)...");
 execFileSync(
   "cargo",
-  ["build", "-p", "sigma-wasm", "--target", "wasm32-unknown-unknown", "--release", "--locked"],
+  ["build", "-p", "sigma-wasm", "--target", "wasm32-unknown-unknown", "--profile", "wasm", "--locked"],
   { cwd: repoRoot, env, stdio: "inherit" }
 );
 
 const targetDir = env.CARGO_TARGET_DIR || path.join(repoRoot, "target");
-const wasmPath = path.join(targetDir, "wasm32-unknown-unknown", "release", "sigma_wasm.wasm");
+const wasmPath = path.join(targetDir, "wasm32-unknown-unknown", "wasm", "sigma_wasm.wasm");
 if (!fs.existsSync(wasmPath)) {
   throw new Error(`Expected WASM artifact not found at: ${wasmPath}`);
 }
@@ -67,7 +68,33 @@ execFileSync(
 );
 
 const bgWasm = path.join(outDir, "sigma_wasm_bg.wasm");
-const stat = fs.statSync(bgWasm);
-const kb = (stat.size / 1024).toFixed(1);
-const mb = (stat.size / (1024 * 1024)).toFixed(2);
-console.log(`[build-wasm] Done: ${path.relative(repoRoot, bgWasm)} (${kb} KB / ${mb} MB)`);
+const preOptSize = fs.statSync(bgWasm).size;
+
+const hasWasmOpt = spawnSync("wasm-opt", ["--version"], { env, stdio: "ignore" }).status === 0;
+if (hasWasmOpt) {
+  const optOut = `${bgWasm}.opt`;
+  console.log("[build-wasm] Optimizing WASM binary with wasm-opt -Oz...");
+  execFileSync(
+    "wasm-opt",
+    ["-Oz", "--enable-bulk-memory", "--enable-sign-ext", "--enable-mutable-globals", "-o", optOut, bgWasm],
+    { cwd: repoRoot, env, stdio: "inherit" }
+  );
+  fs.renameSync(optOut, bgWasm);
+  const postOptSize = fs.statSync(bgWasm).size;
+  console.log(
+    `[build-wasm] wasm-opt reduced size: ${(preOptSize / 1024).toFixed(1)} KB -> ${(postOptSize / 1024).toFixed(1)} KB`
+  );
+} else {
+  console.log("[build-wasm] wasm-opt not found on PATH; skipping post-bindgen optimization.");
+}
+
+const rawBytes = fs.readFileSync(bgWasm);
+const brotliBytes = zlib.brotliCompressSync(rawBytes, {
+  params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 },
+});
+fs.writeFileSync(`${bgWasm}.br`, brotliBytes);
+
+const kb = (rawBytes.length / 1024).toFixed(1);
+const mb = (rawBytes.length / (1024 * 1024)).toFixed(2);
+const brKb = (brotliBytes.length / 1024).toFixed(1);
+console.log(`[build-wasm] Done: ${path.relative(repoRoot, bgWasm)} (${kb} KB / ${mb} MB raw, ${brKb} KB brotli)`);

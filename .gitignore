@@ -30,3 +30,7 @@ Thumbs.db
 *.log
 .env
 .env.*
+
+# Playwright test artifacts
+test-results/
+playwright-report/
