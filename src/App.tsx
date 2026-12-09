@@ -1054,7 +1054,7 @@ export default function App() {
               onClick={() => setAboutOpen(true)}
               title="About SigmaStudio"
             >
-              SigmaStudio v0.3.2
+              SigmaStudio v0.3.3
             </button>
             <span className="status-mono">
               {meta
@@ -1239,7 +1239,7 @@ export default function App() {
       <AboutModal
         open={aboutOpen}
         isWebDemo={isWebDemo}
-        version="0.3.2"
+        version="0.3.3"
         onClose={() => setAboutOpen(false)}
         onOpenUpdater={() => {
           setAboutOpen(false);
@@ -1248,7 +1248,7 @@ export default function App() {
       />
 
       {!isWebDemo && (
-        <UpdaterModal open={updaterOpen} currentVersion="0.3.2" onClose={() => setUpdaterOpen(false)} />
+        <UpdaterModal open={updaterOpen} currentVersion="0.3.3" onClose={() => setUpdaterOpen(false)} />
       )}
 
       <CloseConfirmModal

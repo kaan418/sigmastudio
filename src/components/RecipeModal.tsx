@@ -70,7 +70,7 @@ export function RecipeModal({
   const [tab, setTab] = useState<"build" | "apply">("build");
   const [recipe, setRecipe] = useState<SigmaRecipe>({
     format: RECIPE_FORMAT,
-    version: "0.3.2",
+    version: "0.3.3",
     name: "Workflow Recipe",
     description: "",
     created_at: "",
@@ -116,7 +116,7 @@ export function RecipeModal({
         const allSteps = [...viewAndTransformSteps, ...analysisSteps];
         setRecipe({
           format: RECIPE_FORMAT,
-          version: "0.3.2",
+          version: "0.3.3",
           name: "Workflow Recipe",
           description: "",
           created_at: new Date().toISOString().slice(0, 10),

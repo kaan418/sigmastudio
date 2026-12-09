@@ -3,6 +3,28 @@
 All notable changes to **SigmaStudio** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] - 2026-12-10
+
+Statistical depth (exact effect size CIs, SPSS-parity One-Way ANOVA Levene table, native categorical predictor dummy coding), Excel/SPSS multi-cell Data Grid UX & blank desktop startup with unsaved close guard, WASM bundle optimization, ECharts 6.1, Playwright E2E CI, and UI modularization/accessibility.
+
+### Added
+- **Exact 95% Effect Size Confidence Intervals (`crates/sigma-core/src/stats/mod.rs`, `compare_means.rs`, `relationships.rs`):** Noncentral $t$ inversion (`noncentral_t_ci`) for One-Sample, Independent-Samples, and Paired-Samples $t$-Test Cohen's $d$/$d_z$ and Hedges' $g$/$g_z$; noncentral $F$ inversion (`noncentral_f_ci` with O(1) Patnaik large-$\lambda$ bound) for One-Way ANOVA $\eta^2$ and $\omega^2$; Fisher $z$ 95% CI for pairwise Pearson correlations (`pearson_r_ci`).
+- **One-Way ANOVA Levene Parity (`compare_means.rs`):** Dedicated *Test of Homogeneity of Variances (Levene)* table reporting both *Based on Mean (Classic SPSS)* and *Based on Median (Brown–Forsythe)* while preserving existing table indices and Assumption Guard robustness.
+- **Native Categorical Predictor Dummy Coding (`regression.rs`, `relationships.rs`, `guards.rs`, `pipeline.rs`, `MultivariateQualityDialogs.tsx`):** Automatic one-hot/reference dummy encoding for `Text`, `Nominal`, and `Ordinal` predictors in Linear and Binary Logistic Regression with per-predictor **Reference Category** selection, recipe column remapping, and `info` Assumption Guard summary.
+- **Multi-Cell Grid Selection & Excel/SPSS Navigation (`dataset.rs`, `DataGridPane.tsx`, `App.tsx`):** Rectangular mouse drag, row/column header & `#` corner selection, `Shift+Arrows`, `Ctrl+Arrows` (`find_edge_cell`), `Ctrl+Shift+Arrows`, `Ctrl+A`, `Ctrl+C`, `Ctrl+V` (sparse-preserving `paste_tsv`), and `Delete`/`Backspace` (`clear_range`) with single-step Undo.
+- **Unsaved Changes Close Guard (`App.tsx`, `AppModals.tsx`, `src-tauri/capabilities/default.json`):** `isDirty` tracking with Tauri `onCloseRequested` 3-way modal (*Save & Close* / *Discard & Close* / *Cancel*) on Desktop and `beforeunload` warning on Web.
+- **Playwright E2E Smoke Suite (`tests/e2e/smoke.spec.ts`, `.github/workflows/ci.yml`):** Automated browser verification covering WASM boot, menubar non-clipping, multi-cell grid, statistical analyses, Plot Studio, Syntax Runner, Recipes, and exports.
+
+### Changed
+- **Blank Desktop Startup (`src-tauri/src/lib.rs`):** Desktop app now opens with a clean 50×8 spreadsheet (`Dataset::new_blank`), while the WASM browser demo keeps the 80-row sample dataset.
+- **WASM Size Optimization & Streaming Loader (`Cargo.toml`, `scripts/build-wasm.mjs`, `src/wasmApi.ts`, `.github/workflows/pages.yml`):** Added `[profile.wasm]` (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`), optional `wasm-opt -Oz`, Brotli `.wasm.br` pre-compression, streaming download progress banner, and queued sample clicks during boot.
+- **UI Modularization & ECharts 6.1 (`src/components/*`, `package.json`):** Split `App.tsx` panes into `MenuBar`, `Toolbar`, `DataGridPane`, `VariableViewPane`, `OutputViewerPane`, and `AppModals`; upgraded `echarts` to `6.1.0`; added ARIA attributes and `:focus-visible` focus rings.
+- **R 4.6.1 Cross-Validation (`crates/sigma-core/tests/v033_stats.rs`):** Added 5 regression tests verified against R 4.6.1 (**113/113** workspace tests passing).
+
+### Fixed
+- **MenuBar & Split View Keyboard Isolation:** Prevented open menu dropdowns and `.output-layout` text selections in Split View from triggering underlying Data Grid shortcuts (`Arrow*`, `Ctrl+C`, `Ctrl+A`, `Ctrl+V`).
+- **Extreme-$F$ Bound & Load Cleanup:** Bounded downward Poisson iteration and large-$\lambda$ evaluation in `noncentral_f_cdf`, wrapped `findEdgeCell` in `safeRun`, and ensured `queuedSampleLabel` clears cleanly in `finally`.
+
 ## [0.3.2] - 2026-12-09
 
 Hotfix release restoring menubar dropdown visibility across Desktop and WASM Web Demo.
