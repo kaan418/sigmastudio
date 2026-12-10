@@ -191,8 +191,7 @@ pub fn two_way_anova(
         r_code: format!("fit <- aov(`{val_col}` ~ factor(`{factor1}`) * factor(`{factor2}`), data = data)\nsummary(fit)"),
         spss_syntax: format!("UNIANOVA {val_col} BY {factor1} {factor2}\n  /PLOT=PROFILE({factor1}*{factor2})."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn two_variances_test(
@@ -296,8 +295,7 @@ pub fn two_variances_test(
         r_code: format!("var.test(`{val_col}` ~ `{grp_col}`, data = data)"),
         spss_syntax: format!("T-TEST GROUPS={grp_col}({g1} {g2}) /VARIABLES={val_col}."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 /// One-Way Repeated Measures ANOVA (Within-Subjects) with Greenhouse-Geisser ε correction,
@@ -306,6 +304,15 @@ pub fn repeated_measures_anova(
     ds: &Dataset,
     cols: &[String],
     alpha: f64,
+) -> Result<AnalysisResult, String> {
+    repeated_measures_anova_with_opts(ds, cols, alpha, "bonferroni")
+}
+
+pub fn repeated_measures_anova_with_opts(
+    ds: &Dataset,
+    cols: &[String],
+    alpha: f64,
+    p_adjust: &str,
 ) -> Result<AnalysisResult, String> {
     if !(alpha.is_finite() && alpha > 0.0 && alpha < 1.0) {
         return Err("Significance level α must be strictly between 0 and 1.".into());
@@ -456,9 +463,21 @@ pub fn repeated_measures_anova(
         ]);
     }
 
-    // Bonferroni pairwise paired t-tests (handles zero-variance constant shifts cleanly)
+    let adj_method = match p_adjust {
+        "holm" => "holm",
+        "fdr" | "bh" => "fdr",
+        _ => "bonferroni",
+    };
+    let (adj_caption, adj_col_hdr, spss_adj) = match adj_method {
+        "holm" => ("Holm–Bonferroni Adjusted Paired t-Tests", "Holm p", "BONFERRONI"),
+        "fdr" => ("Benjamini–Hochberg (FDR) Adjusted Paired t-Tests", "FDR p", "LSD"),
+        _ => ("Bonferroni Adjusted Paired t-Tests", "Bonferroni p", "BONFERRONI"),
+    };
+
+    // Pairwise paired t-tests (handles zero-variance constant shifts cleanly)
     let n_pairs = k * (k - 1) / 2;
-    let mut pair_rows = Vec::with_capacity(n_pairs);
+    let mut pair_meta: Vec<(String, f64, f64, serde_json::Value, f64)> = Vec::with_capacity(n_pairs);
+    let mut raw_ps = Vec::with_capacity(n_pairs);
     let t_dist = StudentsT::new(0.0, 1.0, nf - 1.0);
     for a in 0..k {
         for b in (a + 1)..k {
@@ -478,18 +497,26 @@ pub fn repeated_measures_anova(
             } else {
                 (serde_json::json!(0.0), 1.0)
             };
-            let p_adj = (p_raw * n_pairs as f64).min(1.0);
-            pair_rows.push(vec![
-                serde_json::json!(format!("{} − {}", cols[a], cols[b])),
+            pair_meta.push((format!("{} − {}", cols[a], cols[b]), md, se_d, t_cell, p_raw));
+            raw_ps.push(p_raw);
+        }
+    }
+    let adj_ps = crate::stats::adjust_p_values(&raw_ps, adj_method);
+    let pair_rows: Vec<Vec<serde_json::Value>> = pair_meta
+        .into_iter()
+        .zip(adj_ps)
+        .map(|((lbl, md, se_d, t_cell, p_raw), p_adj)| {
+            vec![
+                serde_json::json!(lbl),
                 serde_json::json!(round4(md)),
                 serde_json::json!(round4(se_d)),
                 t_cell,
                 serde_json::json!(round4(p_raw)),
                 serde_json::json!(round4(p_adj)),
                 serde_json::json!(if p_adj < alpha { "Significant" } else { "Not Sig." }),
-            ]);
-        }
-    }
+            ]
+        })
+        .collect();
 
     let reject = p_gg < alpha;
     let r_cols = cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
@@ -532,8 +559,8 @@ pub fn repeated_measures_anova(
                 rows: desc_rows,
             },
             StatTable {
-                caption: "Pairwise Comparisons (Bonferroni Adjusted Paired t-Tests)".into(),
-                headers: vec!["Comparison", "Mean Diff", "SE", "t", "Raw p", "Bonferroni p", "Decision"].into_iter().map(String::from).collect(),
+                caption: format!("Pairwise Comparisons ({adj_caption})"),
+                headers: vec!["Comparison", "Mean Diff", "SE", "t", "Raw p", adj_col_hdr, "Decision"].into_iter().map(String::from).collect(),
                 rows: pair_rows,
             },
         ],
@@ -550,7 +577,7 @@ pub fn repeated_measures_anova(
         r_code: format!(
             "sub <- na.omit(data[, c({r_cols})]); sub$id <- factor(seq_len(nrow(sub)))\nlong <- tidyr::pivot_longer(sub, -id, names_to = \"cond\", values_to = \"y\")\nsummary(aov(y ~ cond + Error(id/cond), data = long))"
         ),
-        spss_syntax: format!("GLM {} /WSFACTOR=Condition {k} Polynomial /EMMEANS=TABLES(Condition) COMPARE ADJ(BONFERRONI).", cols.join(" ")),
+        spss_syntax: format!("GLM {} /WSFACTOR=Condition {k} Polynomial /EMMEANS=TABLES(Condition) COMPARE ADJ({spss_adj}).", cols.join(" ")),
         save_columns: None,
         guards: {
             let cond_cols: Vec<(String, Vec<f64>)> = cols
@@ -560,5 +587,6 @@ pub fn repeated_measures_anova(
                 .collect();
             crate::stats::guards::check_repeated_anova(&cond_cols, gg_eps, cols, alpha)
         },
+        sample_note: None,
     })
 }

@@ -487,6 +487,5 @@ pub fn manova_one_way(
             "GLM {spss_dvs} BY {grp_col}\n  /PRINT=DESCRIPTIVE ETASQ\n  /CRITERIA=ALPHA({alpha:.2})\n  /DESIGN={grp_col}."
         ),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

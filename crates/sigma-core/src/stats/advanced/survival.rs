@@ -402,6 +402,5 @@ pub fn kaplan_meier_survival(
         r_code,
         spss_syntax,
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

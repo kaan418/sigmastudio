@@ -487,6 +487,8 @@ pub fn parse_syntax_script(script: &str) -> Result<Vec<RecipeStep>, String> {
                         show_tukey: true,
                         show_bonferroni: true,
                         show_games_howell: true,
+                        show_holm: false,
+                        show_fdr: false,
                     },
                     chart_styles: Vec::new(),
                 });
@@ -608,6 +610,7 @@ pub fn parse_syntax_script(script: &str) -> Result<Vec<RecipeStep>, String> {
                     request: AnalysisRequest::Correlation {
                         columns: cols,
                         method,
+                        p_adjust: "none".to_string(),
                     },
                     chart_styles: Vec::new(),
                 });
@@ -633,6 +636,7 @@ pub fn parse_syntax_script(script: &str) -> Result<Vec<RecipeStep>, String> {
                         alpha: 0.05,
                         save_cols: false,
                         reference_levels: std::collections::BTreeMap::new(),
+                        robust_se: false,
                     }
                 } else {
                     AnalysisRequest::LogisticRegression {
@@ -677,6 +681,7 @@ pub fn parse_syntax_script(script: &str) -> Result<Vec<RecipeStep>, String> {
                         grp_col: args[bi + 1].clone(),
                         alpha: 0.05,
                         show_dunn: true,
+                        dunn_adjust: "bonferroni".to_string(),
                     },
                     chart_styles: Vec::new(),
                 });

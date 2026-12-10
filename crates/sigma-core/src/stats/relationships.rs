@@ -77,6 +77,15 @@ pub fn correlation_matrix(
     cols: &[String],
     method: &str,
 ) -> Result<AnalysisResult, String> {
+    correlation_matrix_with_opts(ds, cols, method, "none")
+}
+
+pub fn correlation_matrix_with_opts(
+    ds: &Dataset,
+    cols: &[String],
+    method: &str,
+    p_adjust: &str,
+) -> Result<AnalysisResult, String> {
     if cols.len() < 2 {
         return Err("Correlation matrix requires at least 2 numeric variables.".into());
     }
@@ -85,21 +94,27 @@ pub fn correlation_matrix(
         .map(|c| ds.col_index(c).ok_or_else(|| format!("Column not found: {c}")))
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut headers = vec!["Variable".to_string()];
-    headers.extend(cols.iter().cloned());
-    let mut rows = Vec::new();
-    let mut z_mat: Vec<Vec<f64>> = Vec::new();
-    let mut pearson_ci_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+    let adj_method = match p_adjust {
+        "bonferroni" => "bonferroni",
+        "holm" => "holm",
+        "fdr" | "bh" => "fdr",
+        _ => "none",
+    };
+    let adj_label = match adj_method {
+        "bonferroni" => "Bonferroni",
+        "holm" => "Holm",
+        "fdr" => "BH (FDR)",
+        _ => "None",
+    };
 
-    for (i, c1) in cols.iter().enumerate() {
-        let mut row = vec![serde_json::json!(c1)];
-        let mut z_row = Vec::new();
-        for (j, c2) in cols.iter().enumerate() {
-            if i == j {
-                row.push(serde_json::json!("1.000"));
-                z_row.push(1.0);
-                continue;
-            }
+    type CorrPairMap = BTreeMap<(usize, usize), Option<(f64, f64, usize)>>;
+    let k = cols.len();
+    let mut pair_map: CorrPairMap = BTreeMap::new();
+    let mut valid_keys: Vec<(usize, usize)> = Vec::new();
+    let mut raw_ps: Vec<f64> = Vec::new();
+
+    for i in 0..k {
+        for j in (i + 1)..k {
             let mut xs = Vec::new();
             let mut ys = Vec::new();
             for r in 0..ds.n_rows {
@@ -112,8 +127,7 @@ pub fn correlation_matrix(
                 }
             }
             if xs.len() < 3 {
-                row.push(serde_json::json!("—"));
-                z_row.push(0.0);
+                pair_map.insert((i, j), None);
             } else {
                 let (r_val, p_val) = match method {
                     "spearman" => {
@@ -124,22 +138,89 @@ pub fn correlation_matrix(
                     "kendall" => kendall_tau_b(&xs, &ys),
                     _ => pearson_r_p(&xs, &ys),
                 };
-                if method == "pearson" && i < j {
-                    if let Some((ci_lo, ci_hi)) = pearson_r_ci(r_val, xs.len(), 0.05) {
-                        pearson_ci_rows.push(vec![
-                            serde_json::json!(c1),
-                            serde_json::json!(c2),
-                            serde_json::json!(round4(r_val)),
-                            serde_json::json!(round4(ci_lo)),
-                            serde_json::json!(round4(ci_hi)),
-                            serde_json::json!(round4(p_val)),
-                            serde_json::json!(xs.len()),
-                        ]);
-                    }
+                pair_map.insert((i, j), Some((r_val, p_val, xs.len())));
+                valid_keys.push((i, j));
+                raw_ps.push(p_val);
+            }
+        }
+    }
+
+    let adj_ps = crate::stats::adjust_p_values(&raw_ps, adj_method);
+    let mut adj_lookup: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    for (key, &ap) in valid_keys.iter().zip(adj_ps.iter()) {
+        adj_lookup.insert(*key, ap);
+    }
+
+    let mut headers = vec!["Variable".to_string()];
+    headers.extend(cols.iter().cloned());
+    let mut rows = Vec::new();
+    let mut z_mat: Vec<Vec<f64>> = Vec::new();
+    let mut pearson_ci_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+    let mut nonparam_adj_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+
+    for (i, c1) in cols.iter().enumerate() {
+        let mut row = vec![serde_json::json!(c1)];
+        let mut z_row = Vec::new();
+        for (j, c2) in cols.iter().enumerate() {
+            if i == j {
+                row.push(serde_json::json!("1.000"));
+                z_row.push(1.0);
+                continue;
+            }
+            let key = if i < j { (i, j) } else { (j, i) };
+            match pair_map.get(&key).and_then(|v| *v) {
+                None => {
+                    row.push(serde_json::json!("—"));
+                    z_row.push(0.0);
                 }
-                let star = if p_val < 0.01 { "**" } else if p_val < 0.05 { "*" } else { "" };
-                row.push(serde_json::json!(format!("{r_val:.4}{star} (p={p_val:.4})")));
-                z_row.push(round4(r_val));
+                Some((r_val, p_raw, n_pair)) => {
+                    let p_disp = if adj_method == "none" {
+                        p_raw
+                    } else {
+                        *adj_lookup.get(&key).unwrap_or(&p_raw)
+                    };
+                    if i < j {
+                        if method == "pearson" {
+                            if let Some((ci_lo, ci_hi)) = pearson_r_ci(r_val, n_pair, 0.05) {
+                                if adj_method == "none" {
+                                    pearson_ci_rows.push(vec![
+                                        serde_json::json!(c1),
+                                        serde_json::json!(c2),
+                                        serde_json::json!(round4(r_val)),
+                                        serde_json::json!(round4(ci_lo)),
+                                        serde_json::json!(round4(ci_hi)),
+                                        serde_json::json!(round4(p_raw)),
+                                        serde_json::json!(n_pair),
+                                    ]);
+                                } else {
+                                    pearson_ci_rows.push(vec![
+                                        serde_json::json!(c1),
+                                        serde_json::json!(c2),
+                                        serde_json::json!(round4(r_val)),
+                                        serde_json::json!(round4(ci_lo)),
+                                        serde_json::json!(round4(ci_hi)),
+                                        serde_json::json!(round4(p_raw)),
+                                        serde_json::json!(round4(p_disp)),
+                                        serde_json::json!(n_pair),
+                                    ]);
+                                }
+                            }
+                        } else if adj_method != "none" {
+                            nonparam_adj_rows.push(vec![
+                                serde_json::json!(c1),
+                                serde_json::json!(c2),
+                                serde_json::json!(round4(r_val)),
+                                serde_json::json!(round4(p_raw)),
+                                serde_json::json!(round4(p_disp)),
+                                serde_json::json!(n_pair),
+                            ]);
+                        }
+                    }
+                    let star = if p_disp < 0.01 { "**" } else if p_disp < 0.05 { "*" } else { "" };
+                    let p_tag = if adj_method == "none" { "p" } else { "p_adj" };
+                    row.push(serde_json::json!(format!("{r_val:.4}{star} ({p_tag}={p_disp:.4})")));
+                    z_row.push(round4(r_val));
+                }
             }
         }
         rows.push(row);
@@ -165,34 +246,81 @@ pub fn correlation_matrix(
         Vec::new()
     };
 
+    let matrix_caption = if adj_method == "none" {
+        format!("Correlations ({method})")
+    } else {
+        format!("Correlations ({method} · {adj_label}-adjusted p)")
+    };
     let mut tables = vec![StatTable {
-        caption: format!("Correlations ({method})"),
+        caption: matrix_caption,
         headers,
         rows,
     }];
     if method == "pearson" && !pearson_ci_rows.is_empty() {
+        let ci_headers = if adj_method == "none" {
+            vec!["Variable 1", "Variable 2", "r", "95% CI Lower", "95% CI Upper", "p-value", "N"]
+                .into_iter()
+                .map(String::from)
+                .collect()
+        } else {
+            vec![
+                "Variable 1".into(),
+                "Variable 2".into(),
+                "r".into(),
+                "95% CI Lower".into(),
+                "95% CI Upper".into(),
+                "p-raw".into(),
+                format!("p-adj ({adj_label})"),
+                "N".into(),
+            ]
+        };
         tables.push(StatTable {
             caption: "Pairwise Pearson Correlations with 95% CI (Fisher z)".into(),
-            headers: vec![
-                "Variable 1",
-                "Variable 2",
-                "r",
-                "95% CI Lower",
-                "95% CI Upper",
-                "p-value",
-                "N",
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect(),
+            headers: ci_headers,
             rows: pearson_ci_rows,
+        });
+    } else if adj_method != "none" && !nonparam_adj_rows.is_empty() {
+        let stat_hdr = if method == "spearman" { "ρ" } else { "τ-b" };
+        tables.push(StatTable {
+            caption: format!("Pairwise {method} Correlations ({adj_label}-Adjusted p)"),
+            headers: vec![
+                "Variable 1".into(),
+                "Variable 2".into(),
+                stat_hdr.into(),
+                "p-raw".into(),
+                format!("p-adj ({adj_label})"),
+                "N".into(),
+            ],
+            rows: nonparam_adj_rows,
         });
     }
 
     let c_list = cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
+    let mut r_code = format!("cor(data[, c({c_list})], use = \"pairwise.complete.obs\", method = \"{method}\")");
+    if adj_method != "none" {
+        let r_adj = match adj_method {
+            "holm" => "holm",
+            "fdr" => "BH",
+            _ => "bonferroni",
+        };
+        r_code.push_str(&format!("\n# Multiple-testing correction: p.adjust(p_vals, method = \"{r_adj}\")"));
+    }
+
     Ok(AnalysisResult {
-        title: format!("Correlation Matrix ({method})"),
-        decision: format!("Computed {method} correlation matrix across {} variables (* p < .05, ** p < .01).", cols.len()),
+        title: if adj_method == "none" {
+            format!("Correlation Matrix ({method})")
+        } else {
+            format!("Correlation Matrix ({method}, {adj_label} Adjusted)")
+        },
+        decision: format!(
+            "Computed {method} correlation matrix across {} variables{}.",
+            cols.len(),
+            if adj_method == "none" {
+                " (* p < .05, ** p < .01)".to_string()
+            } else {
+                format!(" with {adj_label} p-value adjustment (* p_adj < .05, ** p_adj < .01)")
+            }
+        ),
         apa: None,
         reject_h0: None,
         decision_tone: None,
@@ -202,10 +330,11 @@ pub fn correlation_matrix(
             chart_type: "heatmap".into(),
             payload: serde_json::json!({ "labels": cols, "matrix": z_mat }),
         }],
-        r_code: format!("cor(data[, c({c_list})], use = \"pairwise.complete.obs\", method = \"{method}\")"),
+        r_code,
         spss_syntax: format!("CORRELATIONS /VARIABLES={} /PRINT=TWOTAIL NOSIG.", cols.join(" ")),
         save_columns: None,
         guards: corr_guards,
+        sample_note: None,
     })
 }
 
@@ -294,14 +423,14 @@ pub fn partial_correlation(
         r_code: format!("library(ppcor); pcor.test(data[[\"{x_col}\"]], data[[\"{y_col}\"]], data[, c({})])", control_cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         spss_syntax: format!("PARTIAL CORR /VARIABLES={x_col} {y_col} BY {}.", control_cols.join(" ")),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 #[derive(Debug, Clone)]
 pub struct OlsFitCore {
     pub beta: Vec<f64>,
     pub std_errors: Vec<f64>,
+    pub hc3_std_errors: Vec<f64>,
     pub ss_reg: f64,
     pub ss_res: f64,
     pub ss_tot: f64,
@@ -313,6 +442,10 @@ pub struct OlsFitCore {
     pub f_stat: f64,
     pub fitted: Vec<f64>,
     pub residuals: Vec<f64>,
+    pub leverage: Vec<f64>,
+    pub std_residuals: Vec<f64>,
+    pub cooks_d: Vec<f64>,
+    pub has_leverage_one: bool,
 }
 
 /// High-precision centered & scaled SVD-based OLS regression core (avoids forming X^T X).
@@ -364,6 +497,10 @@ pub fn ols_fit_core(ys: &[f64], x_vecs: &[Vec<f64>]) -> Result<OlsFitCore, Strin
     let gamma = svd
         .solve(&yc, tol)
         .map_err(|e| format!("Design matrix SVD solve failed: {e}"))?;
+    let u_m = svd
+        .u
+        .as_ref()
+        .ok_or_else(|| "SVD did not produce left singular vectors.".to_string())?;
     let v_t = svd
         .v_t
         .as_ref()
@@ -382,7 +519,7 @@ pub fn ols_fit_core(ys: &[f64], x_vecs: &[Vec<f64>]) -> Result<OlsFitCore, Strin
         }
     }
 
-    // Back-transform beta and diag((X^T X)^{-1}) to original unscaled coordinates
+    // Back-transform beta and (X^T X)^{-1} to original unscaled coordinates
     let mut beta = vec![0.0_f64; p];
     let mut intercept = y_mean;
     for j in 0..k {
@@ -392,12 +529,22 @@ pub fn ols_fit_core(ys: &[f64], x_vecs: &[Vec<f64>]) -> Result<OlsFitCore, Strin
     }
     beta[0] = intercept;
 
-    let mu_tilde = DVector::from_iterator(k, (0..k).map(|j| x_means[j] / x_scales[j]));
-    let mut xtx_inv_diag = vec![0.0_f64; p];
-    xtx_inv_diag[0] = (1.0 / n as f64) + mu_tilde.dot(&(&cz * &mu_tilde));
-    for j in 0..k {
-        xtx_inv_diag[j + 1] = cz[(j, j)] / (x_scales[j] * x_scales[j]);
+    let mut b_mat = DMatrix::zeros(k, k);
+    for a in 0..k {
+        for b in 0..k {
+            b_mat[(a, b)] = cz[(a, b)] / (x_scales[a] * x_scales[b]);
+        }
     }
+    let mu_vec = DVector::from_column_slice(&x_means);
+    let b0_vec = -(&b_mat * &mu_vec);
+    let a00 = (1.0 / n as f64) + mu_vec.dot(&(&b_mat * &mu_vec));
+
+    let mut xtx_inv_diag = vec![0.0_f64; p];
+    xtx_inv_diag[0] = a00.max(0.0);
+    for j in 0..k {
+        xtx_inv_diag[j + 1] = b_mat[(j, j)].max(0.0);
+    }
+    let _ = b0_vec;
 
     let fitted: Vec<f64> = (0..n)
         .map(|r| {
@@ -411,6 +558,9 @@ pub fn ols_fit_core(ys: &[f64], x_vecs: &[Vec<f64>]) -> Result<OlsFitCore, Strin
     let residuals: Vec<f64> = (0..n).map(|r| ys[r] - fitted[r]).collect();
 
     let ss_tot = sample_var(ys) * (n as f64 - 1.0);
+    if !ss_tot.is_finite() || ss_tot <= 1e-15 {
+        return Err("Dependent variable (Y) has zero variance (constant values); regression is undefined.".into());
+    }
     let ss_res: f64 = residuals.iter().map(|e| e * e).sum();
     let ss_reg = (ss_tot - ss_res).max(0.0);
     let df_reg = k as f64;
@@ -420,14 +570,95 @@ pub fn ols_fit_core(ys: &[f64], x_vecs: &[Vec<f64>]) -> Result<OlsFitCore, Strin
     let residual_sd = ms_res.max(0.0).sqrt();
     let r_squared = if ss_tot > 0.0 { 1.0 - ss_res / ss_tot } else { 0.0 };
     let adj_r_squared = 1.0 - (1.0 - r_squared) * ((n - 1) as f64 / df_res);
-    let f_stat = if ms_res > 0.0 { ms_reg / ms_res } else { f64::INFINITY };
+    let f_stat = if ms_res > 1e-15 {
+        ms_reg / ms_res
+    } else if ms_reg > 1e-15 {
+        f64::INFINITY
+    } else {
+        0.0
+    };
     let std_errors: Vec<f64> = (0..p)
         .map(|j| (ms_res * xtx_inv_diag[j]).max(0.0).sqrt())
         .collect();
 
+    // Leverage h_ii = 1/n + ||U_{i, :k}||^2, Standardized Residuals, Cook's Distance, and Centered/Scaled HC3 SE
+    let mut leverage = Vec::with_capacity(n);
+    let mut std_residuals = Vec::with_capacity(n);
+    let mut cooks_d = Vec::with_capacity(n);
+    let mut has_leverage_one = false;
+
+    let mut c_z_aug = DMatrix::zeros(p, p);
+    c_z_aug[(0, 0)] = 1.0 / n as f64;
+    for a in 0..k {
+        for b in 0..k {
+            c_z_aug[(a + 1, b + 1)] = cz[(a, b)];
+        }
+    }
+
+    let mut meat_z = DMatrix::zeros(p, p);
+    let mut z_row = vec![0.0_f64; p];
+    z_row[0] = 1.0;
+
+    for i in 0..n {
+        let mut h_i = 1.0 / n as f64;
+        for r in 0..k {
+            let u_ir = u_m[(i, r)];
+            h_i += u_ir * u_ir;
+        }
+        h_i = h_i.clamp(0.0, 1.0);
+        let one_minus_h = 1.0 - h_i;
+        let e_i = residuals[i];
+        let (sr, cd, w_i) = if one_minus_h <= 1e-10 {
+            has_leverage_one = true;
+            (0.0, 0.0, 0.0)
+        } else {
+            let sr = if residual_sd > 1e-15 {
+                e_i / (residual_sd * one_minus_h.sqrt())
+            } else {
+                0.0
+            };
+            let cd = if ms_res > 1e-15 {
+                (e_i * e_i / (p as f64 * ms_res)) * (h_i / (one_minus_h * one_minus_h))
+            } else {
+                0.0
+            };
+            let w_i = (e_i * e_i) / (one_minus_h * one_minus_h);
+            (sr, cd, w_i)
+        };
+        leverage.push(h_i);
+        std_residuals.push(sr);
+        cooks_d.push(cd);
+
+        if w_i > 0.0 {
+            for j in 0..k {
+                z_row[j + 1] = z_data[i * k + j];
+            }
+            for a in 0..p {
+                let wa = w_i * z_row[a];
+                for b in a..p {
+                    let inc = wa * z_row[b];
+                    meat_z[(a, b)] += inc;
+                    if a != b {
+                        meat_z[(b, a)] += inc;
+                    }
+                }
+            }
+        }
+    }
+    let v_z = &c_z_aug * &meat_z * &c_z_aug;
+    let mut t_mat = DMatrix::zeros(p, p);
+    t_mat[(0, 0)] = 1.0;
+    for j in 0..k {
+        t_mat[(0, j + 1)] = -x_means[j] / x_scales[j];
+        t_mat[(j + 1, j + 1)] = 1.0 / x_scales[j];
+    }
+    let v_hc3 = &t_mat * &v_z * t_mat.transpose();
+    let hc3_std_errors: Vec<f64> = (0..p).map(|j| v_hc3[(j, j)].max(0.0).sqrt()).collect();
+
     Ok(OlsFitCore {
         beta,
         std_errors,
+        hc3_std_errors,
         ss_reg,
         ss_res,
         ss_tot,
@@ -439,6 +670,10 @@ pub fn ols_fit_core(ys: &[f64], x_vecs: &[Vec<f64>]) -> Result<OlsFitCore, Strin
         f_stat,
         fitted,
         residuals,
+        leverage,
+        std_residuals,
+        cooks_d,
+        has_leverage_one,
     })
 }
 
@@ -553,6 +788,184 @@ pub(crate) fn build_regression_predictors(
     })
 }
 
+fn build_residual_qq_chart(std_resids: &[f64], title: &str) -> ChartSpec {
+    let mut sorted: Vec<f64> = std_resids.iter().copied().filter(|v| v.is_finite()).collect();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let n = sorted.len();
+    let norm = Normal::standard();
+    let mut qq_x = Vec::with_capacity(n);
+    for i in 0..n {
+        let prob = ((i as f64) + 0.375) / ((n as f64) + 0.25);
+        qq_x.push(round4(norm.inverse_cdf(prob)));
+    }
+    let q_line: Vec<f64> = qq_x.clone();
+    ChartSpec {
+        title: title.to_string(),
+        chart_type: "qq".into(),
+        payload: serde_json::json!({
+            "x": qq_x,
+            "y": sorted.iter().map(|&v| round4(v)).collect::<Vec<_>>(),
+            "line": q_line,
+            "x_name": "Theoretical Quantiles",
+            "y_name": "Standardized Residuals",
+            "line_name": "y = x"
+        }),
+    }
+}
+
+fn build_cooks_chart(cooks_d: &[f64], row_indices: &[usize], title: &str) -> ChartSpec {
+    let n = cooks_d.len().max(1);
+    let thresh = 4.0 / n as f64;
+    let rows_1based: Vec<usize> = row_indices.iter().map(|&r| r + 1).collect();
+    let vals: Vec<f64> = cooks_d.iter().map(|&v| round4(v)).collect();
+    ChartSpec {
+        title: title.to_string(),
+        chart_type: "cooks_d".into(),
+        payload: serde_json::json!({
+            "rows": rows_1based,
+            "values": vals,
+            "threshold": round4(thresh),
+        }),
+    }
+}
+
+fn coef_t_p(b: f64, se: f64, t_dist: &StudentsT) -> (serde_json::Value, f64) {
+    if se > 1e-15 {
+        let t_v = b / se;
+        let p_v = 2.0 * (1.0 - t_dist.cdf(t_v.abs()));
+        (serde_json::json!(round4(t_v)), p_v)
+    } else if b.abs() > 1e-15 {
+        (serde_json::json!(if b > 0.0 { "∞" } else { "-∞" }), 0.0)
+    } else {
+        (serde_json::json!(0.0), 1.0)
+    }
+}
+
+fn f_cell_and_p(f_stat: f64, df1: f64, df2: f64) -> Result<(serde_json::Value, String, f64), String> {
+    if f_stat.is_infinite() {
+        Ok((serde_json::json!("∞"), "∞".to_string(), 0.0))
+    } else {
+        let f_p = 1.0
+            - FisherSnedecor::new(df1, df2)
+                .map_err(|e| e.to_string())?
+                .cdf(f_stat);
+        Ok((serde_json::json!(round4(f_stat)), format!("{f_stat:.4}"), f_p))
+    }
+}
+
+fn build_hc3_table(
+    beta: &[f64],
+    hc3_se: &[f64],
+    x_names: &[String],
+    df_res: f64,
+) -> Result<StatTable, String> {
+    let t_dist = StudentsT::new(0.0, 1.0, df_res).map_err(|e| e.to_string())?;
+    let mut rows = Vec::with_capacity(beta.len());
+    for j in 0..beta.len() {
+        let b = beta[j];
+        let se = hc3_se[j];
+        let (t_cell, p_v) = coef_t_p(b, se, &t_dist);
+        rows.push(vec![
+            serde_json::json!(if j == 0 { "(Constant)".to_string() } else { x_names[j - 1].clone() }),
+            serde_json::json!(round4(b)),
+            serde_json::json!(round4(se)),
+            t_cell,
+            serde_json::json!(round4(p_v)),
+        ]);
+    }
+    Ok(StatTable {
+        caption: "Robust Coefficients (HC3 Heteroskedasticity-Consistent SE)".into(),
+        headers: vec!["Variable", "B", "HC3 Std. Error", "HC3 t", "HC3 p-value"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        rows,
+    })
+}
+
+fn build_diagnostics_tables(fit: &OlsFitCore, row_indices: &[usize], p: usize) -> Vec<StatTable> {
+    let n = fit.residuals.len();
+    let cook_thresh = 4.0 / n.max(1) as f64;
+    let lev_thresh = (2.0 * p as f64) / n.max(1) as f64;
+
+    let max_cook = fit.cooks_d.iter().copied().fold(0.0_f64, f64::max);
+    let max_lev = fit.leverage.iter().copied().fold(0.0_f64, f64::max);
+    let max_sr = fit
+        .std_residuals
+        .iter()
+        .copied()
+        .map(f64::abs)
+        .fold(0.0_f64, f64::max);
+    let cook_flagged = fit.cooks_d.iter().filter(|&&d| d > cook_thresh).count();
+    let lev_flagged = fit.leverage.iter().filter(|&&h| h > lev_thresh).count();
+
+    let summary = StatTable {
+        caption: "Regression Diagnostics & Influence Summary".into(),
+        headers: vec!["Diagnostic Metric", "Observed", "Threshold / Guideline", "Flagged Cases"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        rows: vec![
+            vec![
+                serde_json::json!("Max Cook's Distance (D)"),
+                serde_json::json!(round4(max_cook)),
+                serde_json::json!(format!("4/n = {:.4}", cook_thresh)),
+                serde_json::json!(cook_flagged),
+            ],
+            vec![
+                serde_json::json!("Max Leverage (hᵢᵢ)"),
+                serde_json::json!(round4(max_lev)),
+                serde_json::json!(format!("2p/n = {:.4}", lev_thresh)),
+                serde_json::json!(lev_flagged),
+            ],
+            vec![
+                serde_json::json!("Max |Standardized Residual|"),
+                serde_json::json!(round4(max_sr)),
+                serde_json::json!("|z| > 3.00"),
+                serde_json::json!(fit.std_residuals.iter().filter(|&&r| r.abs() > 3.0).count()),
+            ],
+        ],
+    };
+
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| fit.cooks_d[b].total_cmp(&fit.cooks_d[a]));
+    let top_rows = order
+        .into_iter()
+        .take(5)
+        .map(|i| {
+            let mut flags = Vec::new();
+            if fit.cooks_d[i] > cook_thresh {
+                flags.push("Cook's D");
+            }
+            if fit.leverage[i] > lev_thresh {
+                flags.push("Leverage");
+            }
+            if fit.std_residuals[i].abs() > 3.0 {
+                flags.push("Outlier");
+            }
+            vec![
+                serde_json::json!(row_indices[i] + 1),
+                serde_json::json!(round4(fit.residuals[i])),
+                serde_json::json!(round4(fit.std_residuals[i])),
+                serde_json::json!(round4(fit.leverage[i])),
+                serde_json::json!(round4(fit.cooks_d[i])),
+                serde_json::json!(if flags.is_empty() { "OK".into() } else { flags.join(", ") }),
+            ]
+        })
+        .collect();
+
+    let top_table = StatTable {
+        caption: "Top Influential Observations (by Cook's Distance)".into(),
+        headers: vec!["Row #", "Residual", "Std. Residual", "Leverage (hᵢᵢ)", "Cook's D", "Flag"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        rows: top_rows,
+    };
+
+    vec![summary, top_table]
+}
+
 pub fn linear_regression(
     ds: &Dataset,
     y_col: &str,
@@ -560,7 +973,7 @@ pub fn linear_regression(
     alpha: f64,
     save_cols: bool,
 ) -> Result<AnalysisResult, String> {
-    linear_regression_with_opts(ds, y_col, x_cols, alpha, save_cols, &BTreeMap::new())
+    linear_regression_full(ds, y_col, x_cols, alpha, save_cols, &BTreeMap::new(), false)
 }
 
 pub fn linear_regression_with_opts(
@@ -570,6 +983,18 @@ pub fn linear_regression_with_opts(
     alpha: f64,
     save_cols: bool,
     reference_levels: &BTreeMap<String, String>,
+) -> Result<AnalysisResult, String> {
+    linear_regression_full(ds, y_col, x_cols, alpha, save_cols, reference_levels, false)
+}
+
+pub fn linear_regression_full(
+    ds: &Dataset,
+    y_col: &str,
+    x_cols: &[String],
+    alpha: f64,
+    save_cols: bool,
+    reference_levels: &BTreeMap<String, String>,
+    robust_se: bool,
 ) -> Result<AnalysisResult, String> {
     if x_cols.is_empty() {
         return Err("Select at least 1 independent variable (X).".into());
@@ -621,12 +1046,7 @@ pub fn linear_regression_with_opts(
     let ms_res = fit.ms_res;
     let r2 = fit.r_squared;
     let adj_r2 = fit.adj_r_squared;
-    let f_val = if fit.f_stat.is_finite() { fit.f_stat } else { 0.0 };
-    let f_p = if fit.f_stat.is_finite() {
-        1.0 - FisherSnedecor::new(df_reg, df_res).map_err(|e| e.to_string())?.cdf(f_val)
-    } else {
-        0.0
-    };
+    let (f_cell, f_str, f_p) = f_cell_and_p(fit.f_stat, df_reg, df_res)?;
 
     let dw_num: f64 = (1..n).map(|i| (resid[i] - resid[i - 1]).powi(2)).sum();
     let dw = if ss_res > 0.0 { dw_num / ss_res } else { 0.0 };
@@ -652,8 +1072,7 @@ pub fn linear_regression_with_opts(
     for j in 0..p {
         let b = beta[j];
         let se = fit.std_errors[j];
-        let t_v = if se > 0.0 { b / se } else { 0.0 };
-        let p_v = 2.0 * (1.0 - t_dist.cdf(t_v.abs()));
+        let (t_cell, p_v) = coef_t_p(b, se, &t_dist);
         let std_beta = if j > 0 && y_sd > 0.0 {
             Some(round4(b * sample_var(&x_vecs[j - 1]).sqrt() / y_sd))
         } else {
@@ -664,7 +1083,7 @@ pub fn linear_regression_with_opts(
             serde_json::json!(round4(b)),
             serde_json::json!(round4(se)),
             serde_json::json!(std_beta),
-            serde_json::json!(round4(t_v)),
+            t_cell,
             serde_json::json!(round4(p_v)),
         ];
         if k >= 2 {
@@ -695,7 +1114,7 @@ pub fn linear_regression_with_opts(
     let mut coef_headers = vec!["Variable", "B", "Std. Error", "Beta", "t", "p-value"].into_iter().map(String::from).collect::<Vec<_>>();
     if k >= 2 { coef_headers.push("VIF".into()); }
 
-    let chart = if k == 1 && !expanded.has_categorical {
+    let primary_chart = if k == 1 && !expanded.has_categorical {
         ChartSpec {
             title: format!("Regression Fit: {y_col} vs {}", x_names[0]),
             chart_type: "scatter_reg".into(),
@@ -716,15 +1135,57 @@ pub fn linear_regression_with_opts(
         .collect();
     let mut reg_guards = crate::stats::guards::check_linear_regression(resid, &vif_pairs, dw, alpha);
     reg_guards.extend(crate::stats::guards::check_categorical_coding_info(&expanded.coded_summary));
+    if fit.has_leverage_one {
+        reg_guards.push(crate::stats::AssumptionGuard {
+            severity: "warning".into(),
+            assumption: "Exact Leverage-1 Observation (hᵢᵢ = 1.0)".into(),
+            message: "One or more observations have exact leverage hᵢᵢ = 1.0 (e.g., singleton categorical level). Cook's Distance and HC3 robust SE are mathematically undefined for those points.".into(),
+            action_label: None,
+            action_request: None,
+        });
+    }
+
+    let mut tables = vec![
+        StatTable {
+            caption: "Model Summary".into(),
+            headers: vec!["R", "R²", "Adjusted R²", "Std. Error", "Durbin-Watson", "N"].into_iter().map(String::from).collect(),
+            rows: vec![vec![serde_json::json!(round4(r2.max(0.0).sqrt())), serde_json::json!(round4(r2)), serde_json::json!(round4(adj_r2)), serde_json::json!(round4(ms_res.sqrt())), serde_json::json!(round4(dw)), serde_json::json!(n)]],
+        },
+        StatTable {
+            caption: "ANOVA".into(),
+            headers: vec!["Source", "SS", "df", "MS", "F", "p-value"].into_iter().map(String::from).collect(),
+            rows: vec![
+                vec![serde_json::json!("Regression"), serde_json::json!(round4(ss_reg)), serde_json::json!(k), serde_json::json!(round4(ms_reg)), f_cell, serde_json::json!(round4(f_p))],
+                vec![serde_json::json!("Residual"), serde_json::json!(round4(ss_res)), serde_json::json!(n - p), serde_json::json!(round4(ms_res)), serde_json::json!(""), serde_json::json!("")],
+                vec![serde_json::json!("Total"), serde_json::json!(round4(ss_tot)), serde_json::json!(n - 1), serde_json::json!(""), serde_json::json!(""), serde_json::json!("")],
+            ],
+        },
+        StatTable { caption: "Coefficients".into(), headers: coef_headers, rows: coef_rows },
+    ];
+    if robust_se {
+        tables.push(build_hc3_table(beta, &fit.hc3_std_errors, x_names, df_res)?);
+    }
+    tables.extend(build_diagnostics_tables(&fit, &row_indices, p));
+
+    let charts = vec![
+        primary_chart,
+        build_residual_qq_chart(&fit.std_residuals, "Normal Q-Q Plot of Standardized Residuals"),
+        build_cooks_chart(&fit.cooks_d, &row_indices, "Cook's Distance (Influence Diagnostics)"),
+    ];
+
+    let mut r_code = format!("model <- lm(`{y_col}` ~ {}, data = data)\nsummary(model)", expanded.r_terms.join(" + "));
+    if robust_se {
+        r_code.push_str("\nlmtest::coeftest(model, vcov = sandwich::vcovHC(model, type = \"HC3\"))");
+    }
 
     Ok(AnalysisResult {
         title: format!("Linear Regression — {y_col}"),
         decision: format!(
-            "Equation: {eq}. F({k}, {}) = {f_val:.4}, p = {f_p:.4}, R² = {r2:.4} ({:.1}% explained).",
+            "Equation: {eq}. F({k}, {}) = {f_str}, p = {f_p:.4}, R² = {r2:.4} ({:.1}% explained).",
             n - p, r2 * 100.0
         ),
         apa: Some(format!(
-            "A {} linear regression {} {y_col}, F({k}, {}) = {f_val:.2}, {}, R² = {r2:.3}, Adj. R² = {adj_r2:.3}.",
+            "A {} linear regression {} {y_col}, F({k}, {}) = {f_str}, {}, R² = {r2:.3}, Adj. R² = {adj_r2:.3}.",
             if k == 1 { "simple" } else { "multiple" },
             if reject { "significantly predicted" } else { "did not significantly predict" },
             n - p,
@@ -732,28 +1193,346 @@ pub fn linear_regression_with_opts(
         )),
         reject_h0: Some(reject),
         decision_tone: None,
-        tables: vec![
-            StatTable {
-                caption: "Model Summary".into(),
-                headers: vec!["R", "R²", "Adjusted R²", "Std. Error", "Durbin-Watson", "N"].into_iter().map(String::from).collect(),
-                rows: vec![vec![serde_json::json!(round4(r2.max(0.0).sqrt())), serde_json::json!(round4(r2)), serde_json::json!(round4(adj_r2)), serde_json::json!(round4(ms_res.sqrt())), serde_json::json!(round4(dw)), serde_json::json!(n)]],
-            },
-            StatTable {
-                caption: "ANOVA".into(),
-                headers: vec!["Source", "SS", "df", "MS", "F", "p-value"].into_iter().map(String::from).collect(),
-                rows: vec![
-                    vec![serde_json::json!("Regression"), serde_json::json!(round4(ss_reg)), serde_json::json!(k), serde_json::json!(round4(ms_reg)), serde_json::json!(round4(f_val)), serde_json::json!(round4(f_p))],
-                    vec![serde_json::json!("Residual"), serde_json::json!(round4(ss_res)), serde_json::json!(n - p), serde_json::json!(round4(ms_res)), serde_json::json!(""), serde_json::json!("")],
-                    vec![serde_json::json!("Total"), serde_json::json!(round4(ss_tot)), serde_json::json!(n - 1), serde_json::json!(""), serde_json::json!(""), serde_json::json!("")],
-                ],
-            },
-            StatTable { caption: "Coefficients".into(), headers: coef_headers, rows: coef_rows },
-        ],
-        charts: vec![chart],
-        r_code: format!("model <- lm(`{y_col}` ~ {}, data = data)\nsummary(model)", expanded.r_terms.join(" + ")),
+        tables,
+        charts,
+        r_code,
         spss_syntax: format!("REGRESSION /DEPENDENT {y_col} /METHOD=ENTER {}.", x_cols.join(" ")),
         save_columns,
         guards: reg_guards,
+        sample_note: None,
+    })
+}
+
+pub fn hierarchical_regression(
+    ds: &Dataset,
+    y_col: &str,
+    blocks: &[Vec<String>],
+    alpha: f64,
+    robust_se: bool,
+    reference_levels: &BTreeMap<String, String>,
+) -> Result<AnalysisResult, String> {
+    if !alpha.is_finite() || !(0.0 < alpha && alpha < 1.0) {
+        return Err("Significance level α must be strictly between 0 and 1.".into());
+    }
+    if blocks.len() < 2 {
+        return Err("Hierarchical Regression requires at least 2 predictor blocks.".into());
+    }
+    if blocks.iter().any(|b| b.is_empty()) {
+        return Err("Every hierarchical regression block must contain at least 1 predictor.".into());
+    }
+    let yi = ds.col_index(y_col).ok_or_else(|| format!("Column not found: {y_col}"))?;
+
+    let mut all_x = Vec::new();
+    let mut seen_x = BTreeSet::new();
+    for blk in blocks {
+        for c in blk {
+            if c == y_col {
+                return Err(format!("Dependent variable '{y_col}' cannot be a predictor."));
+            }
+            if !seen_x.insert(c.clone()) {
+                return Err(format!("Predictor '{c}' appears in more than one block."));
+            }
+            all_x.push(c.clone());
+        }
+    }
+    let xis: Vec<usize> = all_x
+        .iter()
+        .map(|c| ds.col_index(c).ok_or_else(|| format!("Column not found: {c}")))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Common listwise complete cases across Y and ALL blocks
+    let mut row_indices = Vec::new();
+    let mut ys = Vec::new();
+    for r in 0..ds.n_rows {
+        let Some(y) = ds.valid_numeric_at(yi, r) else {
+            continue;
+        };
+        let all_ok = all_x.iter().zip(xis.iter()).all(|(name, &xi)| {
+            if is_categorical_predictor(ds, xi, name, reference_levels) {
+                ds.valid_text_at(xi, r).is_some()
+            } else {
+                ds.valid_numeric_at(xi, r).is_some()
+            }
+        });
+        if all_ok {
+            row_indices.push(r);
+            ys.push(y);
+        }
+    }
+    let n = ys.len();
+
+    let mut cum_cols = Vec::new();
+    let mut summary_rows = Vec::new();
+    let mut anova_rows = Vec::new();
+    let mut block_labels = Vec::new();
+    let mut block_r2s = Vec::new();
+    let mut block_deltas = Vec::new();
+    let mut prev_r2 = 0.0_f64;
+    let mut prev_ss_res = 0.0_f64;
+    let mut prev_k = 0usize;
+    let mut final_fit: Option<OlsFitCore> = None;
+    let mut final_expanded: Option<ExpandedPredictors> = None;
+    let mut final_f_p = 1.0_f64;
+    let mut final_f_str = "0.0000".to_string();
+    let mut apa_steps = Vec::new();
+    let mut r_models = Vec::new();
+    let mut spss_methods = Vec::new();
+
+    for (bi, blk) in blocks.iter().enumerate() {
+        cum_cols.extend(blk.iter().cloned());
+        let expanded = build_regression_predictors(ds, &cum_cols, &row_indices, reference_levels)?;
+        let k_b = expanded.names.len();
+        let p_b = k_b + 1;
+        if n <= p_b + 1 {
+            return Err(format!(
+                "Not enough complete observations (N = {n}) for Block {} ({k_b} predictors).",
+                bi + 1
+            ));
+        }
+        let fit = ols_fit_core(&ys, &expanded.x_vecs)?;
+        let r2 = fit.r_squared;
+        let adj_r2 = fit.adj_r_squared;
+        let df_res = (n - p_b) as f64;
+        let (f_cell, f_str, f_p) = f_cell_and_p(fit.f_stat, k_b as f64, df_res)?;
+
+        let (delta_r2, delta_f_cell, delta_f_str, df1_chg, p_chg) = if bi == 0 {
+            (r2, f_cell.clone(), f_str.clone(), k_b, f_p)
+        } else {
+            let dk = k_b.saturating_sub(prev_k).max(1);
+            let d_r2 = (r2 - prev_r2).max(0.0);
+            let d_ss = (prev_ss_res - fit.ss_res).max(0.0);
+            if fit.ms_res > 1e-15 {
+                let df_val = (d_ss / dk as f64) / fit.ms_res;
+                let dp = 1.0
+                    - FisherSnedecor::new(dk as f64, df_res)
+                        .map_err(|e| e.to_string())?
+                        .cdf(df_val);
+                (d_r2, serde_json::json!(round4(df_val)), format!("{df_val:.4}"), dk, dp)
+            } else if d_ss > 1e-15 {
+                (d_r2, serde_json::json!("∞"), "∞".to_string(), dk, 0.0)
+            } else {
+                (d_r2, serde_json::json!(0.0), "0.0000".to_string(), dk, 1.0)
+            }
+        };
+
+        block_labels.push(format!("Block {}", bi + 1));
+        block_r2s.push(round4(r2));
+        block_deltas.push(round4(delta_r2));
+
+        summary_rows.push(vec![
+            serde_json::json!(format!("Block {} (+{})", bi + 1, blk.join(", "))),
+            serde_json::json!(round4(r2.max(0.0).sqrt())),
+            serde_json::json!(round4(r2)),
+            serde_json::json!(round4(adj_r2)),
+            serde_json::json!(round4(fit.residual_sd)),
+            serde_json::json!(round4(delta_r2)),
+            delta_f_cell,
+            serde_json::json!(df1_chg),
+            serde_json::json!(n - p_b),
+            serde_json::json!(round4(p_chg)),
+        ]);
+
+        anova_rows.push(vec![
+            serde_json::json!(format!("Model {} (Regression)", bi + 1)),
+            serde_json::json!(round4(fit.ss_reg)),
+            serde_json::json!(k_b),
+            serde_json::json!(round4(fit.ms_reg)),
+            f_cell,
+            serde_json::json!(round4(f_p)),
+        ]);
+        anova_rows.push(vec![
+            serde_json::json!(format!("Model {} (Residual)", bi + 1)),
+            serde_json::json!(round4(fit.ss_res)),
+            serde_json::json!(n - p_b),
+            serde_json::json!(round4(fit.ms_res)),
+            serde_json::json!(""),
+            serde_json::json!(""),
+        ]);
+
+        if bi == 0 {
+            apa_steps.push(format!(
+                "Block 1 explained R² = {r2:.3} (F({k_b}, {}) = {f_str}, {})",
+                n - p_b,
+                fmt_p_apa(f_p)
+            ));
+        } else {
+            apa_steps.push(format!(
+                "Block {} added ΔR² = {delta_r2:.3} (ΔF({df1_chg}, {}) = {delta_f_str}, {})",
+                bi + 1,
+                n - p_b,
+                fmt_p_apa(p_chg)
+            ));
+        }
+
+        r_models.push(format!("m{} <- lm(`{y_col}` ~ {}, data = df_cc)", bi + 1, expanded.r_terms.join(" + ")));
+        spss_methods.push(format!("/METHOD=ENTER {}", blk.join(" ")));
+
+        prev_r2 = r2;
+        prev_ss_res = fit.ss_res;
+        prev_k = k_b;
+        final_fit = Some(fit);
+        final_expanded = Some(expanded);
+        final_f_p = f_p;
+        final_f_str = f_str;
+    }
+
+    let fit = final_fit.ok_or_else(|| "Hierarchical regression failed.".to_string())?;
+    let expanded = final_expanded.ok_or_else(|| "Hierarchical regression failed.".to_string())?;
+    let k = expanded.names.len();
+    let p = k + 1;
+    let df_res = (n - p) as f64;
+    let t_dist = StudentsT::new(0.0, 1.0, df_res).map_err(|e| e.to_string())?;
+    let y_sd = sample_var(&ys).sqrt();
+
+    let mut vifs: Vec<Option<f64>> = vec![None; k];
+    if k >= 2 {
+        for j in 0..k {
+            let others: Vec<Vec<f64>> = (0..k).filter(|&i| i != j).map(|i| expanded.x_vecs[i].clone()).collect();
+            if let Ok(e_j) = ols_residuals(&expanded.x_vecs[j], &others) {
+                let ssr_j: f64 = e_j.iter().map(|v| v * v).sum();
+                let mj = mean(&expanded.x_vecs[j]);
+                let sst_j: f64 = expanded.x_vecs[j].iter().map(|v| (v - mj).powi(2)).sum();
+                let r2_j = if sst_j > 0.0 { (1.0 - ssr_j / sst_j).clamp(0.0, 0.999999) } else { 0.0 };
+                vifs[j] = Some(1.0 / (1.0 - r2_j));
+            }
+        }
+    }
+
+    let mut coef_rows = Vec::with_capacity(p);
+    for j in 0..p {
+        let b = fit.beta[j];
+        let se = fit.std_errors[j];
+        let (t_cell, p_v) = coef_t_p(b, se, &t_dist);
+        let std_beta = if j > 0 && y_sd > 0.0 {
+            Some(round4(b * sample_var(&expanded.x_vecs[j - 1]).sqrt() / y_sd))
+        } else {
+            None
+        };
+        let mut row = vec![
+            serde_json::json!(if j == 0 { "(Constant)".to_string() } else { expanded.names[j - 1].clone() }),
+            serde_json::json!(round4(b)),
+            serde_json::json!(round4(se)),
+            serde_json::json!(std_beta),
+            t_cell,
+            serde_json::json!(round4(p_v)),
+        ];
+        if k >= 2 {
+            row.push(serde_json::json!(if j == 0 { None } else { vifs[j - 1].map(round4) }));
+        }
+        coef_rows.push(row);
+    }
+    let mut coef_headers = vec!["Variable", "B", "Std. Error", "Beta", "t", "p-value"].into_iter().map(String::from).collect::<Vec<_>>();
+    if k >= 2 {
+        coef_headers.push("VIF".into());
+    }
+
+    let dw_num: f64 = (1..n).map(|i| (fit.residuals[i] - fit.residuals[i - 1]).powi(2)).sum();
+    let dw = if fit.ss_res > 0.0 { dw_num / fit.ss_res } else { 0.0 };
+    let vif_pairs: Vec<(String, f64)> = expanded
+        .names
+        .iter()
+        .zip(vifs.iter())
+        .filter_map(|(name, v)| v.map(|val| (name.clone(), val)))
+        .collect();
+    let mut reg_guards = crate::stats::guards::check_linear_regression(&fit.residuals, &vif_pairs, dw, alpha);
+    reg_guards.extend(crate::stats::guards::check_categorical_coding_info(&expanded.coded_summary));
+    if fit.has_leverage_one {
+        reg_guards.push(crate::stats::AssumptionGuard {
+            severity: "warning".into(),
+            assumption: "Exact Leverage-1 Observation (hᵢᵢ = 1.0)".into(),
+            message: "One or more observations have exact leverage hᵢᵢ = 1.0 (e.g., singleton categorical level). Cook's Distance and HC3 robust SE are mathematically undefined for those points.".into(),
+            action_label: None,
+            action_request: None,
+        });
+    }
+
+    let mut tables = vec![
+        StatTable {
+            caption: format!("Model Summary & Block Change (N = {n})"),
+            headers: vec!["Block / Predictors Added", "R", "R²", "Adj. R²", "Std. Error", "ΔR²", "ΔF", "df1", "df2", "p (ΔF)"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows: summary_rows,
+        },
+        StatTable {
+            caption: "ANOVA (All Blocks)".into(),
+            headers: vec!["Model / Source", "SS", "df", "MS", "F", "p-value"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows: anova_rows,
+        },
+        StatTable {
+            caption: format!("Final Model Coefficients (Block {})", blocks.len()),
+            headers: coef_headers,
+            rows: coef_rows,
+        },
+    ];
+    if robust_se {
+        tables.push(build_hc3_table(&fit.beta, &fit.hc3_std_errors, &expanded.names, df_res)?);
+    }
+    tables.extend(build_diagnostics_tables(&fit, &row_indices, p));
+
+    let charts = vec![
+        ChartSpec {
+            title: "Variance Explained Across Blocks (R² & ΔR²)".into(),
+            chart_type: "grouped_bar".into(),
+            payload: serde_json::json!({
+                "labels": block_labels,
+                "series": [
+                    { "name": "Cumulative R²", "data": block_r2s },
+                    { "name": "Block ΔR²", "data": block_deltas },
+                ]
+            }),
+        },
+        ChartSpec {
+            title: "Residuals vs Fitted (Final Model)".into(),
+            chart_type: "scatter_reg".into(),
+            payload: serde_json::json!({
+                "x": fit.fitted.as_slice(),
+                "y": fit.residuals.as_slice(),
+                "x_name": "Predicted (Ŷ)",
+                "y_name": "Residuals"
+            }),
+        },
+        build_residual_qq_chart(&fit.std_residuals, "Normal Q-Q Plot of Standardized Residuals"),
+        build_cooks_chart(&fit.cooks_d, &row_indices, "Cook's Distance (Final Model)"),
+    ];
+
+    let anova_args = (1..=blocks.len()).map(|i| format!("m{i}")).collect::<Vec<_>>().join(", ");
+    let mut r_code = format!(
+        "df_cc <- na.omit(data[, c(\"{y_col}\", {})])\n{}\nanova({anova_args})",
+        all_x.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "),
+        r_models.join("\n")
+    );
+    if robust_se {
+        r_code.push_str(&format!("\nlmtest::coeftest(m{}, vcov = sandwich::vcovHC(m{}, type = \"HC3\"))", blocks.len(), blocks.len()));
+    }
+
+    let reject = final_f_p < alpha;
+    Ok(AnalysisResult {
+        title: format!("Hierarchical Regression ({} Blocks) — {y_col}", blocks.len()),
+        decision: format!(
+            "Final Model (N = {n}): F({k}, {}) = {final_f_str}, p = {final_f_p:.4}, R² = {:.4} (Adj. R² = {:.4}).",
+            n - p, fit.r_squared, fit.adj_r_squared
+        ),
+        apa: Some(format!(
+            "A {}-block hierarchical multiple regression (N = {n}) was conducted to predict {y_col}. {}. Final model R² = {:.3}, Adj. R² = {:.3}.",
+            blocks.len(),
+            apa_steps.join("; "),
+            fit.r_squared,
+            fit.adj_r_squared
+        )),
+        reject_h0: Some(reject),
+        decision_tone: None,
+        tables,
+        charts,
+        r_code,
+        spss_syntax: format!("REGRESSION /STATISTICS COEFF OUTS R ANOVA CHANGE /DEPENDENT {y_col}\n  {}.", spss_methods.join("\n  ")),
+        save_columns: None,
+        guards: reg_guards,
+        sample_note: None,
     })
 }
 
@@ -850,6 +1629,7 @@ pub fn chi_square_crosstab(
         spss_syntax: format!("CROSSTABS /TABLES={row_col} BY {col_col} /STATISTICS=CHISQ PHI /CELLS=COUNT EXPECTED."),
         save_columns: None,
         guards: crate::stats::guards::check_chi_square(&exp_flat, r_list.len(), c_list.len()),
+        sample_note: None,
     })
 }
 
@@ -919,6 +1699,5 @@ pub fn gof_chisquare(
         r_code: format!("chisq.test(table(data[[\"{col}\"]]))"),
         spss_syntax: format!("NPAR TESTS /CHISQUARE={col}."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

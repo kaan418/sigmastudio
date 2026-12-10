@@ -543,6 +543,5 @@ pub fn mixed_linear_model(
             "MIXED {y_col}{spss_with}\n  /FIXED={spss_fixed} | SSTYPE(3)\n  /METHOD={method_str}\n  /PRINT=SOLUTION TESTCOV\n  /RANDOM=INTERCEPT | SUBJECT({grp_col})."
         ),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

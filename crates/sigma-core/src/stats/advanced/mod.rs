@@ -12,7 +12,9 @@ mod weibull;
 use nalgebra::{DMatrix, DVector};
 
 pub use ancova::ancova_one_way;
-pub use anova::{repeated_measures_anova, two_variances_test, two_way_anova};
+pub use anova::{
+    repeated_measures_anova, repeated_measures_anova_with_opts, two_variances_test, two_way_anova,
+};
 pub use cox::cox_proportional_hazards;
 pub use doe::doe_factorial;
 pub use manova::manova_one_way;

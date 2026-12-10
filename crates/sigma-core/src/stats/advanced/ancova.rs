@@ -560,5 +560,6 @@ pub fn ancova_one_way(
         spss_syntax,
         save_columns: None,
         guards: crate::stats::guards::check_ancova_slopes(slopes_row.map(|(_, _, _, p)| p), alpha),
+        sample_note: None,
     })
 }

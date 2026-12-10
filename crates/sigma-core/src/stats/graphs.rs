@@ -51,8 +51,7 @@ pub fn standalone_graph(
                 r_code: format!("hist(data[[\"{x_col}\"]], prob = TRUE, main = \"{x_col}\")"),
                 spss_syntax: format!("GRAPH /HISTOGRAM(NORMAL)={x_col}."),
                 save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "boxplot" => {
             let mut groups_json = Vec::new();
@@ -102,8 +101,7 @@ pub fn standalone_graph(
                 r_code: format!("boxplot(data[[\"{x_col}\"]])"),
                 spss_syntax: format!("EXAMINE VARIABLES={x_col} /PLOT=BOXPLOT."),
                 save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "scatter" => {
             let yc = y_col.filter(|s| !s.is_empty()).ok_or_else(|| "Select a Y variable for Scatter Plot.".to_string())?;
@@ -145,8 +143,7 @@ pub fn standalone_graph(
                 r_code: format!("plot(data[[\"{x_col}\"]], data[[\"{yc}\"]]); abline(lm(data[[\"{yc}\"]] ~ data[[\"{x_col}\"]]), col=\"red\")"),
                 spss_syntax: format!("GRAPH /SCATTERPLOT(BIVAR)={x_col} WITH {yc}."),
                 save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "bar" => {
             if let Some(yc) = y_col.filter(|s| !s.is_empty()) {
@@ -171,8 +168,7 @@ pub fn standalone_graph(
                     r_code: format!("barplot(tapply(data[[\"{yc}\"]], data[[\"{x_col}\"]], mean, na.rm=TRUE))"),
                     spss_syntax: format!("GRAPH /BAR(SIMPLE)=MEAN({yc}) BY {x_col}."),
                     save_columns: None,
-                    guards: Vec::new(),
-                });
+                    guards: Vec::new(), sample_note: None });
             }
             let vals = ds.labeled_values(x_col)?;
             let mut counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -193,8 +189,7 @@ pub fn standalone_graph(
                 r_code: format!("barplot(table(data[[\"{x_col}\"]]))"),
                 spss_syntax: format!("GRAPH /BAR(SIMPLE)=COUNT BY {x_col}."),
                 save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "interval_plot" => {
             let gc = grp_col.filter(|s| !s.is_empty()).ok_or_else(|| "Select a Grouping Variable for Interval Plot.".to_string())?;
@@ -248,8 +243,7 @@ pub fn standalone_graph(
                 r_code: format!("# {pct}% CI Interval plot for {x_col} by {gc}"),
                 spss_syntax: format!("GRAPH /ERRORBAR(CI {pct})={x_col} BY {gc}."),
                 save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "dotplot" => {
             let mut vals = ds.numeric_values(x_col)?;
@@ -278,8 +272,7 @@ pub fn standalone_graph(
                 r_code: format!("stripchart(data[[\"{x_col}\"]], method = \"stack\", pch = 19)"),
                 spss_syntax: format!("GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES={x_col}."),
                 save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "pareto" => {
             let vals = ds.labeled_values(x_col)?;
@@ -322,8 +315,7 @@ pub fn standalone_graph(
                 r_code: format!("qcc::pareto.chart(table(data[[\"{x_col}\"]]))"),
                 spss_syntax: format!("GRAPH /PARETO={x_col}."),
                 save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "pp_plot" => {
             let mut vals = ds.numeric_values(x_col)?;
@@ -348,8 +340,7 @@ pub fn standalone_graph(
                 r_code: format!("# Normal P-P Plot for {x_col}"),
                 spss_syntax: format!("PPLOT /VARIABLES={x_col} /TYPE=P-P /DIST=NORMAL."),
                 save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "qq_plot" => {
             let mut vals = ds.numeric_values(x_col)?;
@@ -373,8 +364,7 @@ pub fn standalone_graph(
                 r_code: format!("qqnorm(data[[\"{x_col}\"]]); qqline(data[[\"{x_col}\"]], col = \"red\")"),
                 spss_syntax: format!("PPLOT /VARIABLES={x_col} /TYPE=Q-Q /DIST=NORMAL."),
                 save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         other => Err(format!("Unsupported graph type: {other}")),
     }

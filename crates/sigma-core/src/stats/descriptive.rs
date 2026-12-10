@@ -75,8 +75,7 @@ pub fn descriptives(ds: &Dataset, cols: &[String]) -> Result<AnalysisResult, Str
             cols.join(" ")
         ),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn frequencies(ds: &Dataset, cols: &[String], chart_type: &str) -> Result<AnalysisResult, String> {
@@ -157,8 +156,7 @@ pub fn frequencies(ds: &Dataset, cols: &[String], chart_type: &str) -> Result<An
             .join("\n"),
         spss_syntax: format!("FREQUENCIES VARIABLES={}\n  /ORDER=ANALYSIS.", cols.join(" ")),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 /// Anderson-Darling statistic A² and Stephens p-value for normality.
@@ -361,8 +359,7 @@ pub fn normality(ds: &Dataset, col: &str, alpha: f64) -> Result<AnalysisResult, 
         r_code: format!("x <- na.omit(data[[\"{col}\"]])\nshapiro.test(x)\nqqnorm(x); qqline(x, col = \"red\")"),
         spss_syntax: format!("EXAMINE VARIABLES={col}\n  /PLOT BOXPLOT HISTOGRAM NPPLOT\n  /STATISTICS DESCRIPTIVES."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn graphical_summary(ds: &Dataset, col: &str, alpha: f64) -> Result<AnalysisResult, String> {
@@ -439,8 +436,7 @@ pub fn graphical_summary(ds: &Dataset, col: &str, alpha: f64) -> Result<Analysis
         r_code: format!("x <- na.omit(data[[\"{col}\"]])\nsummary(x); sd(x); t.test(x)$conf.int"),
         spss_syntax: format!("EXAMINE VARIABLES={col} /STATISTICS DESCRIPTIVES /PLOT HISTOGRAM BOXPLOT."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn ratio_stats(
@@ -527,8 +523,7 @@ pub fn ratio_stats(
         r_code: format!("r <- data[[\"{num_col}\"]] / data[[\"{den_col}\"]]\nsummary(r)"),
         spss_syntax: format!("RATIO STATISTICS {num_col} WITH {den_col} /PRINT=MEAN MEDIAN PRD COD."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn means_report(ds: &Dataset, val_col: &str, grp_col: &str) -> Result<AnalysisResult, String> {
@@ -626,8 +621,7 @@ pub fn means_report(ds: &Dataset, val_col: &str, grp_col: &str) -> Result<Analys
         r_code: format!("aggregate(`{val_col}` ~ `{grp_col}`, data = data, FUN = mean)"),
         spss_syntax: format!("MEANS TABLES={val_col} BY {grp_col} /STATISTICS ANOVA."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 /// Descriptive statistics with optional subgroup breakdown (e.g. by Cinsiyet: Erkek / Kadın).
@@ -675,8 +669,7 @@ pub fn descriptives_grouped(
         ),
         spss_syntax: format!("SORT CASES BY {gc}.\nSPLIT FILE SEPARATE BY {gc}.\nDESCRIPTIVES VARIABLES={}.\nSPLIT FILE OFF.", cols.join(" ")),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 fn compute_mode(xs: &[f64]) -> Option<f64> {
@@ -811,8 +804,7 @@ pub fn descriptives_custom(
         r_code: format!("summary(data[, c({c_list}), drop = FALSE])"),
         spss_syntax: format!("DESCRIPTIVES VARIABLES={} /STATISTICS=MEAN STDDEV MIN MAX.", cols.join(" ")),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn frequencies_custom(
@@ -898,8 +890,7 @@ pub fn frequencies_custom(
         r_code: cols.iter().map(|c| format!("table(data[[\"{c}\"]])")).collect::<Vec<_>>().join("\n"),
         spss_syntax: format!("FREQUENCIES VARIABLES={} /ORDER=ANALYSIS.", cols.join(" ")),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1280,6 +1271,5 @@ pub fn missing_value_pattern(ds: &Dataset, cols: &[String]) -> Result<AnalysisRe
         ),
         spss_syntax: format!("MVA VARIABLES={} /PATTERNS.", col_names.join(" ")),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

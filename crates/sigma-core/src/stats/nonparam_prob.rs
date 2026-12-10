@@ -170,8 +170,7 @@ pub fn mann_whitney_test(
         r_code: format!("wilcox.test(`{val_col}` ~ `{grp_col}`, data = data, exact = {})", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
         spss_syntax: format!("NPAR TESTS /M-W= {val_col} BY {grp_col}('{g1}' '{g2}')."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<AnalysisResult, String> {
@@ -235,8 +234,7 @@ pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result
         r_code: format!("wilcox.test(data[[\"{col1}\"]], data[[\"{col2}\"]], paired = TRUE, exact = {})", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
         spss_syntax: format!("NPAR TESTS /WILCOXON={col1} WITH {col2} (PAIRED)."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn kruskal_wallis_test(
@@ -245,6 +243,17 @@ pub fn kruskal_wallis_test(
     grp_col: &str,
     alpha: f64,
     show_dunn: bool,
+) -> Result<AnalysisResult, String> {
+    kruskal_wallis_with_opts(ds, val_col, grp_col, alpha, show_dunn, "bonferroni")
+}
+
+pub fn kruskal_wallis_with_opts(
+    ds: &Dataset,
+    val_col: &str,
+    grp_col: &str,
+    alpha: f64,
+    show_dunn: bool,
+    dunn_adjust: &str,
 ) -> Result<AnalysisResult, String> {
     let vi = ds.col_index(val_col).ok_or_else(|| format!("Column not found: {val_col}"))?;
     let gi = ds.col_index(grp_col).ok_or_else(|| format!("Column not found: {grp_col}"))?;
@@ -301,23 +310,44 @@ pub fn kruskal_wallis_test(
 
     if show_dunn && k >= 3 {
         let base_var = ((n * (n + 1.0) / 12.0) - tie / (12.0 * (n - 1.0))).max(1e-12);
-        let m_pairs = (k * (k - 1)) as f64 / 2.0;
-        let mut d_rows = Vec::new();
+        let mut pair_meta: Vec<(&str, &str, f64, f64)> = Vec::new();
+        let mut raw_ps = Vec::new();
         for i in 0..k {
             for j in (i + 1)..k {
                 let se = (base_var * (1.0 / groups[i].1.len() as f64 + 1.0 / groups[j].1.len() as f64)).sqrt();
                 let z = (mean_ranks[i] - mean_ranks[j]).abs() / se;
-                let p_adj = (2.0 * (1.0 - Normal::standard().cdf(z)) * m_pairs).min(1.0);
-                d_rows.push(vec![
-                    serde_json::json!(groups[i].0), serde_json::json!(groups[j].0),
-                    serde_json::json!(round4(mean_ranks[i] - mean_ranks[j])),
-                    serde_json::json!(round4(z)), serde_json::json!(round4(p_adj)),
-                    serde_json::json!(if p_adj < alpha { "Yes" } else { "No" }),
-                ]);
+                let p_raw = (2.0 * (1.0 - Normal::standard().cdf(z))).clamp(0.0, 1.0);
+                pair_meta.push((groups[i].0.as_str(), groups[j].0.as_str(), mean_ranks[i] - mean_ranks[j], z));
+                raw_ps.push(p_raw);
             }
         }
+        let adj_method = match dunn_adjust {
+            "holm" => "holm",
+            "fdr" | "bh" => "fdr",
+            _ => "bonferroni",
+        };
+        let adj_label = match adj_method {
+            "holm" => "Holm-Adjusted",
+            "fdr" => "Benjamini–Hochberg FDR",
+            _ => "Bonferroni-Adjusted",
+        };
+        let adj_ps = crate::stats::adjust_p_values(&raw_ps, adj_method);
+        let d_rows = pair_meta
+            .into_iter()
+            .zip(adj_ps)
+            .map(|((g1, g2, mdiff, z), p_adj)| {
+                vec![
+                    serde_json::json!(g1),
+                    serde_json::json!(g2),
+                    serde_json::json!(round4(mdiff)),
+                    serde_json::json!(round4(z)),
+                    serde_json::json!(round4(p_adj)),
+                    serde_json::json!(if p_adj < alpha { "Yes" } else { "No" }),
+                ]
+            })
+            .collect();
         tables.push(StatTable {
-            caption: "Dunn Post-Hoc (Bonferroni-Adjusted)".into(),
+            caption: format!("Dunn Post-Hoc ({adj_label})"),
             headers: vec!["Group 1", "Group 2", "Mean Rank Diff", "z", "p-adj", "Significant?"].into_iter().map(String::from).collect(),
             rows: d_rows,
         });
@@ -334,8 +364,7 @@ pub fn kruskal_wallis_test(
         r_code: format!("kruskal.test(`{val_col}` ~ as.factor(`{grp_col}`), data = data)"),
         spss_syntax: format!("NPAR TESTS /K-W={val_col} BY {grp_col}(1 {k})."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn friedman_test(ds: &Dataset, cols: &[String], alpha: f64) -> Result<AnalysisResult, String> {
@@ -393,8 +422,7 @@ pub fn friedman_test(ds: &Dataset, cols: &[String], alpha: f64) -> Result<Analys
         r_code: format!("friedman.test(as.matrix(na.omit(data[, c({})])))", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         spss_syntax: format!("NPAR TESTS /FRIEDMAN={}.", cols.join(" ")),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<AnalysisResult, String> {
@@ -456,8 +484,7 @@ pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<
         r_code: format!("mcnemar.test(table(data[[\"{col1}\"]], data[[\"{col2}\"]]))"),
         spss_syntax: format!("NPAR TESTS /MCNEMAR={col1} WITH {col2} (PAIRED)."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn probability_calc(
@@ -631,6 +658,5 @@ pub fn probability_calc(
         r_code: format!("# {dist_name} distribution ({mode}, value = {value})"),
         spss_syntax: String::new(),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

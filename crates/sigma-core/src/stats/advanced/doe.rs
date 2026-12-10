@@ -464,6 +464,5 @@ pub fn doe_factorial(
             clean_factors.join(" ")
         ),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

@@ -107,6 +107,7 @@ pub fn one_sample_t(
         spss_syntax: format!("T-TEST\n  /TESTVAL={mu0}\n  /VARIABLES={col}\n  /CRITERIA=CI({:.2}).", 1.0 - alpha),
         save_columns: None,
         guards: crate::stats::guards::check_one_sample_t(&xs, col, alpha),
+        sample_note: None,
     })
 }
 
@@ -297,6 +298,7 @@ pub fn two_sample_t_with_opts(
         spss_syntax: format!("T-TEST GROUPS={grp_col}('{g1}' '{g2}')\n  /VARIABLES={val_col}."),
         save_columns: None,
         guards: crate::stats::guards::check_two_sample_t(&s1, &name1, &s2, &name2, lev_p, val_col, grp_col, g1, g2, alpha),
+        sample_note: None,
     })
 }
 
@@ -399,6 +401,7 @@ pub fn paired_t(
         spss_syntax: format!("T-TEST PAIRS={col1} WITH {col2} (PAIRED)\n  /CRITERIA=CI({:.2}).", 1.0 - alpha),
         save_columns: None,
         guards: crate::stats::guards::check_paired_t(&diffs, col1, col2, alpha),
+        sample_note: None,
     })
 }
 
@@ -507,6 +510,31 @@ pub fn one_way_anova(
     show_tukey: bool,
     show_bonferroni: bool,
     show_games_howell: bool,
+) -> Result<AnalysisResult, String> {
+    one_way_anova_with_opts(
+        ds,
+        val_col,
+        grp_col,
+        alpha,
+        show_tukey,
+        show_bonferroni,
+        show_games_howell,
+        false,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn one_way_anova_with_opts(
+    ds: &Dataset,
+    val_col: &str,
+    grp_col: &str,
+    alpha: f64,
+    show_tukey: bool,
+    show_bonferroni: bool,
+    show_games_howell: bool,
+    show_holm: bool,
+    show_fdr: bool,
 ) -> Result<AnalysisResult, String> {
     let v_idx = ds.col_index(val_col).ok_or_else(|| format!("Column not found: {val_col}"))?;
     let g_idx = ds.col_index(grp_col).ok_or_else(|| format!("Column not found: {grp_col}"))?;
@@ -667,6 +695,75 @@ pub fn one_way_anova(
         });
     }
 
+    if show_holm || show_fdr {
+        let t_dist = StudentsT::new(0.0, 1.0, df_w).map_err(|e| e.to_string())?;
+        let mut pair_meta: Vec<(&str, &str, f64, f64, f64)> = Vec::new();
+        let mut raw_ps = Vec::new();
+        for i in 0..k {
+            for j in (i + 1)..k {
+                let (n1, g1) = &groups[i];
+                let (n2, g2) = &groups[j];
+                let diff = mean(g1) - mean(g2);
+                let se = (ms_w * (1.0 / g1.len() as f64 + 1.0 / g2.len() as f64)).sqrt();
+                let p_raw = (2.0 * (1.0 - t_dist.cdf((diff / se).abs()))).clamp(0.0, 1.0);
+                pair_meta.push((n1.as_str(), n2.as_str(), diff, se, p_raw));
+                raw_ps.push(p_raw);
+            }
+        }
+        if show_holm {
+            let holm_ps = crate::stats::adjust_p_values(&raw_ps, "holm");
+            let rows = pair_meta
+                .iter()
+                .zip(holm_ps.iter())
+                .map(|(&(n1, n2, diff, se, p_raw), &p_adj)| {
+                    vec![
+                        serde_json::json!(n1),
+                        serde_json::json!(n2),
+                        serde_json::json!(round4(diff)),
+                        serde_json::json!(round4(se)),
+                        serde_json::json!(round4(p_raw)),
+                        serde_json::json!(round4(p_adj)),
+                        serde_json::json!(if p_adj < alpha { "Yes" } else { "No" }),
+                    ]
+                })
+                .collect();
+            tables.push(StatTable {
+                caption: "Holm–Bonferroni Post-Hoc (Step-Down)".into(),
+                headers: vec!["Group 1", "Group 2", "Mean Diff", "SE", "Raw p", "p-adj (Holm)", "Significant?"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                rows,
+            });
+        }
+        if show_fdr {
+            let fdr_ps = crate::stats::adjust_p_values(&raw_ps, "fdr");
+            let rows = pair_meta
+                .iter()
+                .zip(fdr_ps.iter())
+                .map(|(&(n1, n2, diff, se, p_raw), &p_adj)| {
+                    vec![
+                        serde_json::json!(n1),
+                        serde_json::json!(n2),
+                        serde_json::json!(round4(diff)),
+                        serde_json::json!(round4(se)),
+                        serde_json::json!(round4(p_raw)),
+                        serde_json::json!(round4(p_adj)),
+                        serde_json::json!(if p_adj < alpha { "Yes" } else { "No" }),
+                    ]
+                })
+                .collect();
+            tables.push(StatTable {
+                caption: "Benjamini–Hochberg (FDR) Post-Hoc".into(),
+                headers: vec!["Group 1", "Group 2", "Mean Diff", "SE", "Raw p", "p-adj (FDR)", "Significant?"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                rows,
+            });
+        }
+    }
+
     tables.push(StatTable {
         caption: "Test of Homogeneity of Variances (Levene)".into(),
         headers: vec!["Method", "Levene F", "df1", "df2", "p-value"].into_iter().map(String::from).collect(),
@@ -739,6 +836,7 @@ pub fn one_way_anova(
         spss_syntax: format!("ONEWAY {val_col} BY {grp_col}\n  /STATISTICS DESCRIPTIVES HOMOGENEITY WELCH\n  /POSTHOC=TUKEY GH ALPHA({alpha})."),
         save_columns: None,
         guards: crate::stats::guards::check_one_way_anova(&groups, lev_p, val_col, grp_col, alpha),
+        sample_note: None,
     })
 }
 
@@ -780,8 +878,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(n), serde_json::json!(m), serde_json::json!(sigma), serde_json::json!(round4(se)), serde_json::json!(round4(z)), serde_json::json!(round4(pv)), serde_json::json!(format!("[{:.4}, {:.4}]", m - zc * se, m + zc * se))]],
                 }],
                 charts: vec![], r_code: "# 1-Sample Z-test".into(), spss_syntax: String::new(), save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "one_sample_t" => {
             let n = getu("n")?;
@@ -808,8 +905,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(n), serde_json::json!(m), serde_json::json!(sd), serde_json::json!(round4(se)), serde_json::json!(round4(t)), serde_json::json!(n - 1), serde_json::json!(round4(pv)), serde_json::json!(fmt_ci(ci)), serde_json::json!(round4(d))]],
                 }],
                 charts: vec![], r_code: "# Summarized 1-Sample t-test".into(), spss_syntax: String::new(), save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "two_sample_t" => {
             let (n1, m1, s1) = (getu("n1")? as f64, getf("mean1")?, getf("sd1")?);
@@ -843,8 +939,7 @@ pub fn summarized_test(
                     ],
                 }],
                 charts: vec![], r_code: "# Summarized 2-Sample t-test".into(), spss_syntax: String::new(), save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "one_proportion" => {
             let x = getu("x")?;
@@ -879,8 +974,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(x), serde_json::json!(n), serde_json::json!(round4(ph)), serde_json::json!(format!("[{:.4}, {:.4}]", center - half, center + half)), serde_json::json!(round4(z)), serde_json::json!(round4(exact_p))]],
                 }],
                 charts: vec![], r_code: format!("binom.test({x}, {n}, p = {p0})"), spss_syntax: String::new(), save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "two_proportions" => {
             let (x1, n1, x2, n2) = (getu("x1")?, getu("n1")?, getu("x2")?, getu("n2")?);
@@ -904,8 +998,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(round4(p1)), serde_json::json!(round4(p2)), serde_json::json!(round4(diff)), serde_json::json!(round4(z)), serde_json::json!(round4(pv))]],
                 }],
                 charts: vec![], r_code: format!("prop.test(c({x1}, {x2}), c({n1}, {n2}), correct = FALSE)"), spss_syntax: String::new(), save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         "one_variance" => {
             let n = getu("n")?;
@@ -933,8 +1026,7 @@ pub fn summarized_test(
                     rows: vec![vec![serde_json::json!(n), serde_json::json!(sd), serde_json::json!(round4(sd * sd)), serde_json::json!(round4(chi2)), serde_json::json!(n - 1), serde_json::json!(round4(pv))]],
                 }],
                 charts: vec![], r_code: "# 1-Variance Chi-Square Test".into(), spss_syntax: String::new(), save_columns: None,
-                guards: Vec::new(),
-            })
+                guards: Vec::new(), sample_note: None })
         }
         other => Err(format!("Unsupported summarized test type: {other}")),
     }

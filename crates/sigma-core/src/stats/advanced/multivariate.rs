@@ -3,6 +3,134 @@ use crate::stats::{mean, round2, round4, sample_var, AnalysisResult, ChartSpec, 
 use nalgebra::{DMatrix, SymmetricEigen};
 use statrs::distribution::{ContinuousCDF, ChiSquared};
 
+fn mcdonalds_omega_1factor(
+    rows_mat: &[Vec<f64>],
+    subset: &[usize],
+) -> Option<(f64, f64, bool, bool)> {
+    let m = subset.len();
+    let n = rows_mat.len();
+    if m < 3 || n < 3 {
+        return None;
+    }
+    let mut item_sds = Vec::with_capacity(m);
+    let mut z_cols: Vec<Vec<f64>> = Vec::with_capacity(m);
+    for &j in subset {
+        let col_v: Vec<f64> = rows_mat.iter().map(|r| r[j]).collect();
+        let mu = mean(&col_v);
+        let sd = sample_var(&col_v).sqrt();
+        if !sd.is_finite() || sd <= 1e-12 {
+            return None;
+        }
+        item_sds.push(sd);
+        z_cols.push(col_v.into_iter().map(|x| (x - mu) / sd).collect());
+    }
+
+    let mut r_mat = DMatrix::zeros(m, m);
+    let mut max_off_diag = 0.0_f64;
+    for a in 0..m {
+        r_mat[(a, a)] = 1.0;
+        for b in (a + 1)..m {
+            let corr: f64 = z_cols[a]
+                .iter()
+                .zip(&z_cols[b])
+                .map(|(x, y)| x * y)
+                .sum::<f64>()
+                / (n - 1) as f64;
+            max_off_diag = max_off_diag.max(corr.abs());
+            r_mat[(a, b)] = corr;
+            r_mat[(b, a)] = corr;
+        }
+    }
+    if max_off_diag <= 1e-12 {
+        return Some((0.0, 0.0, false, false));
+    }
+
+    let mut h2 = vec![0.0_f64; m];
+    if let Some(inv_r) = r_mat.clone().try_inverse() {
+        for j in 0..m {
+            let d = inv_r[(j, j)];
+            h2[j] = if d.is_finite() && d >= 1.0 - 1e-12 {
+                (1.0 - 1.0 / d.max(1.0)).clamp(0.0, 0.995)
+            } else {
+                0.0
+            };
+        }
+    } else {
+        for j in 0..m {
+            let mut mx = 0.0_f64;
+            for i in 0..m {
+                if i != j {
+                    mx = mx.max(r_mat[(i, j)].abs());
+                }
+            }
+            h2[j] = mx.clamp(0.0, 0.995);
+        }
+    }
+
+    let mut ell = vec![0.0_f64; m];
+    for _ in 0..200 {
+        let mut r_red = r_mat.clone();
+        for j in 0..m {
+            r_red[(j, j)] = h2[j];
+        }
+        let eig = SymmetricEigen::new(r_red);
+        let mut best_idx = 0usize;
+        let mut best_ev = f64::NEG_INFINITY;
+        for j in 0..m {
+            if eig.eigenvalues[j] > best_ev {
+                best_ev = eig.eigenvalues[j];
+                best_idx = j;
+            }
+        }
+        if !best_ev.is_finite() || best_ev <= 1e-12 {
+            break;
+        }
+        let s_ev = best_ev.sqrt();
+        for j in 0..m {
+            ell[j] = eig.eigenvectors[(j, best_idx)] * s_ev;
+        }
+        if ell.iter().sum::<f64>() < 0.0 {
+            for v in &mut ell {
+                *v = -*v;
+            }
+        }
+        let mut max_diff = 0.0_f64;
+        for j in 0..m {
+            let nh = (ell[j] * ell[j]).clamp(0.0, 0.9999);
+            max_diff = max_diff.max((nh - h2[j]).abs());
+            h2[j] = nh;
+        }
+        if max_diff < 1e-9 {
+            break;
+        }
+    }
+
+    let heywood_hit = ell.iter().any(|&v| v.abs() >= 0.999);
+    let mixed_signs = ell.iter().any(|&v| v > 0.05) && ell.iter().any(|&v| v < -0.05);
+
+    let mut sum_lam = 0.0_f64;
+    let mut sum_psi = 0.0_f64;
+    let mut sum_ell = 0.0_f64;
+    let mut sum_u_std = 0.0_f64;
+    for j in 0..m {
+        let l_std = ell[j].clamp(-0.9999, 0.9999);
+        let u_std = (1.0 - l_std * l_std).max(0.0);
+        let s_j = item_sds[j];
+        sum_lam += l_std * s_j;
+        sum_psi += s_j * s_j * u_std;
+        sum_ell += l_std;
+        sum_u_std += u_std;
+    }
+    let den = sum_lam * sum_lam + sum_psi;
+    let den_std = sum_ell * sum_ell + sum_u_std;
+    if den <= 1e-15 || den_std <= 1e-15 {
+        return None;
+    }
+    let omega = ((sum_lam * sum_lam) / den).clamp(0.0, 1.0);
+    let omega_std = ((sum_ell * sum_ell) / den_std).clamp(0.0, 1.0);
+    Some((omega, omega_std, heywood_hit, mixed_signs))
+}
+
 pub fn reliability_cronbach(ds: &Dataset, cols: &[String]) -> Result<AnalysisResult, String> {
     if cols.len() < 2 {
         return Err("Reliability analysis requires at least 2 numeric items.".into());
@@ -51,6 +179,7 @@ pub fn reliability_cronbach(ds: &Dataset, cols: &[String]) -> Result<AnalysisRes
 
     let all_idx: Vec<usize> = (0..k).collect();
     let alpha_val = cronbach(&all_idx);
+    let omega_pair = mcdonalds_omega_1factor(&rows_mat, &all_idx);
     let interp = if alpha_val >= 0.9 {
         "Excellent (≥ 0.90)"
     } else if alpha_val >= 0.8 {
@@ -76,39 +205,110 @@ pub fn reliability_cronbach(ds: &Dataset, cols: &[String]) -> Result<AnalysisRes
         let dy: f64 = rest_totals.iter().map(|y| (y - my).powi(2)).sum::<f64>().sqrt();
         let r_it = if dx * dy > 0.0 { num / (dx * dy) } else { 0.0 };
         let alpha_del = if rest.len() >= 2 { Some(round4(cronbach(&rest))) } else { None };
+        let omega_del = if rest.len() >= 3 {
+            mcdonalds_omega_1factor(&rows_mat, &rest).map(|(om, _, _, _)| round4(om))
+        } else {
+            None
+        };
         item_rows.push(vec![
             serde_json::json!(cols[j]),
             serde_json::json!(round4(scale_mean)),
             serde_json::json!(round4(scale_var)),
             serde_json::json!(round4(r_it)),
             match alpha_del { Some(a) => serde_json::json!(a), None => serde_json::json!("—") },
+            match omega_del { Some(om) => serde_json::json!(om), None => serde_json::json!("—") },
         ]);
     }
 
+    let mut rel_guards = Vec::new();
+    let (omega_cell, omega_std_cell, omega_desc, omega_apa) = match omega_pair {
+        Some((om, om_std, heywood_hit, mixed_signs)) => {
+            if heywood_hit {
+                rel_guards.push(crate::stats::AssumptionGuard {
+                    severity: "warning".into(),
+                    assumption: "McDonald's ω (Heywood Case)".into(),
+                    message: "One or more factor loadings reached the ±1.0 communality boundary (Heywood case). Interpret McDonald's ω cautiously or inspect inter-item correlations for multi-factor structure.".into(),
+                    action_label: None,
+                    action_request: None,
+                });
+            }
+            if mixed_signs {
+                rel_guards.push(crate::stats::AssumptionGuard {
+                    severity: "warning".into(),
+                    assumption: "Scale Direction (Reverse-Coded Items?)".into(),
+                    message: "Mixed positive and negative item loadings detected. If some items are reverse-worded, reverse-code them before computing α and ω.".into(),
+                    action_label: None,
+                    action_request: None,
+                });
+            }
+            (
+                serde_json::json!(round4(om)),
+                serde_json::json!(round4(om_std)),
+                format!(", McDonald's ω = {om:.4}"),
+                format!(" and McDonald's ω = {om:.3}"),
+            )
+        }
+        None => (
+            serde_json::json!(if k < 3 { "— (needs ≥3)" } else { "— (N/A: constant item)" }),
+            serde_json::json!("—"),
+            String::new(),
+            String::new(),
+        ),
+    };
+    let col_list_r = cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
+
     Ok(AnalysisResult {
-        title: "Reliability Analysis (Cronbach's Alpha)".into(),
-        decision: format!("Cronbach's α = {alpha_val:.4} ({k} items, N = {n}) → Internal consistency: {interp}."),
-        apa: Some(format!("The {k}-item scale showed Cronbach's α = {alpha_val:.3} (N = {n}).")),
+        title: "Reliability Analysis (Cronbach's α & McDonald's ω)".into(),
+        decision: format!("Cronbach's α = {alpha_val:.4}{omega_desc} ({k} items, N = {n}) → Internal consistency: {interp}."),
+        apa: Some(format!("The {k}-item scale showed Cronbach's α = {alpha_val:.3}{omega_apa} (N = {n}).")),
         reject_h0: Some(alpha_val >= 0.70),
         decision_tone: None,
         tables: vec![
             StatTable {
                 caption: "Reliability Statistics".into(),
-                headers: vec!["Cronbach's Alpha (α)", "N of Items", "Valid N", "Interpretation"].into_iter().map(String::from).collect(),
-                rows: vec![vec![serde_json::json!(round4(alpha_val)), serde_json::json!(k), serde_json::json!(n), serde_json::json!(interp)]],
+                headers: vec![
+                    "Cronbach's Alpha (α)",
+                    "McDonald's Omega (ω)",
+                    "Std. Omega (ω_std)",
+                    "N of Items",
+                    "Valid N",
+                    "Interpretation",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+                rows: vec![vec![
+                    serde_json::json!(round4(alpha_val)),
+                    omega_cell,
+                    omega_std_cell,
+                    serde_json::json!(k),
+                    serde_json::json!(n),
+                    serde_json::json!(interp),
+                ]],
             },
             StatTable {
                 caption: "Item-Total Statistics".into(),
-                headers: vec!["Item", "Scale Mean if Deleted", "Scale Variance if Deleted", "Corrected Item-Total r", "Cronbach's α if Deleted"].into_iter().map(String::from).collect(),
+                headers: vec![
+                    "Item",
+                    "Scale Mean if Deleted",
+                    "Scale Variance if Deleted",
+                    "Corrected Item-Total r",
+                    "Cronbach's α if Deleted",
+                    "McDonald's ω if Deleted",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect(),
                 rows: item_rows,
             },
         ],
         charts: vec![],
-        r_code: format!("psych::alpha(data[, c({})])", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
+        r_code: format!(
+            "psych::alpha(data[, c({col_list_r})])\npsych::omega(data[, c({col_list_r})], nfactors = 1, plot = FALSE)"
+        ),
         spss_syntax: format!("RELIABILITY /VARIABLES={} /STATISTICS=DESCRIPTIVE SCALE /SUMMARY=TOTAL.", cols.join(" ")),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: rel_guards, sample_note: None })
 }
 
 fn varimax_rotate(loadings: &DMatrix<f64>) -> DMatrix<f64> {
@@ -312,8 +512,7 @@ pub fn factor_pca(
         r_code: format!("pca <- prcomp(na.omit(data[, c({})]), scale. = TRUE)\nsummary(pca)", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         spss_syntax: format!("FACTOR /VARIABLES {} /EXTRACTION PC /ROTATION {}.", cols.join(" "), if use_varimax { "VARIMAX" } else { "NOROTATE" }),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: vec![], sample_note: None })
 }
 
 pub fn kmeans_clustering(
@@ -508,6 +707,5 @@ pub fn kmeans_clustering(
         r_code: format!("km <- kmeans(scale(na.omit(data[, c({})])), centers = {k}, nstart = 25)", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         spss_syntax: format!("QUICK CLUSTER {} /CRITERIA=CLUSTER({k}) /SAVE=CLUSTER.", cols.join(" ")),
         save_columns,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

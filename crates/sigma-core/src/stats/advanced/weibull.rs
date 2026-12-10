@@ -401,6 +401,5 @@ pub fn weibull_reliability(
             "* Minitab / Reliability equivalent:\n* Distribution ID / Parametric Distribution Analysis (Weibull MLE) on {time_col}"
         ),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

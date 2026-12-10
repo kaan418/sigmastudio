@@ -245,5 +245,6 @@ pub fn logistic_regression_with_opts(
         spss_syntax: format!("LOGISTIC REGRESSION VARIABLES {y_col}\n  /METHOD=ENTER {}{cat_syntax} /PRINT=CI(95).", x_cols.join(" ")),
         save_columns: None,
         guards: crate::stats::guards::check_categorical_coding_info(&expanded.coded_summary),
+        sample_note: None,
     })
 }

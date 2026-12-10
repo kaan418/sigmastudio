@@ -1,16 +1,17 @@
 use crate::dataset::Dataset;
 use crate::stats::{
-    ancova_one_way, chi_square_crosstab, correlation_matrix, cox_proportional_hazards,
+    ancova_one_way, chi_square_crosstab, correlation_matrix_with_opts, cox_proportional_hazards,
     descriptives_custom, doe_factorial, factor_pca, frequencies_custom, friedman_test,
-    gage_rr_crossed, gof_chisquare, graphical_summary, imr_control_chart, kaplan_meier_survival,
-    kmeans_clustering, kruskal_wallis_test, linear_regression_with_opts,
-    logistic_regression_with_opts, mann_whitney_test, manova_one_way, mcnemar_test,
-    means_report, missing_value_pattern, mixed_linear_model, normality, one_proportion_col,
-    one_sample_t, one_variance_col, one_way_anova, p_chart, paired_t, partial_correlation,
-    power_analysis, probability_calc, process_capability, ratio_stats, reliability_cronbach,
-    repeated_measures_anova, standalone_graph, summarized_test, time_series_analysis,
-    two_proportions_col, two_sample_t_with_opts, two_variances_test, two_way_anova, u_chart,
-    weibull_reliability, wilcoxon_test, xbar_r_control_chart, AnalysisResult,
+    gage_rr_crossed, gof_chisquare, graphical_summary, hierarchical_regression,
+    imr_control_chart, kaplan_meier_survival, kmeans_clustering, kruskal_wallis_with_opts,
+    linear_regression_full, logistic_regression_with_opts, mann_whitney_test, manova_one_way,
+    mcnemar_test, means_report, missing_value_pattern, mixed_linear_model, normality,
+    one_proportion_col, one_sample_t, one_variance_col, one_way_anova_with_opts, p_chart,
+    paired_t, partial_correlation, power_analysis_with_opts, probability_calc, process_capability,
+    ratio_stats, reliability_cronbach, repeated_measures_anova_with_opts, standalone_graph,
+    summarized_test, time_series_analysis, two_proportions_col, two_sample_t_with_opts,
+    two_variances_test, two_way_anova, u_chart, weibull_reliability, wilcoxon_test,
+    xbar_r_control_chart, AnalysisResult,
 };
 use crate::transform::{
     aggregate_by_group, clean_empty_rows, clean_text_columns, compute_variable, filter_indices,
@@ -35,6 +36,26 @@ fn default_true() -> bool {
 
 fn default_two() -> usize {
     2
+}
+
+fn default_one() -> usize {
+    1
+}
+
+fn default_three() -> usize {
+    3
+}
+
+fn default_two_sided() -> String {
+    "two-sided".to_string()
+}
+
+fn default_bonferroni() -> String {
+    "bonferroni".to_string()
+}
+
+fn default_none() -> String {
+    "none".to_string()
 }
 
 /// Active non-destructive case filter applied before statistical analyses.
@@ -166,6 +187,10 @@ pub enum AnalysisRequest {
         show_bonferroni: bool,
         #[serde(default = "default_true")]
         show_games_howell: bool,
+        #[serde(default)]
+        show_holm: bool,
+        #[serde(default)]
+        show_fdr: bool,
     },
     TwoWayAnova {
         val_col: String,
@@ -219,6 +244,8 @@ pub enum AnalysisRequest {
     Correlation {
         columns: Vec<String>,
         method: String,
+        #[serde(default = "default_none")]
+        p_adjust: String,
     },
     PartialCorr {
         x_col: String,
@@ -234,6 +261,18 @@ pub enum AnalysisRequest {
         alpha: f64,
         #[serde(default)]
         save_cols: bool,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        reference_levels: BTreeMap<String, String>,
+        #[serde(default)]
+        robust_se: bool,
+    },
+    HierarchicalRegression {
+        y_col: String,
+        blocks: Vec<Vec<String>>,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
+        #[serde(default)]
+        robust_se: bool,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         reference_levels: BTreeMap<String, String>,
     },
@@ -295,6 +334,8 @@ pub enum AnalysisRequest {
         alpha: f64,
         #[serde(default = "default_true")]
         show_dunn: bool,
+        #[serde(default = "default_bonferroni")]
+        dunn_adjust: String,
     },
     Friedman {
         columns: Vec<String>,
@@ -321,6 +362,12 @@ pub enum AnalysisRequest {
         alpha: f64,
         power_target: f64,
         sample_n: usize,
+        #[serde(default = "default_two_sided")]
+        tail: String,
+        #[serde(default = "default_three")]
+        groups: usize,
+        #[serde(default = "default_one")]
+        df: usize,
     },
     ImrChart {
         column: String,
@@ -344,6 +391,8 @@ pub enum AnalysisRequest {
         columns: Vec<String>,
         #[serde(default = "default_alpha")]
         alpha: f64,
+        #[serde(default = "default_bonferroni")]
+        p_adjust: String,
     },
     Ancova {
         val_col: String,
@@ -665,7 +714,9 @@ pub fn execute_analysis_request(
             show_tukey,
             show_bonferroni,
             show_games_howell,
-        } => one_way_anova(
+            show_holm,
+            show_fdr,
+        } => one_way_anova_with_opts(
             ds,
             val_col,
             grp_col,
@@ -673,6 +724,8 @@ pub fn execute_analysis_request(
             *show_tukey,
             *show_bonferroni,
             *show_games_howell,
+            *show_holm,
+            *show_fdr,
         ),
         AnalysisRequest::TwoWayAnova {
             val_col,
@@ -718,7 +771,11 @@ pub fn execute_analysis_request(
             g2,
             alpha,
         } => two_variances_test(ds, val_col, grp_col, g1, g2, *alpha),
-        AnalysisRequest::Correlation { columns, method } => correlation_matrix(ds, columns, method),
+        AnalysisRequest::Correlation {
+            columns,
+            method,
+            p_adjust,
+        } => correlation_matrix_with_opts(ds, columns, method, p_adjust),
         AnalysisRequest::PartialCorr {
             x_col,
             y_col,
@@ -731,7 +788,23 @@ pub fn execute_analysis_request(
             alpha,
             save_cols,
             reference_levels,
-        } => linear_regression_with_opts(ds, y_col, x_cols, *alpha, *save_cols, reference_levels),
+            robust_se,
+        } => linear_regression_full(
+            ds,
+            y_col,
+            x_cols,
+            *alpha,
+            *save_cols,
+            reference_levels,
+            *robust_se,
+        ),
+        AnalysisRequest::HierarchicalRegression {
+            y_col,
+            blocks,
+            alpha,
+            robust_se,
+            reference_levels,
+        } => hierarchical_regression(ds, y_col, blocks, *alpha, *robust_se, reference_levels),
         AnalysisRequest::LogisticRegression {
             y_col,
             x_cols,
@@ -783,7 +856,8 @@ pub fn execute_analysis_request(
             grp_col,
             alpha,
             show_dunn,
-        } => kruskal_wallis_test(ds, val_col, grp_col, *alpha, *show_dunn),
+            dunn_adjust,
+        } => kruskal_wallis_with_opts(ds, val_col, grp_col, *alpha, *show_dunn, dunn_adjust),
         AnalysisRequest::Friedman { columns, alpha } => friedman_test(ds, columns, *alpha),
         AnalysisRequest::McNemar { col1, col2, alpha } => mcnemar_test(ds, col1, col2, *alpha),
         AnalysisRequest::ImrChart { column } => imr_control_chart(ds, column),
@@ -798,9 +872,11 @@ pub fn execute_analysis_request(
             target,
             subgroup_size,
         } => process_capability(ds, column, *lsl, *usl, *target, *subgroup_size),
-        AnalysisRequest::RepeatedAnova { columns, alpha } => {
-            repeated_measures_anova(ds, columns, *alpha)
-        }
+        AnalysisRequest::RepeatedAnova {
+            columns,
+            alpha,
+            p_adjust,
+        } => repeated_measures_anova_with_opts(ds, columns, *alpha, p_adjust),
         AnalysisRequest::Ancova {
             val_col,
             factor_col,
@@ -912,13 +988,19 @@ pub fn execute_analysis_request(
             alpha,
             power_target,
             sample_n,
-        } => power_analysis(
+            tail,
+            groups,
+            df,
+        } => power_analysis_with_opts(
             test_type,
             solve_for,
             *effect_size,
             *alpha,
             *power_target,
             *sample_n,
+            tail,
+            *groups,
+            *df,
         ),
     }
 }
@@ -962,6 +1044,7 @@ pub fn execute_analysis_with_views(
         let mut combined_guards = Vec::new();
         let mut decisions = Vec::new();
         let mut apas = Vec::new();
+        let mut sample_notes = Vec::new();
         let mut base_title = String::new();
         let mut r_code = String::new();
         let mut spss_syntax = String::new();
@@ -993,6 +1076,9 @@ pub fn execute_analysis_with_views(
                         g.message = format!("[{sc} = {lbl}] {}", g.message);
                         combined_guards.push(g);
                     }
+                    if let Some(sn) = r.sample_note.take().or_else(|| compute_sample_note(&sub, request)) {
+                        sample_notes.push(format!("[{sc} = {lbl}] {sn}"));
+                    }
                 }
                 Err(err) => {
                     decisions.push(format!("[{sc} = {lbl}] Skipped: {err}"));
@@ -1020,9 +1106,18 @@ pub fn execute_analysis_with_views(
             spss_syntax,
             save_columns: None,
             guards: combined_guards,
+            sample_note: if sample_notes.is_empty() {
+                None
+            } else {
+                Some(sample_notes.join(" | "))
+            },
         }
     } else {
-        execute_analysis_request(&active_ds, request)?
+        let mut res = execute_analysis_request(&active_ds, request)?;
+        if res.sample_note.is_none() {
+            res.sample_note = compute_sample_note(&active_ds, request);
+        }
+        res
     };
 
     if let Some(fl) = filt_lbl {
@@ -1030,6 +1125,470 @@ pub fn execute_analysis_with_views(
     }
 
     Ok((result, filter_idxs))
+}
+
+fn fmt_excl_word(excl: usize) -> &'static str {
+    if excl == 1 { "row" } else { "rows" }
+}
+
+fn compute_sample_note(ds: &Dataset, request: &AnalysisRequest) -> Option<String> {
+    let total = ds.n_rows;
+    if total == 0 {
+        return None;
+    }
+
+    let col_valid = |col: &str, numeric_only: bool, r: usize| -> bool {
+        let Some(ci) = ds.col_index(col) else {
+            return true;
+        };
+        if numeric_only {
+            ds.valid_numeric_at(ci, r).is_some()
+        } else {
+            ds.valid_text_at(ci, r).is_some()
+        }
+    };
+
+    let listwise_note = |checks: Vec<(&str, bool)>| -> Option<String> {
+        let mut valid = 0usize;
+        for r in 0..total {
+            if checks.iter().all(|&(c, num)| col_valid(c, num, r)) {
+                valid += 1;
+            }
+        }
+        let excl = total.saturating_sub(valid);
+        Some(format!(
+            "Sample: N = {valid} ({excl} {} excluded due to missing values)",
+            fmt_excl_word(excl)
+        ))
+    };
+
+    match request {
+        AnalysisRequest::SummarizedTest { .. }
+        | AnalysisRequest::Probability { .. }
+        | AnalysisRequest::PowerAnalysis { .. }
+        | AnalysisRequest::MissingPattern { .. }
+        | AnalysisRequest::Graph { .. } => None,
+
+        AnalysisRequest::Descriptives { columns, grp_col, .. } => {
+            let mut min_n = usize::MAX;
+            let mut max_n = 0usize;
+            for c in columns {
+                let mut valid_c = 0usize;
+                for r in 0..total {
+                    let grp_ok = grp_col
+                        .as_deref()
+                        .filter(|g| !g.trim().is_empty())
+                        .map(|g| col_valid(g, false, r))
+                        .unwrap_or(true);
+                    if grp_ok && col_valid(c, true, r) {
+                        valid_c += 1;
+                    }
+                }
+                min_n = min_n.min(valid_c);
+                max_n = max_n.max(valid_c);
+            }
+            if columns.is_empty() {
+                min_n = 0;
+            }
+            let mut complete = 0usize;
+            for r in 0..total {
+                let cols_ok = columns.iter().all(|c| col_valid(c, true, r));
+                let grp_ok = grp_col
+                    .as_deref()
+                    .filter(|g| !g.trim().is_empty())
+                    .map(|g| col_valid(g, false, r))
+                    .unwrap_or(true);
+                if cols_ok && grp_ok {
+                    complete += 1;
+                }
+            }
+            let any_missing = total.saturating_sub(complete);
+            let n_span = if min_n == max_n {
+                format!("N = {min_n}")
+            } else {
+                format!("N = {min_n}–{max_n}")
+            };
+            Some(format!(
+                "Sample: {n_span} ({any_missing} of {total} rows contain missing values)"
+            ))
+        }
+        AnalysisRequest::Frequencies { columns, grp_col, .. } => {
+            let mut min_n = usize::MAX;
+            let mut max_n = 0usize;
+            for c in columns {
+                let mut valid_c = 0usize;
+                for r in 0..total {
+                    let grp_ok = grp_col
+                        .as_deref()
+                        .filter(|g| !g.trim().is_empty())
+                        .map(|g| col_valid(g, false, r))
+                        .unwrap_or(true);
+                    if grp_ok && col_valid(c, false, r) {
+                        valid_c += 1;
+                    }
+                }
+                min_n = min_n.min(valid_c);
+                max_n = max_n.max(valid_c);
+            }
+            if columns.is_empty() {
+                min_n = 0;
+            }
+            let mut complete = 0usize;
+            for r in 0..total {
+                let cols_ok = columns.iter().all(|c| col_valid(c, false, r));
+                let grp_ok = grp_col
+                    .as_deref()
+                    .filter(|g| !g.trim().is_empty())
+                    .map(|g| col_valid(g, false, r))
+                    .unwrap_or(true);
+                if cols_ok && grp_ok {
+                    complete += 1;
+                }
+            }
+            let any_missing = total.saturating_sub(complete);
+            let n_span = if min_n == max_n {
+                format!("N = {min_n}")
+            } else {
+                format!("N = {min_n}–{max_n}")
+            };
+            Some(format!(
+                "Sample: {n_span} ({any_missing} of {total} rows contain missing values)"
+            ))
+        }
+        AnalysisRequest::Correlation { columns, .. } => {
+            let idxs: Vec<usize> = columns.iter().filter_map(|c| ds.col_index(c)).collect();
+            if idxs.len() < 2 {
+                return None;
+            }
+            let mut min_n = usize::MAX;
+            let mut max_n = 0usize;
+            for i in 0..idxs.len() {
+                for j in (i + 1)..idxs.len() {
+                    let cnt = (0..total)
+                        .filter(|&r| ds.valid_numeric_at(idxs[i], r).is_some() && ds.valid_numeric_at(idxs[j], r).is_some())
+                        .count();
+                    min_n = min_n.min(cnt);
+                    max_n = max_n.max(cnt);
+                }
+            }
+            let complete = (0..total)
+                .filter(|&r| idxs.iter().all(|&ci| ds.valid_numeric_at(ci, r).is_some()))
+                .count();
+            let any_missing = total.saturating_sub(complete);
+            let n_span = if min_n == max_n {
+                format!("N = {min_n}")
+            } else {
+                format!("Pairwise N = {min_n}–{max_n}")
+            };
+            Some(format!(
+                "Sample: {n_span} ({any_missing} of {total} rows contain missing values)"
+            ))
+        }
+
+        AnalysisRequest::TwoSampleT { val_col, grp_col, g1, g2, .. }
+        | AnalysisRequest::MannWhitney { val_col, grp_col, g1, g2, .. } => {
+            let vi = ds.col_index(val_col)?;
+            let gi = ds.col_index(grp_col)?;
+            let gm = &ds.variables[gi];
+            let (eff_g1, eff_g2): (String, String) = if g1.is_empty() && g2.is_empty() {
+                let grps = ds.unique_groups(grp_col).unwrap_or_default();
+                if grps.len() >= 2 {
+                    (grps[0].0.clone(), grps[1].0.clone())
+                } else {
+                    (g1.clone(), g2.clone())
+                }
+            } else {
+                (g1.clone(), g2.clone())
+            };
+            let mut used = 0usize;
+            let mut missing_in_groups = 0usize;
+            for r in 0..total {
+                let gr = ds.columns[gi].raw_string(r);
+                if gr.is_empty() || gm.is_missing_code(&gr) {
+                    missing_in_groups += 1;
+                    continue;
+                }
+                let gl = gm.format_label(&gr).unwrap_or(&gr);
+                let in_target = gr == eff_g1 || gl == eff_g1 || gr == eff_g2 || gl == eff_g2;
+                if in_target {
+                    if ds.valid_numeric_at(vi, r).is_some() {
+                        used += 1;
+                    } else {
+                        missing_in_groups += 1;
+                    }
+                }
+            }
+            Some(format!(
+                "Sample: N = {used} ({missing_in_groups} {} excluded due to missing values; {total} active rows)",
+                fmt_excl_word(missing_in_groups)
+            ))
+        }
+
+        AnalysisRequest::TwoVariances { val_col, grp_col, g1, g2, .. } => {
+            let vi = ds.col_index(val_col)?;
+            let gi = ds.col_index(grp_col)?;
+            let gm = &ds.variables[gi];
+            let mut used = 0usize;
+            let mut missing_in_groups = 0usize;
+            for r in 0..total {
+                let gr = ds.columns[gi].raw_string(r);
+                if gr.is_empty() || gm.is_missing_code(&gr) {
+                    missing_in_groups += 1;
+                    continue;
+                }
+                if gr == *g1 || gr == *g2 {
+                    if ds.valid_numeric_at(vi, r).is_some() {
+                        used += 1;
+                    } else {
+                        missing_in_groups += 1;
+                    }
+                }
+            }
+            Some(format!(
+                "Sample: N = {used} ({missing_in_groups} {} excluded due to missing values; {total} active rows)",
+                fmt_excl_word(missing_in_groups)
+            ))
+        }
+
+        AnalysisRequest::TwoProportionsCol { column, grp_col, g1, g2, .. } => {
+            let ci = ds.col_index(column)?;
+            let gi = ds.col_index(grp_col)?;
+            let gm = &ds.variables[gi];
+            let mut used = 0usize;
+            let mut missing_in_groups = 0usize;
+            for r in 0..total {
+                let gr = ds.columns[gi].raw_string(r);
+                if gr.is_empty() || gm.is_missing_code(&gr) {
+                    missing_in_groups += 1;
+                    continue;
+                }
+                if gr == *g1 || gr == *g2 {
+                    if ds.valid_text_at(ci, r).is_some() {
+                        used += 1;
+                    } else {
+                        missing_in_groups += 1;
+                    }
+                }
+            }
+            Some(format!(
+                "Sample: N = {used} ({missing_in_groups} {} excluded due to missing values; {total} active rows)",
+                fmt_excl_word(missing_in_groups)
+            ))
+        }
+
+        AnalysisRequest::Normality { column, .. }
+        | AnalysisRequest::GraphicalSummary { column, .. }
+        | AnalysisRequest::OneSampleT { column, .. }
+        | AnalysisRequest::OneVarianceCol { column, .. }
+        | AnalysisRequest::ImrChart { column }
+        | AnalysisRequest::XbarRChart { column, .. }
+        | AnalysisRequest::ProcessCapability { column, .. }
+        | AnalysisRequest::TimeSeries { column, .. } => listwise_note(vec![(column.as_str(), true)]),
+
+        AnalysisRequest::OneProportionCol { column, .. }
+        | AnalysisRequest::GofChiSquare { column, .. } => listwise_note(vec![(column.as_str(), false)]),
+
+        AnalysisRequest::PairedT { col1, col2, .. }
+        | AnalysisRequest::Wilcoxon { col1, col2, .. } => {
+            listwise_note(vec![(col1.as_str(), true), (col2.as_str(), true)])
+        }
+
+        AnalysisRequest::ChiSquare { row_col, col_col, .. }
+        | AnalysisRequest::McNemar { col1: row_col, col2: col_col, .. } => {
+            listwise_note(vec![(row_col.as_str(), false), (col_col.as_str(), false)])
+        }
+
+        AnalysisRequest::OneWayAnova { val_col, grp_col, .. }
+        | AnalysisRequest::KruskalWallis { val_col, grp_col, .. } => {
+            let vi = ds.col_index(val_col)?;
+            let gi = ds.col_index(grp_col)?;
+            let mut grp_counts: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            for r in 0..total {
+                if ds.valid_numeric_at(vi, r).is_some() {
+                    if let Some(g) = ds.valid_text_at(gi, r) {
+                        *grp_counts.entry(g).or_insert(0) += 1;
+                    }
+                }
+            }
+            let used: usize = grp_counts.values().filter(|&&c| c >= 2).sum();
+            let excluded = total.saturating_sub(used);
+            Some(format!(
+                "Sample: N = {used} ({excluded} {} excluded due to missing values or singleton groups; {total} active rows)",
+                fmt_excl_word(excluded)
+            ))
+        }
+
+        AnalysisRequest::Means { val_col, grp_col } => {
+            listwise_note(vec![(val_col.as_str(), true), (grp_col.as_str(), false)])
+        }
+
+        AnalysisRequest::TwoWayAnova { val_col, factor1, factor2, .. } => listwise_note(vec![
+            (val_col.as_str(), true),
+            (factor1.as_str(), false),
+            (factor2.as_str(), false),
+        ]),
+
+        AnalysisRequest::Ratio { num_col, den_col, grp_col } => {
+            let ni = ds.col_index(num_col)?;
+            let di = ds.col_index(den_col)?;
+            let gi = grp_col
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|g| ds.col_index(g));
+            let mut used = 0usize;
+            for r in 0..total {
+                let num_ok = ds.valid_numeric_at(ni, r).is_some();
+                let den_ok = ds.valid_numeric_at(di, r).is_some_and(|d| d != 0.0);
+                let grp_ok = gi.map(|idx| ds.valid_text_at(idx, r).is_some()).unwrap_or(true);
+                if num_ok && den_ok && grp_ok {
+                    used += 1;
+                }
+            }
+            let excluded = total.saturating_sub(used);
+            Some(format!(
+                "Sample: N = {used} ({excluded} {} excluded due to missing values or zero denominator; {total} active rows)",
+                fmt_excl_word(excluded)
+            ))
+        }
+
+        AnalysisRequest::PartialCorr { x_col, y_col, control_cols, .. } => {
+            let mut checks = vec![(x_col.as_str(), true), (y_col.as_str(), true)];
+            for c in control_cols {
+                checks.push((c.as_str(), true));
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::LinearRegression { y_col, x_cols, reference_levels, .. } => {
+            let mut checks = vec![(y_col.as_str(), true)];
+            for c in x_cols {
+                let is_num = ds
+                    .col_index(c)
+                    .map(|ci| {
+                        let m = &ds.variables[ci];
+                        m.var_type != crate::dataset::VarType::Text
+                            && !matches!(m.measure, crate::dataset::Measure::Nominal | crate::dataset::Measure::Ordinal)
+                            && !reference_levels.contains_key(c)
+                    })
+                    .unwrap_or(true);
+                checks.push((c.as_str(), is_num));
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::HierarchicalRegression { y_col, blocks, reference_levels, .. } => {
+            let mut checks = vec![(y_col.as_str(), true)];
+            for blk in blocks {
+                for c in blk {
+                    let is_num = ds
+                        .col_index(c)
+                        .map(|ci| {
+                            let m = &ds.variables[ci];
+                            m.var_type != crate::dataset::VarType::Text
+                                && !matches!(m.measure, crate::dataset::Measure::Nominal | crate::dataset::Measure::Ordinal)
+                                && !reference_levels.contains_key(c)
+                        })
+                        .unwrap_or(true);
+                    checks.push((c.as_str(), is_num));
+                }
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::LogisticRegression { y_col, x_cols, .. } => {
+            let mut checks = vec![(y_col.as_str(), false)];
+            for c in x_cols {
+                let is_num = ds
+                    .col_index(c)
+                    .map(|ci| {
+                        let m = &ds.variables[ci];
+                        m.var_type != crate::dataset::VarType::Text
+                            && !matches!(m.measure, crate::dataset::Measure::Nominal | crate::dataset::Measure::Ordinal)
+                    })
+                    .unwrap_or(true);
+                checks.push((c.as_str(), is_num));
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::Reliability { columns }
+        | AnalysisRequest::FactorPca { columns, .. }
+        | AnalysisRequest::KMeans { columns, .. }
+        | AnalysisRequest::Friedman { columns, .. }
+        | AnalysisRequest::RepeatedAnova { columns, .. } => {
+            listwise_note(columns.iter().map(|c| (c.as_str(), true)).collect())
+        }
+
+        AnalysisRequest::Ancova { val_col, factor_col, cov_cols, .. } => {
+            let mut checks = vec![(val_col.as_str(), true), (factor_col.as_str(), false)];
+            for c in cov_cols {
+                checks.push((c.as_str(), true));
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::Manova { dv_cols, grp_col, .. } => {
+            let mut checks: Vec<(&str, bool)> = dv_cols.iter().map(|c| (c.as_str(), true)).collect();
+            checks.push((grp_col.as_str(), false));
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::MixedModel { y_col, x_cols, grp_col, .. } => {
+            let mut checks = vec![(y_col.as_str(), true), (grp_col.as_str(), false)];
+            for c in x_cols {
+                checks.push((c.as_str(), true));
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::CoxPh { time_col, event_col, x_cols, .. } => {
+            let mut checks = vec![(time_col.as_str(), true), (event_col.as_str(), false)];
+            for c in x_cols {
+                checks.push((c.as_str(), true));
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::DoeFactorial { response_col, factor_cols, .. } => {
+            let mut checks = vec![(response_col.as_str(), true)];
+            for c in factor_cols {
+                checks.push((c.as_str(), false));
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::Weibull { time_col, event_col, .. } => {
+            let mut checks = vec![(time_col.as_str(), true)];
+            if let Some(ec) = event_col.as_deref().filter(|s| !s.trim().is_empty()) {
+                checks.push((ec, false));
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::PChart { defectives_col, size_col, .. }
+        | AnalysisRequest::UChart { defects_col: defectives_col, size_col, .. } => {
+            let mut checks = vec![(defectives_col.as_str(), true)];
+            if let Some(sc) = size_col.as_deref().filter(|s| !s.trim().is_empty()) {
+                checks.push((sc, true));
+            }
+            listwise_note(checks)
+        }
+
+        AnalysisRequest::GageRr { part_col, operator_col, meas_col, .. } => listwise_note(vec![
+            (part_col.as_str(), false),
+            (operator_col.as_str(), false),
+            (meas_col.as_str(), true),
+        ]),
+
+        AnalysisRequest::KaplanMeier { time_col, event_col, grp_col, .. } => {
+            let mut checks = vec![(time_col.as_str(), true), (event_col.as_str(), false)];
+            if let Some(gc) = grp_col.as_deref().filter(|s| !s.trim().is_empty()) {
+                checks.push((gc, false));
+            }
+            listwise_note(checks)
+        }
+    }
 }
 
 /// Write `save_columns` produced by regression or clustering back onto `ds`,
@@ -1391,6 +1950,12 @@ impl AnalysisRequest {
                 out.push(y_col.clone());
                 out.extend(x_cols.iter().cloned());
             }
+            Self::HierarchicalRegression { y_col, blocks, .. } => {
+                out.push(y_col.clone());
+                for blk in blocks {
+                    out.extend(blk.iter().cloned());
+                }
+            }
             Self::ChiSquare {
                 row_col, col_col, ..
             } => {
@@ -1621,6 +2186,24 @@ impl AnalysisRequest {
             } => {
                 remap_str(y_col, map);
                 remap_vec(x_cols, map);
+                if !reference_levels.is_empty() {
+                    let old_refs = std::mem::take(reference_levels);
+                    for (k, v) in old_refs {
+                        let new_k = map.get(&k).cloned().unwrap_or(k);
+                        reference_levels.insert(new_k, v);
+                    }
+                }
+            }
+            Self::HierarchicalRegression {
+                y_col,
+                blocks,
+                reference_levels,
+                ..
+            } => {
+                remap_str(y_col, map);
+                for blk in blocks.iter_mut() {
+                    remap_vec(blk, map);
+                }
                 if !reference_levels.is_empty() {
                     let old_refs = std::mem::take(reference_levels);
                     for (k, v) in old_refs {

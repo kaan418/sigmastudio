@@ -1,6 +1,11 @@
 use crate::dataset::Dataset;
-use crate::stats::{fmt_p_apa, mean, round2, round4, sample_var, AnalysisResult, ChartSpec, StatTable};
-use statrs::distribution::{Continuous, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
+use crate::stats::{
+    fmt_p_apa, mean, noncentral_chi2_cdf, noncentral_f_cdf, noncentral_t_cdf, round2, round4,
+    sample_var, AnalysisResult, ChartSpec, StatTable,
+};
+use statrs::distribution::{
+    ChiSquared, Continuous, ContinuousCDF, FisherSnedecor, Normal, StudentsT,
+};
 use std::collections::BTreeMap;
 
 pub fn power_analysis(
@@ -11,104 +16,463 @@ pub fn power_analysis(
     power_target: f64,
     sample_n: usize,
 ) -> Result<AnalysisResult, String> {
-    if effect_size <= 0.0 {
-        return Err("Effect size must be > 0.".into());
+    power_analysis_with_opts(
+        test_type,
+        solve_for,
+        effect_size,
+        alpha,
+        power_target,
+        sample_n,
+        "two-sided",
+        3,
+        1,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn power_analysis_with_opts(
+    test_type: &str,
+    solve_for: &str,
+    effect_size: f64,
+    alpha: f64,
+    power_target: f64,
+    sample_n: usize,
+    tail: &str,
+    groups: usize,
+    df: usize,
+) -> Result<AnalysisResult, String> {
+    if !alpha.is_finite() || !(0.0 < alpha && alpha < 1.0) {
+        return Err("Significance level α must be strictly between 0 and 1.".into());
     }
-    if !(0.0 < alpha && alpha < 1.0) {
-        return Err("Alpha must be between 0 and 1.".into());
+    if !matches!(solve_for, "n" | "power" | "effect") {
+        return Err(format!("Unsupported solve_for mode: {solve_for}. Expected 'n', 'power', or 'effect'."));
     }
+    if test_type == "one_way_anova" && !(2..=1_000).contains(&groups) {
+        return Err("Number of groups k for One-Way ANOVA must be between 2 and 1,000.".into());
+    }
+    if test_type == "chi_square" && !(1..=100_000).contains(&df) {
+        return Err("Degrees of freedom (df) for Chi-Square must be between 1 and 100,000.".into());
+    }
+    let is_one_sided = tail == "one-sided";
+    let k_groups = groups.max(2);
+    let chi_df = df.max(1);
+
+    let (test_label, eff_symbol, eff_name, is_per_group) = match test_type {
+        "two_sample_t" => ("2-Sample Independent t-Test", "d", "Cohen's d", true),
+        "one_sample_t" => ("1-Sample t-Test", "d", "Cohen's d", false),
+        "paired_t" => ("Paired-Samples t-Test", "dz", "Cohen's dz", false),
+        "one_way_anova" => ("One-Way ANOVA (Omnibus F)", "f", "Cohen's f", true),
+        "correlation" => ("Pearson Correlation (r)", "r", "Correlation r", false),
+        "chi_square" => ("Chi-Square Test (χ²)", "w", "Cohen's w", false),
+        "two_proportions" => ("2-Proportions z-Test", "h", "Cohen's h", true),
+        other => return Err(format!("Unsupported power analysis test type: {other}")),
+    };
+
+    let min_n: usize = if test_type == "correlation" { 4 } else { 2 };
+    if solve_for != "n" && (sample_n < min_n || sample_n > 1_000_000) {
+        return Err(format!(
+            "Sample size must be between {min_n} and 1,000,000 for {test_label}."
+        ));
+    }
+
+    if solve_for != "effect" {
+        if !effect_size.is_finite() || effect_size <= 0.0 {
+            return Err("Effect size must be a finite number > 0.".into());
+        }
+        if test_type == "correlation" && effect_size >= 1.0 {
+            return Err("Correlation effect size |r| must be strictly < 1.0.".into());
+        }
+        if test_type == "two_proportions" && effect_size >= std::f64::consts::PI {
+            return Err("Cohen's h for two proportions must be < π (~3.1416).".into());
+        }
+    }
+    if solve_for == "n" || solve_for == "effect" {
+        if !power_target.is_finite() || !(0.05 < power_target && power_target < 0.9999) {
+            return Err("Target power (1 − β) must be between 0.05 and 0.9999.".into());
+        }
+        if power_target <= alpha {
+            return Err("Target power must be greater than α.".into());
+        }
+    }
+
     let norm = Normal::standard();
-    let z_a = norm.inverse_cdf(1.0 - alpha / 2.0);
 
-    // Power as a function of per-group N using noncentral t normal/t approximation
-    let calc_power = |n_per: f64| -> f64 {
-        let (ncp, df) = match test_type {
-            "one_sample_t" => (effect_size * n_per.sqrt(), (n_per - 1.0).max(1.0)),
-            _ => (effect_size * (n_per / 2.0).sqrt(), (2.0 * n_per - 2.0).max(2.0)),
+    let calc_power = |n_unit: f64, eff: f64| -> f64 {
+        if !n_unit.is_finite() || !eff.is_finite() || eff <= 0.0 || n_unit < min_n as f64 {
+            return 0.0;
+        }
+        match test_type {
+            "two_sample_t" => {
+                let df_t = (2.0 * n_unit - 2.0).max(1.0);
+                let ncp = eff * (n_unit / 2.0).sqrt();
+                let Ok(td) = StudentsT::new(0.0, 1.0, df_t) else {
+                    return 0.0;
+                };
+                if is_one_sided {
+                    let t_crit = td.inverse_cdf(1.0 - alpha);
+                    (1.0 - noncentral_t_cdf(t_crit, df_t, ncp)).clamp(0.0, 1.0)
+                } else {
+                    let t_crit = td.inverse_cdf(1.0 - alpha / 2.0);
+                    ((1.0 - noncentral_t_cdf(t_crit, df_t, ncp))
+                        + noncentral_t_cdf(-t_crit, df_t, ncp))
+                    .clamp(0.0, 1.0)
+                }
+            }
+            "one_sample_t" | "paired_t" => {
+                let df_t = (n_unit - 1.0).max(1.0);
+                let ncp = eff * n_unit.sqrt();
+                let Ok(td) = StudentsT::new(0.0, 1.0, df_t) else {
+                    return 0.0;
+                };
+                if is_one_sided {
+                    let t_crit = td.inverse_cdf(1.0 - alpha);
+                    (1.0 - noncentral_t_cdf(t_crit, df_t, ncp)).clamp(0.0, 1.0)
+                } else {
+                    let t_crit = td.inverse_cdf(1.0 - alpha / 2.0);
+                    ((1.0 - noncentral_t_cdf(t_crit, df_t, ncp))
+                        + noncentral_t_cdf(-t_crit, df_t, ncp))
+                    .clamp(0.0, 1.0)
+                }
+            }
+            "one_way_anova" => {
+                let total_n = k_groups as f64 * n_unit;
+                let df1 = (k_groups - 1) as f64;
+                let df2 = (total_n - k_groups as f64).max(1.0);
+                let ncp = total_n * eff * eff;
+                let Ok(fd) = FisherSnedecor::new(df1, df2) else {
+                    return 0.0;
+                };
+                let f_crit = fd.inverse_cdf(1.0 - alpha);
+                (1.0 - noncentral_f_cdf(f_crit, df1, df2, ncp)).clamp(0.0, 1.0)
+            }
+            "correlation" => {
+                if n_unit <= 3.0 {
+                    return 0.0;
+                }
+                let df_r = n_unit - 2.0;
+                let Ok(td) = StudentsT::new(0.0, 1.0, df_r) else {
+                    return 0.0;
+                };
+                let t_crit = td.inverse_cdf(if is_one_sided { 1.0 - alpha } else { 1.0 - alpha / 2.0 });
+                let r_crit = t_crit / (t_crit * t_crit + df_r).sqrt();
+                let z_crit = r_crit.atanh();
+                let r = eff.clamp(1e-9, 0.999999);
+                let z_r = r.atanh() + r / (2.0 * (n_unit - 1.0));
+                let se = 1.0 / (n_unit - 3.0).sqrt();
+                if is_one_sided {
+                    (1.0 - norm.cdf((z_crit - z_r) / se)).clamp(0.0, 1.0)
+                } else {
+                    ((1.0 - norm.cdf((z_crit - z_r) / se)) + norm.cdf((-z_crit - z_r) / se))
+                        .clamp(0.0, 1.0)
+                }
+            }
+            "chi_square" => {
+                let df_f = chi_df as f64;
+                let ncp = n_unit * eff * eff;
+                let Ok(cd) = ChiSquared::new(df_f) else {
+                    return 0.0;
+                };
+                let chi_crit = cd.inverse_cdf(1.0 - alpha);
+                (1.0 - noncentral_chi2_cdf(chi_crit, df_f, ncp)).clamp(0.0, 1.0)
+            }
+            "two_proportions" => {
+                let delta = eff * (n_unit / 2.0).sqrt();
+                let z_crit = norm.inverse_cdf(if is_one_sided { 1.0 - alpha } else { 1.0 - alpha / 2.0 });
+                if is_one_sided {
+                    (1.0 - norm.cdf(z_crit - delta)).clamp(0.0, 1.0)
+                } else {
+                    ((1.0 - norm.cdf(z_crit - delta)) + norm.cdf(-z_crit - delta)).clamp(0.0, 1.0)
+                }
+            }
+            _ => 0.0,
+        }
+    };
+
+    let (result_n, result_eff, result_power, solved_label) = match solve_for {
+        "n" => {
+            let mut hi = min_n;
+            while hi < 200_000 && calc_power(hi as f64, effect_size) < power_target {
+                hi = (hi * 2).min(200_000);
+            }
+            if calc_power(hi as f64, effect_size) < power_target {
+                return Err(format!(
+                    "Required sample size exceeds 200,000 for {test_label} at {eff_symbol} = {effect_size}, target power = {power_target}."
+                ));
+            }
+            let mut lo = (hi / 2).max(min_n);
+            if calc_power(lo as f64, effect_size) >= power_target {
+                lo = min_n;
+            }
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if calc_power(mid as f64, effect_size) >= power_target {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            (
+                lo,
+                effect_size,
+                calc_power(lo as f64, effect_size),
+                "Required Sample Size (A Priori N)",
+            )
+        }
+        "effect" => {
+            let n_use = sample_n;
+            let mut lo = 1e-6_f64;
+            let mut hi = match test_type {
+                "correlation" => 0.9995,
+                "two_proportions" => std::f64::consts::PI - 1e-4,
+                _ => {
+                    let mut h = 10.0;
+                    while h < 100.0 && calc_power(n_use as f64, h) < power_target {
+                        h *= 2.0;
+                    }
+                    h
+                }
+            };
+            if calc_power(n_use as f64, hi) < power_target {
+                return Err(format!(
+                    "Target power ({power_target}) cannot be reached at n = {n_use} within valid effect size bounds."
+                ));
+            }
+            for _ in 0..64 {
+                let mid = 0.5 * (lo + hi);
+                if calc_power(n_use as f64, mid) >= power_target {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+                if (hi - lo).abs() < 1e-7 {
+                    break;
+                }
+            }
+            let eff_sol = 0.5 * (lo + hi);
+            (
+                n_use,
+                eff_sol,
+                calc_power(n_use as f64, eff_sol),
+                "Minimum Detectable Effect (Sensitivity)",
+            )
+        }
+        _ => {
+            let n_use = sample_n;
+            (
+                n_use,
+                effect_size,
+                calc_power(n_use as f64, effect_size),
+                "Achieved Power (Post-Hoc 1 − β)",
+            )
+        }
+    };
+
+    let total_n = match test_type {
+        "two_sample_t" | "two_proportions" => result_n.saturating_mul(2),
+        "one_way_anova" => result_n.saturating_mul(k_groups),
+        _ => result_n,
+    };
+
+    let (chart_title, chart_payload) = if solve_for == "effect" {
+        let max_e = match test_type {
+            "correlation" => 0.95,
+            "two_proportions" => (result_eff * 2.0).clamp(0.8, 3.0),
+            _ => (result_eff * 2.0).clamp(0.8, 4.0),
         };
-        let t_crit = StudentsT::new(0.0, 1.0, df)
-            .map(|d| d.inverse_cdf(1.0 - alpha / 2.0))
-            .unwrap_or(z_a);
-        // Accurate Patnaik / normal-t tail approximation for power
-        let denom = (1.0 + t_crit * t_crit / (2.0 * df)).sqrt();
-        let z1 = (ncp - t_crit) / denom;
-        let z2 = (-ncp - t_crit) / denom;
-        (norm.cdf(z1) + norm.cdf(z2)).clamp(0.0, 1.0)
+        let steps = 45usize;
+        let mut xs = Vec::with_capacity(steps);
+        let mut ys = Vec::with_capacity(steps);
+        for i in 0..steps {
+            let e = 0.02 + (max_e - 0.02) * (i as f64 / (steps - 1) as f64);
+            xs.push(round4(e));
+            ys.push(round4(calc_power(result_n as f64, e)));
+        }
+        (
+            format!("Sensitivity Curve ({test_label}: N_unit = {result_n}, α = {alpha})"),
+            serde_json::json!({
+                "x": xs,
+                "y": ys,
+                "mark": round4(result_eff),
+                "mark_y": round4(power_target),
+                "x_name": eff_name,
+                "y_name": "Statistical Power (1 − β)"
+            }),
+        )
+    } else {
+        let max_n = result_n.saturating_mul(2).max(40);
+        let steps = 45usize;
+        let mut xs = Vec::with_capacity(steps + 1);
+        let mut ys = Vec::with_capacity(steps + 1);
+        for i in 0..steps {
+            let cur = min_n + ((max_n - min_n) as f64 * (i as f64 / (steps - 1) as f64)).round() as usize;
+            if xs.last().copied() != Some(cur as f64) {
+                xs.push(cur as f64);
+                ys.push(round4(calc_power(cur as f64, result_eff)));
+            }
+        }
+        if !xs.iter().any(|&v| (v - result_n as f64).abs() < 0.5) {
+            xs.push(result_n as f64);
+            ys.push(round4(result_power));
+            let mut pairs: Vec<(f64, f64)> = xs.into_iter().zip(ys).collect();
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            xs = pairs.iter().map(|p| p.0).collect();
+            ys = pairs.iter().map(|p| p.1).collect();
+        }
+        (
+            format!("Power Curve ({test_label}: {eff_symbol} = {result_eff:.3}, α = {alpha})"),
+            serde_json::json!({
+                "x": xs,
+                "y": ys,
+                "mark": result_n as f64,
+                "mark_y": round4(if solve_for == "n" { power_target } else { result_power }),
+                "x_name": if is_per_group { "Per-Group Sample Size (n)" } else { "Total Sample Size (N)" },
+                "y_name": "Statistical Power (1 − β)"
+            }),
+        )
     };
 
-    let (result_n, result_power, solved_label) = if solve_for == "n" {
-        if !(0.05 < power_target && power_target < 0.999) {
-            return Err("Target power must be between 0.05 and 0.999.".into());
-        }
-        let mut n_sol = 2usize;
-        while n_sol < 100_000 && calc_power(n_sol as f64) < power_target {
-            n_sol += 1;
-        }
-        (n_sol, calc_power(n_sol as f64), "Required Sample Size (N)")
+    let tail_lbl = if test_type == "one_way_anova" || test_type == "chi_square" {
+        "omnibus"
+    } else if is_one_sided {
+        "one-sided"
     } else {
-        let n_use = sample_n.max(2);
-        (n_use, calc_power(n_use as f64), "Achieved Power (1 − β)")
+        "two-sided"
     };
 
-    // Power curve across N range
-    let max_n = (result_n * 2).clamp(40, 1000);
-    let step = (max_n / 40).max(1);
-    let mut xs = Vec::new();
-    let mut ys = Vec::new();
-    let mut cur = 2usize;
-    while cur <= max_n {
-        xs.push(cur as f64);
-        ys.push(round4(calc_power(cur as f64)));
-        cur += step;
-    }
-
-    let total_n = if test_type == "one_sample_t" { result_n } else { result_n * 2 };
-    let decision = if solve_for == "n" {
-        if test_type == "one_sample_t" {
-            format!("Required sample size: N = {result_n} (Achieved power = {:.3}).", result_power)
-        } else {
-            format!("Required per group: n₁ = n₂ = {result_n} (Total N = {total_n}, Achieved power = {:.3}).", result_power)
+    let decision = match solve_for {
+        "n" => {
+            if is_per_group {
+                format!(
+                    "Required per-group sample size: n = {result_n} (Total N = {total_n}, Exact power = {:.4}).",
+                    result_power
+                )
+            } else {
+                format!(
+                    "Required total sample size: N = {result_n} (Exact power = {:.4}).",
+                    result_power
+                )
+            }
         }
+        "effect" => format!(
+            "Minimum detectable effect size ({eff_name}): {eff_symbol} = {:.4} at N = {total_n} (Power = {:.4}).",
+            result_eff, result_power
+        ),
+        _ => format!(
+            "Achieved exact statistical power = {:.4} ({:.1}%) at n = {result_n} (Total N = {total_n}).",
+            result_power,
+            result_power * 100.0
+        ),
+    };
+
+    let apa = match solve_for {
+        "n" => format!(
+            "An exact a priori power analysis for a {tail_lbl} {test_label} (α = {alpha}, {eff_symbol} = {:.3}, target 1 − β = {power_target:.2}) indicated {} (Total N = {total_n}) achieves exact power = {:.3}.",
+            result_eff,
+            if is_per_group { format!("n = {result_n} per group") } else { format!("N = {result_n}") },
+            result_power
+        ),
+        "effect" => format!(
+            "A sensitivity power analysis for a {tail_lbl} {test_label} (Total N = {total_n}, α = {alpha}, 1 − β = {power_target:.2}) showed a minimum detectable effect size of {eff_symbol} = {:.3}.",
+            result_eff
+        ),
+        _ => format!(
+            "A post-hoc exact power analysis for a {tail_lbl} {test_label} (Total N = {total_n}, α = {alpha}, {eff_symbol} = {:.3}) yielded achieved power 1 − β = {:.3}.",
+            result_eff, result_power
+        ),
+    };
+
+    let n_r_key = if test_type == "chi_square" { "N" } else { "n" };
+    let r_arg = match solve_for {
+        "n" => format!("power = {power_target}"),
+        "effect" => format!("{n_r_key} = {result_n}, power = {power_target}"),
+        _ => format!("{n_r_key} = {result_n}"),
+    };
+    let r_eff = if solve_for == "effect" {
+        String::new()
     } else {
-        format!("Achieved statistical power = {:.4} ({:.1}%) at n = {result_n}.", result_power, result_power * 100.0)
+        match test_type {
+            "correlation" => format!("r = {result_eff:.4}, "),
+            "chi_square" => format!("w = {result_eff:.4}, "),
+            "two_proportions" => format!("h = {result_eff:.4}, "),
+            "one_way_anova" => format!("f = {result_eff:.4}, "),
+            _ => format!("d = {result_eff:.4}, "),
+        }
+    };
+    let r_alt = if is_one_sided { "greater" } else { "two.sided" };
+    let r_code = match test_type {
+        "two_sample_t" => format!("pwr::pwr.t.test({r_eff}sig.level = {alpha}, {r_arg}, type = \"two.sample\", alternative = \"{r_alt}\")"),
+        "one_sample_t" => format!("pwr::pwr.t.test({r_eff}sig.level = {alpha}, {r_arg}, type = \"one.sample\", alternative = \"{r_alt}\")"),
+        "paired_t" => format!("pwr::pwr.t.test({r_eff}sig.level = {alpha}, {r_arg}, type = \"paired\", alternative = \"{r_alt}\")"),
+        "one_way_anova" => format!("pwr::pwr.anova.test(k = {k_groups}, {r_eff}sig.level = {alpha}, {r_arg})"),
+        "correlation" => format!("pwr::pwr.r.test({r_eff}sig.level = {alpha}, {r_arg}, alternative = \"{r_alt}\")"),
+        "chi_square" => format!("pwr::pwr.chisq.test({r_eff}df = {chi_df}, sig.level = {alpha}, {r_arg})"),
+        "two_proportions" => format!("pwr::pwr.2p.test({r_eff}sig.level = {alpha}, {r_arg}, alternative = \"{r_alt}\")"),
+        _ => String::new(),
+    };
+    let spss_pwr = if solve_for == "power" {
+        format!("N={result_n}")
+    } else {
+        format!("POWER={power_target}")
+    };
+    let spss_dir = if is_one_sided && test_type != "one_way_anova" && test_type != "chi_square" {
+        " TEST=DIRECTIONAL"
+    } else {
+        ""
+    };
+    let spss_syntax = match test_type {
+        "one_sample_t" => format!("POWER MEANS ONESAMPLE /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr} ESD={result_eff:.3}{spss_dir}."),
+        "paired_t" => format!("POWER MEANS RELATED /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr} ESD={result_eff:.3}{spss_dir}."),
+        "one_way_anova" => format!("POWER ONEWAY ANOVA /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr}."),
+        "correlation" => format!("POWER PEARSON ONESAMPLE /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr} CORRELATION={result_eff:.3}{spss_dir}."),
+        "two_proportions" => format!("POWER PROPORTIONS INDEPENDENT /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr}{spss_dir}."),
+        "chi_square" => format!("* Chi-Square noncentral power (df = {chi_df}, w = {result_eff:.3}, alpha = {alpha}, Total N = {total_n}, power = {result_power:.3})."),
+        _ => format!("POWER MEANS INDEPENDENT /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr} ESD={result_eff:.3}{spss_dir}."),
+    };
+
+    let extra_param = match test_type {
+        "one_way_anova" => format!("Groups k = {k_groups}"),
+        "chi_square" => format!("df = {chi_df}"),
+        _ => tail_lbl.to_string(),
     };
 
     Ok(AnalysisResult {
-        title: format!("Power & Sample Size Analysis ({test_type})"),
+        title: format!("Exact Power & Sample Size Analysis — {test_label}"),
         decision,
-        apa: Some(format!(
-            "A priori power analysis (α = {alpha}, d = {effect_size}) indicated n = {result_n} per group (Total N = {total_n}) achieves power = {:.3}.",
-            result_power
-        )),
+        apa: Some(apa),
         reject_h0: Some(result_power >= 0.80),
         decision_tone: None,
         tables: vec![StatTable {
-            caption: "Power Analysis Summary".into(),
-            headers: vec!["Test", "Solved For", "Per-Group n", "Total N", "Power (1−β)", "α", "Effect Size (d)"].into_iter().map(String::from).collect(),
+            caption: "Exact Power Analysis Summary".into(),
+            headers: vec![
+                "Test".into(),
+                "Solved For".into(),
+                if is_per_group { "Per-Group n" } else { "Sample Size (N)" }.into(),
+                "Total N".into(),
+                "Power (1 − β)".into(),
+                "α".into(),
+                format!("Effect Size ({eff_symbol})"),
+                "Design / Tail".into(),
+            ],
             rows: vec![vec![
-                serde_json::json!(test_type),
+                serde_json::json!(test_label),
                 serde_json::json!(solved_label),
                 serde_json::json!(result_n),
                 serde_json::json!(total_n),
                 serde_json::json!(round4(result_power)),
                 serde_json::json!(alpha),
-                serde_json::json!(effect_size),
+                serde_json::json!(round4(result_eff)),
+                serde_json::json!(extra_param),
             ]],
         }],
         charts: vec![ChartSpec {
-            title: format!("Power Curve (d = {effect_size}, α = {alpha})"),
+            title: chart_title,
             chart_type: "dist_curve".into(),
-            payload: serde_json::json!({ "x": xs, "y": ys, "mark": result_n as f64 }),
+            payload: chart_payload,
         }],
-        r_code: format!(
-            "pwr::pwr.t.test(d = {effect_size}, sig.level = {alpha}, {}, type = \"{}\")",
-            if solve_for == "n" { format!("power = {power_target}") } else { format!("n = {result_n}") },
-            if test_type == "one_sample_t" { "one.sample" } else { "two.sample" }
-        ),
-        spss_syntax: format!("POWER MEANS {} /PARAMETERS SIGNIFICANCE={alpha} POWER={power_target}.", if test_type == "one_sample_t" { "ONESAMPLE" } else { "INDEPENDENT" }),
+        r_code,
+        spss_syntax,
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, String> {
@@ -198,8 +562,7 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
         r_code: format!("qcc::qcc(na.omit(data[[\"{col}\"]]), type = \"xbar.one\")"),
         spss_syntax: format!("SPCHART /IR={col}."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 pub fn time_series_analysis(
@@ -338,8 +701,7 @@ pub fn time_series_analysis(
         r_code: format!("y <- na.omit(data[[\"{col}\"]]); t <- seq_along(y)\nfit <- lm(y ~ t); summary(fit)\npredict(fit, newdata = data.frame(t = (length(y)+1):(length(y)+{h})))"),
         spss_syntax: format!("CURVEFIT /VARIABLES={col} /MODEL=LINEAR /PREDICT."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 /// ASTM E2587 / Minitab SPC control chart constants for subgroup sizes n = 2..=10.
@@ -653,8 +1015,7 @@ pub fn process_capability(
         r_code,
         spss_syntax,
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 /// Minitab-style Xbar-R Subgroup Control Chart (ASTM E2587 constants A2, D3, D4, d2 for n = 2..=10).
@@ -765,8 +1126,7 @@ pub fn xbar_r_control_chart(
         r_code: format!("x <- na.omit(data[[\"{col}\"]]); m <- matrix(x[1:(floor(length(x)/{subgroup_size})*{subgroup_size})], ncol = {subgroup_size}, byrow = TRUE)\nqcc::qcc(m, type = \"xbar\"); qcc::qcc(m, type = \"R\")"),
         spss_syntax: format!("* Minitab equivalent: XBARCHART '{col}' {subgroup_size}; RCHART '{col}' {subgroup_size}.\n* SPSS (requires subgroup index variable): SPCHART /XR={col} BY Subgroup."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 fn collect_attribute_pairs(
@@ -986,8 +1346,7 @@ pub fn p_chart(
         r_code,
         spss_syntax: format!("* Minitab equivalent: PCHART '{defectives_col}' {minitab_size}."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 /// Minitab/AIAG u-Chart (Defects per Unit) supporting constant or variable inspection unit sizes.
@@ -1127,8 +1486,7 @@ pub fn u_chart(
         r_code,
         spss_syntax: format!("* Minitab equivalent: UCHART '{defects_col}' {minitab_size}."),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }
 
 /// AIAG MSA 4th Edition / Minitab Crossed Gage R&R Study (Two-Way Random-Effects ANOVA Method).
@@ -1585,6 +1943,5 @@ pub fn gage_rr_crossed(
             "* Minitab equivalent: GAGE '{meas_col}' '{part_col}' '{operator_col}'; ANOVA."
         ),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

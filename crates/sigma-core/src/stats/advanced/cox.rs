@@ -579,6 +579,5 @@ pub fn cox_proportional_hazards(
             "COXREG {time_col}\n  /STATUS={event_col}({target_ev})\n  /METHOD=ENTER {spss_covs}\n  /PRINT=CI(95)."
         ),
         save_columns: None,
-        guards: Vec::new(),
-    })
+        guards: Vec::new(), sample_note: None })
 }

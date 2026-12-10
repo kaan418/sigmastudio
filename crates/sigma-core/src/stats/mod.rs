@@ -13,13 +13,13 @@ use statrs::distribution::{Continuous, ContinuousCDF, Normal, StudentsT};
 pub use advanced::{
     ancova_one_way, cox_proportional_hazards, doe_factorial, factor_pca, kaplan_meier_survival,
     kmeans_clustering, logistic_regression, logistic_regression_with_opts, manova_one_way,
-    mixed_linear_model, reliability_cronbach, repeated_measures_anova, two_variances_test,
-    two_way_anova, weibull_reliability,
+    mixed_linear_model, reliability_cronbach, repeated_measures_anova,
+    repeated_measures_anova_with_opts, two_variances_test, two_way_anova, weibull_reliability,
 };
 pub use compare_means::{
     one_proportion_col, one_sample_t, one_variance_col, one_way_anova, one_way_anova_core,
-    paired_t, summarized_test, two_proportions_col, two_sample_t, two_sample_t_with_opts,
-    OneWayAnovaCore,
+    one_way_anova_with_opts, paired_t, summarized_test, two_proportions_col, two_sample_t,
+    two_sample_t_with_opts, OneWayAnovaCore,
 };
 pub use descriptive::{
     column_quick_peek, descriptives, descriptives_custom, descriptives_grouped, frequencies,
@@ -28,15 +28,16 @@ pub use descriptive::{
 };
 pub use graphs::standalone_graph;
 pub use nonparam_prob::{
-    friedman_test, kruskal_wallis_test, mann_whitney_test, mcnemar_test, probability_calc,
-    wilcoxon_test,
+    friedman_test, kruskal_wallis_test, kruskal_wallis_with_opts, mann_whitney_test, mcnemar_test,
+    probability_calc, wilcoxon_test,
 };
 pub use quality_ts::{
-    gage_rr_crossed, imr_control_chart, p_chart, power_analysis, process_capability,
-    time_series_analysis, u_chart, xbar_r_control_chart,
+    gage_rr_crossed, imr_control_chart, p_chart, power_analysis, power_analysis_with_opts,
+    process_capability, time_series_analysis, u_chart, xbar_r_control_chart,
 };
 pub use relationships::{
-    chi_square_crosstab, correlation_matrix, gof_chisquare, linear_regression,
+    chi_square_crosstab, correlation_matrix, correlation_matrix_with_opts, gof_chisquare,
+    hierarchical_regression, linear_regression, linear_regression_full,
     linear_regression_with_opts, ols_fit_core, partial_correlation, OlsFitCore,
 };
 
@@ -81,6 +82,8 @@ pub struct AnalysisResult {
     pub save_columns: Option<Vec<(String, Vec<Option<f64>>)>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guards: Vec<AssumptionGuard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_note: Option<String>,
 }
 
 pub(crate) fn round4(x: f64) -> f64 {
@@ -512,4 +515,118 @@ pub(crate) fn pearson_r_ci(r: f64, n: usize, alpha: f64) -> Option<(f64, f64)> {
     let se = 1.0 / ((n - 3) as f64).sqrt();
     let zc = Normal::standard().inverse_cdf(1.0 - alpha / 2.0);
     Some(((z - zc * se).tanh(), (z + zc * se).tanh()))
+}
+
+/// Noncentral Chi-Square cumulative distribution function P(X <= x | df, ncp).
+pub(crate) fn noncentral_chi2_cdf(x: f64, df: f64, ncp: f64) -> f64 {
+    if x == f64::INFINITY && df.is_finite() && df > 0.0 && ncp.is_finite() && ncp >= 0.0 {
+        return 1.0;
+    }
+    if !x.is_finite() || !df.is_finite() || !ncp.is_finite() || df <= 0.0 || x <= 0.0 {
+        return 0.0;
+    }
+    let lam = ncp.max(0.0);
+    let half_lam = 0.5 * lam;
+    if lam == 0.0 || half_lam <= 0.0 {
+        return statrs::distribution::ChiSquared::new(df)
+            .map(|d| d.cdf(x))
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+    }
+    if lam > 10_000.0 {
+        let c = (df + 2.0 * lam) / (df + lam);
+        let nu_star = (df + lam) / c;
+        return statrs::distribution::ChiSquared::new(nu_star)
+            .map(|d| d.cdf(x / c))
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+    }
+    let j0 = half_lam.floor() as usize;
+    let log_w0 = (j0 as f64) * half_lam.ln()
+        - half_lam
+        - statrs::function::gamma::ln_gamma((j0 + 1) as f64);
+    let w0 = log_w0.exp();
+    let chi_cdf = |k: f64| -> f64 {
+        statrs::distribution::ChiSquared::new(k)
+            .map(|d| d.cdf(x))
+            .unwrap_or(0.0)
+    };
+    let mut sum = w0 * chi_cdf(df + 2.0 * j0 as f64);
+
+    let mut w_up = w0;
+    for j in (j0 + 1)..(j0 + 5000) {
+        w_up *= half_lam / (j as f64);
+        if w_up < 1e-14 {
+            break;
+        }
+        sum += w_up * chi_cdf(df + 2.0 * j as f64);
+    }
+
+    let mut w_dn = w0;
+    let j_min = j0.saturating_sub(5000).max(1);
+    for j in (j_min..=j0).rev() {
+        w_dn *= (j as f64) / half_lam;
+        if w_dn < 1e-14 {
+            break;
+        }
+        let jm1 = j - 1;
+        sum += w_dn * chi_cdf(df + 2.0 * jm1 as f64);
+    }
+
+    sum.clamp(0.0, 1.0)
+}
+
+/// Adjust a vector of raw p-values using `"none"`, `"bonferroni"`, `"holm"` (step-down),
+/// or `"fdr"` / `"bh"` (Benjamini-Hochberg step-up), matching R's `p.adjust()`.
+pub(crate) fn adjust_p_values(raw_p: &[f64], method: &str) -> Vec<f64> {
+    if raw_p.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![f64::NAN; raw_p.len()];
+    let mut finite_idx: Vec<usize> = raw_p
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| if p.is_finite() { Some(i) } else { None })
+        .collect();
+    let m = finite_idx.len();
+    if m == 0 {
+        return out;
+    }
+    match method {
+        "none" => {
+            for &i in &finite_idx {
+                out[i] = raw_p[i].clamp(0.0, 1.0);
+            }
+        }
+        "bonferroni" => {
+            for &i in &finite_idx {
+                out[i] = (raw_p[i] * m as f64).clamp(0.0, 1.0);
+            }
+        }
+        "holm" => {
+            finite_idx.sort_by(|&a, &b| raw_p[a].total_cmp(&raw_p[b]));
+            let mut running_max = 0.0_f64;
+            for (r, &i) in finite_idx.iter().enumerate() {
+                let adj = ((m - r) as f64 * raw_p[i]).clamp(0.0, 1.0);
+                running_max = running_max.max(adj);
+                out[i] = running_max;
+            }
+        }
+        "fdr" | "bh" => {
+            finite_idx.sort_by(|&a, &b| raw_p[a].total_cmp(&raw_p[b]));
+            let mut running_min = 1.0_f64;
+            for r in (0..m).rev() {
+                let i = finite_idx[r];
+                let adj = ((m as f64 / (r + 1) as f64) * raw_p[i]).clamp(0.0, 1.0);
+                running_min = running_min.min(adj);
+                out[i] = running_min;
+            }
+        }
+        _ => {
+            for &i in &finite_idx {
+                out[i] = raw_p[i].clamp(0.0, 1.0);
+            }
+        }
+    }
+    out
 }

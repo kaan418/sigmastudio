@@ -176,6 +176,12 @@ pub fn export_report_html_string(items: &[ReportItem]) -> String {
             "<div class=\"decision\"><strong>Interpretation:</strong> {}</div>",
             xml_escape(&item.decision)
         ));
+        if let Some(ref sn) = item.sample_note {
+            html.push_str(&format!(
+                "<p style=\"font-size:12px;color:#475569;margin:6px 0 8px;\">{}</p>",
+                xml_escape(sn)
+            ));
+        }
         if let Some(ref apa) = item.apa {
             html.push_str(&format!(
                 "<div class=\"apa\"><strong>APA 7:</strong> {}</div>",
@@ -324,6 +330,9 @@ pub fn export_report_docx_bytes(items: &[ReportItem]) -> Result<Vec<u8>, String>
             21,
             Some("1E293B"),
         ));
+        if let Some(ref sn) = item.sample_note {
+            body.push_str(&docx_paragraph(sn, false, false, 18, Some("475569")));
+        }
         if let Some(ref apa) = item.apa {
             body.push_str(&docx_paragraph(
                 &format!("APA 7: {apa}"),
