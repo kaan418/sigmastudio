@@ -231,6 +231,16 @@ jobs:
             fi
           done
 
+          # Remove any arch-unqualified SigmaStudio.app.tar.gz(.sig) uploaded by tauri-action
+          DUP_IDS=$(gh api --paginate "repos/${REPO}/releases/${RELEASE_ID}/assets" \
+            --jq '.[] | select(.name == "SigmaStudio.app.tar.gz" or .name == "SigmaStudio.app.tar.gz.sig") | .id')
+          while IFS= read -r DUP_ID; do
+            if [[ "${DUP_ID}" =~ ^[0-9]+$ ]]; then
+              gh api -X DELETE "repos/${REPO}/releases/assets/${DUP_ID}" || echo "Warning: failed to remove duplicate asset ${DUP_ID}"
+              echo "Removed duplicate arch-unqualified macOS asset (${DUP_ID})"
+            fi
+          done <<< "${DUP_IDS}"
+
           # 3. Race-free consolidated latest.json for tauri-plugin-updater
           gh api --paginate --slurp "repos/${REPO}/releases/${RELEASE_ID}/assets" \
             | node -e "const fs=require('fs'); const pages=JSON.parse(fs.readFileSync(0,'utf8')); fs.writeFileSync('release-assets.json', JSON.stringify(pages.flat()));"

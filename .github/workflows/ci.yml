@@ -130,3 +130,24 @@ jobs:
 
       - name: Run Playwright E2E smoke tests
         run: npm run test:e2e
+
+  security-audit:
+    name: Security Audit (cargo-audit & npm audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Audit npm dependencies
+        run: |
+          npm audit --package-lock-only --audit-level=moderate
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Audit Rust dependencies
+        run: cargo audit
