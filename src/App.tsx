@@ -700,6 +700,7 @@ export default function App() {
       String(v ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
     const r = item.result;
     const lines = [`# ${r.title}`, "", `> ${r.decision}`, ""];
+    if (r.sample_note) lines.push(`*${r.sample_note}*`, "");
     if (r.apa) lines.push(`**APA 7:** ${r.apa}`, "");
     for (const t of r.tables) {
       lines.push(
@@ -1054,7 +1055,7 @@ export default function App() {
               onClick={() => setAboutOpen(true)}
               title="About SigmaStudio"
             >
-              SigmaStudio v0.3.3
+              SigmaStudio v0.3.4
             </button>
             <span className="status-mono">
               {meta
@@ -1239,7 +1240,7 @@ export default function App() {
       <AboutModal
         open={aboutOpen}
         isWebDemo={isWebDemo}
-        version="0.3.3"
+        version="0.3.4"
         onClose={() => setAboutOpen(false)}
         onOpenUpdater={() => {
           setAboutOpen(false);
@@ -1248,7 +1249,7 @@ export default function App() {
       />
 
       {!isWebDemo && (
-        <UpdaterModal open={updaterOpen} currentVersion="0.3.3" onClose={() => setUpdaterOpen(false)} />
+        <UpdaterModal open={updaterOpen} currentVersion="0.3.4" onClose={() => setUpdaterOpen(false)} />
       )}
 
       <CloseConfirmModal

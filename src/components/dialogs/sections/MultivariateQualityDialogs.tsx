@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { TransferBox } from "../../TransferBox";
 import type { DialogKind } from "../../../types";
 import type { DialogFormState } from "../dialogState";
@@ -5,17 +6,28 @@ import type { DialogFormState } from "../dialogState";
 export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<DialogKind, null>; s: DialogFormState }) {
   const {
     allVars, allNames, numNames, selCols, setSelCols, colA, setColA, colB, setColB, grpCol, setGrpCol,
-    corrMethod, setCorrMethod, saveCols, setSaveCols, opt1, setOpt1, nFactors, setNFactors,
+    corrMethod, setCorrMethod, pAdjust, setPAdjust, saveCols, setSaveCols, regRobustSe, setRegRobustSe,
+    hierBlocks, setHierBlocks, hierActiveBlock, setHierActiveBlock, opt1, setOpt1, nFactors, setNFactors,
     kClusters, setKClusters, expectedStr, setExpectedStr, catRefLevels, setCatRefLevels, catLevelOptions,
     distName, setDistName, probMode, setProbMode, probVal, setProbVal, distP, setDP,
     pwTest, setPwTest, pwSolve, setPwSolve, pwEffect, setPwEffect, pwTarget, setPwTarget, pwN, setPwN,
+    pwTail, setPwTail, pwGroups, setPwGroups, pwDf, setPwDf,
     spcSubgroup, setSpcSubgroup, capLsl, setCapLsl, capTarget, setCapTarget, capUsl, setCapUsl,
     attrSizeCol, setAttrSizeCol, attrConstSize, setAttrConstSize, gageTol, setGageTol,
     kmEventVal, setKmEventVal, doeOrder, setDoeOrder,
   } = s;
 
-  const selectedCatPredictors = (dialog === "regression" || dialog === "logistic")
-    ? selCols.filter((c) => {
+  const [esM1, setEsM1] = useState("100");
+  const [esM2, setEsM2] = useState("92");
+  const [esSd, setEsSd] = useState("16");
+  const [esEta2, setEsEta2] = useState("0.06");
+  const [esP1, setEsP1] = useState("0.65");
+  const [esP2, setEsP2] = useState("0.40");
+  const [esR2, setEsR2] = useState("0.09");
+  const [esMsg, setEsMsg] = useState<string | null>(null);
+
+  const selectedCatPredictors = (dialog === "regression" || dialog === "logistic" || dialog === "hierarchical_regression")
+    ? (dialog === "hierarchical_regression" ? hierBlocks.flat() : selCols).filter((c) => {
         if (c === colA) return false;
         const m = allVars.find((v) => v.name === c);
         return Boolean(m && (m.var_type === "Text" || m.measure === "Nominal" || m.measure === "Ordinal"));
@@ -98,15 +110,26 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
 
       {dialog === "correlation" && (
         <>
-          <div className="modal-hint">Computes pairwise Pearson r, Spearman ρ, or Kendall's τ-b correlations with p-values and an interactive Heatmap.</div>
+          <div className="modal-hint">Computes pairwise Pearson r, Spearman ρ, or Kendall&apos;s τ-b correlations with p-values, optional multiple-testing correction, and an interactive Heatmap.</div>
           <TransferBox available={numNames} selected={selCols} onChange={setSelCols} />
-          <div className="field">
-            <label>Correlation Method</label>
-            <select value={corrMethod} onChange={(e) => setCorrMethod(e.target.value as "pearson" | "spearman" | "kendall")}>
-              <option value="pearson">Pearson r (Linear)</option>
-              <option value="spearman">Spearman ρ (Rank)</option>
-              <option value="kendall">Kendall's τ-b (Ordinal / Ties)</option>
-            </select>
+          <div className="field-row">
+            <div className="field">
+              <label>Correlation Method</label>
+              <select value={corrMethod} onChange={(e) => setCorrMethod(e.target.value as "pearson" | "spearman" | "kendall")}>
+                <option value="pearson">Pearson r (Linear)</option>
+                <option value="spearman">Spearman ρ (Rank)</option>
+                <option value="kendall">Kendall&apos;s τ-b (Ordinal / Ties)</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Multiple Testing Adjustment</label>
+              <select value={pAdjust} onChange={(e) => setPAdjust(e.target.value as "none" | "bonferroni" | "holm" | "fdr")}>
+                <option value="none">None (Uncorrected)</option>
+                <option value="holm">Holm (Step-Down)</option>
+                <option value="fdr">Benjamini–Hochberg (FDR)</option>
+                <option value="bonferroni">Bonferroni</option>
+              </select>
+            </div>
           </div>
         </>
       )}
@@ -132,7 +155,7 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
               <div style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
                 Reference Categories (Dummy Coding)
               </div>
-              <div className="opt-panel-body">
+              <div className="opt-panel-body ref-cat-body">
                 {selectedCatPredictors.map((col) => {
                   const opts = catLevelOptions[col] ?? [];
                   const labels = Array.from(new Set(opts.map((o) => o[1] || o[0]))).sort((a, b) => a.localeCompare(b));
@@ -153,8 +176,114 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
             </div>
           )}
           <div className="check-row"><label><input type="checkbox" checked={saveCols} onChange={(e) => setSaveCols(e.target.checked)} /> Save Predicted (<code>PRE_{colA}</code>) &amp; Residuals (<code>RES_{colA}</code>)</label></div>
+          <div className="check-row"><label><input type="checkbox" checked={regRobustSe} onChange={(e) => setRegRobustSe(e.target.checked)} /> Include HC3 Robust Standard Errors (heteroskedasticity-consistent)</label></div>
         </>
       )}
+
+      {dialog === "hierarchical_regression" && (() => {
+        const activeIdx = Math.min(hierActiveBlock, Math.max(0, hierBlocks.length - 1));
+        const activeSel = hierBlocks[activeIdx] ?? [];
+        const usedElsewhere = new Set(
+          hierBlocks.flatMap((b, bi) => (bi === activeIdx ? [] : b))
+        );
+        const availForBlock = allNames.filter((n) => n !== colA && !usedElsewhere.has(n));
+        return (
+          <>
+            <div className="modal-hint">
+              Sequential block-by-block OLS regression reporting ΔR², ΔF, p(ΔF), VIF, Q-Q plot, Cook&apos;s Distance, Leverage, and optional HC3 robust SEs.
+            </div>
+            <div className="field">
+              <label>Dependent Variable (Y)</label>
+              <select
+                value={colA}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setColA(next);
+                  setHierBlocks((prev) => prev.map((b) => b.filter((c) => c !== next)));
+                }}
+              >
+                {numNames.map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+              {hierBlocks.map((b, bi) => (
+                <button
+                  key={bi}
+                  type="button"
+                  aria-pressed={bi === activeIdx}
+                  className={`tb-btn ${bi === activeIdx ? "primary" : ""}`}
+                  onClick={() => setHierActiveBlock(bi)}
+                >
+                  Block {bi + 1} ({b.length})
+                </button>
+              ))}
+              {hierBlocks.length < 6 && (
+                <button
+                  type="button"
+                  className="tb-btn"
+                  onClick={() => {
+                    setHierBlocks((prev) => [...prev, []]);
+                    setHierActiveBlock(hierBlocks.length);
+                  }}
+                >
+                  + Add Block
+                </button>
+              )}
+              {hierBlocks.length > 2 && (
+                <button
+                  type="button"
+                  className="tb-btn"
+                  onClick={() => {
+                    setHierBlocks((prev) => prev.filter((_, idx) => idx !== activeIdx));
+                    setHierActiveBlock(Math.max(0, activeIdx - 1));
+                  }}
+                >
+                  Remove Block {activeIdx + 1}
+                </button>
+              )}
+            </div>
+            <TransferBox
+              available={availForBlock}
+              selected={activeSel.filter((c) => c !== colA && !usedElsewhere.has(c))}
+              onChange={(nextSel) =>
+                setHierBlocks((prev) => prev.map((b, idx) => (idx === activeIdx ? nextSel : b)))
+              }
+              rightTitle={`Block ${activeIdx + 1} Predictors`}
+            />
+            {selectedCatPredictors.length > 0 && (
+              <div className="opt-panel">
+                <div style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
+                  Reference Categories (Dummy Coding)
+                </div>
+                <div className="opt-panel-body ref-cat-body">
+                  {selectedCatPredictors.map((col) => {
+                    const opts = catLevelOptions[col] ?? [];
+                    const labels = Array.from(new Set(opts.map((o) => o[1] || o[0]))).sort((a, b) => a.localeCompare(b));
+                    const val = catRefLevels[col] ?? labels[0] ?? "";
+                    return (
+                      <div key={col} className="field-row" style={{ alignItems: "center" }}>
+                        <label style={{ fontSize: 12 }}>{col} reference:</label>
+                        <select
+                          value={val}
+                          onChange={(e) => setCatRefLevels((prev) => ({ ...prev, [col]: e.target.value }))}
+                        >
+                          {labels.map((lbl) => <option key={lbl} value={lbl}>{lbl}</option>)}
+                        </select>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <div className="check-row">
+              <label>
+                <input type="checkbox" checked={regRobustSe} onChange={(e) => setRegRobustSe(e.target.checked)} />
+                Include HC3 Robust Standard Errors (heteroskedasticity-consistent)
+              </label>
+            </div>
+          </>
+        );
+      })()}
 
       {dialog === "logistic" && (
         <>
@@ -166,7 +295,7 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
               <div style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
                 Reference Categories (Dummy Coding)
               </div>
-              <div className="opt-panel-body">
+              <div className="opt-panel-body ref-cat-body">
                 {selectedCatPredictors.map((col) => {
                   const opts = catLevelOptions[col] ?? [];
                   const labels = Array.from(new Set(opts.map((o) => o[1] || o[0]))).sort((a, b) => a.localeCompare(b));
@@ -191,7 +320,7 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
 
       {dialog === "reliability" && (
         <>
-          <div className="modal-hint">Computes Cronbach's Alpha (α), Corrected Item-Total Correlations, and "Alpha if Item Deleted".</div>
+          <div className="modal-hint">Computes Cronbach&apos;s Alpha (α), single-factor McDonald&apos;s Omega (ω), Corrected Item-Total Correlations, and &quot;Alpha / Omega if Item Deleted&quot;.</div>
           <TransferBox available={numNames} selected={selCols} onChange={setSelCols} rightTitle="Scale Items (≥2)" />
         </>
       )}
@@ -288,23 +417,220 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
         </>
       )}
 
-      {dialog === "power" && (
-        <>
-          <div className="modal-hint">Computes required sample size (N) or achieved statistical power (1 − β) with an interactive Power Curve.</div>
-          <div className="field-row">
-            <div className="field"><label>Test Type</label><select value={pwTest} onChange={(e) => setPwTest(e.target.value)}><option value="two_sample_t">2-Sample Independent t-Test</option><option value="one_sample_t">1-Sample t-Test</option></select></div>
-            <div className="field"><label>Solve For</label><select value={pwSolve} onChange={(e) => setPwSolve(e.target.value as "n" | "power")}><option value="n">Required Sample Size (N)</option><option value="power">Achieved Power (1 − β)</option></select></div>
-          </div>
-          <div className="field-row">
-            <div className="field"><label>Effect Size (Cohen's d)</label><input type="number" step="any" value={pwEffect} onChange={(e) => setPwEffect(e.target.value)} /></div>
-            {pwSolve === "n" ? (
-              <div className="field"><label>Target Power (e.g. 0.80)</label><input type="number" step="any" value={pwTarget} onChange={(e) => setPwTarget(e.target.value)} /></div>
-            ) : (
-              <div className="field"><label>Sample Size per Group (n)</label><input type="number" value={pwN} onChange={(e) => setPwN(e.target.value)} /></div>
+      {dialog === "power" && (() => {
+        const effMeta: Record<string, { label: string; presets: [string, string][] }> = {
+          two_sample_t: { label: "Effect Size (Cohen's d)", presets: [["Small (0.2)", "0.2"], ["Medium (0.5)", "0.5"], ["Large (0.8)", "0.8"]] },
+          one_sample_t: { label: "Effect Size (Cohen's d)", presets: [["Small (0.2)", "0.2"], ["Medium (0.5)", "0.5"], ["Large (0.8)", "0.8"]] },
+          paired_t: { label: "Effect Size (Cohen's dz)", presets: [["Small (0.2)", "0.2"], ["Medium (0.5)", "0.5"], ["Large (0.8)", "0.8"]] },
+          one_way_anova: { label: "Effect Size (Cohen's f)", presets: [["Small (0.10)", "0.10"], ["Medium (0.25)", "0.25"], ["Large (0.40)", "0.40"]] },
+          correlation: { label: "Effect Size (Pearson r)", presets: [["Small (0.10)", "0.10"], ["Medium (0.30)", "0.30"], ["Large (0.50)", "0.50"]] },
+          chi_square: { label: "Effect Size (Cohen's w)", presets: [["Small (0.10)", "0.10"], ["Medium (0.30)", "0.30"], ["Large (0.50)", "0.50"]] },
+          two_proportions: { label: "Effect Size (Cohen's h)", presets: [["Small (0.20)", "0.20"], ["Medium (0.50)", "0.50"], ["Large (0.80)", "0.80"]] },
+        };
+        const curEff = effMeta[pwTest] ?? effMeta.two_sample_t;
+        const isOmnibus = pwTest === "one_way_anova" || pwTest === "chi_square";
+        const isPerGroup = pwTest === "two_sample_t" || pwTest === "one_way_anova" || pwTest === "two_proportions";
+        return (
+          <>
+            <div className="modal-hint">
+              Exact G*Power-grade sample size (A Priori), achieved power (Post-Hoc), and minimum detectable effect (Sensitivity) using exact noncentral t, F, and χ² distributions.
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label>Test Family</label>
+                <select
+                  value={pwTest}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPwTest(next);
+                    setEsMsg(null);
+                    const medDefaults: Record<string, string> = {
+                      two_sample_t: "0.50",
+                      one_sample_t: "0.50",
+                      paired_t: "0.50",
+                      one_way_anova: "0.25",
+                      correlation: "0.30",
+                      chi_square: "0.30",
+                      two_proportions: "0.50",
+                    };
+                    setPwEffect(medDefaults[next] ?? "0.50");
+                  }}
+                >
+                  <option value="two_sample_t">2-Sample Independent t-Test</option>
+                  <option value="one_sample_t">1-Sample t-Test</option>
+                  <option value="paired_t">Paired-Samples t-Test</option>
+                  <option value="one_way_anova">One-Way ANOVA (F-Test)</option>
+                  <option value="correlation">Pearson Correlation (r)</option>
+                  <option value="chi_square">Chi-Square Test (χ²)</option>
+                  <option value="two_proportions">2-Proportions z-Test</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Solve For (Analysis Type)</label>
+                <select value={pwSolve} onChange={(e) => setPwSolve(e.target.value as "n" | "power" | "effect")}>
+                  <option value="n">Required Sample Size (A Priori N)</option>
+                  <option value="power">Achieved Power (Post-Hoc 1 − β)</option>
+                  <option value="effect">Min. Detectable Effect (Sensitivity)</option>
+                </select>
+              </div>
+            </div>
+            <div className="field-row">
+              {!isOmnibus && (
+                <div className="field">
+                  <label>Tail</label>
+                  <select value={pwTail} onChange={(e) => setPwTail(e.target.value as "two-sided" | "one-sided")}>
+                    <option value="two-sided">Two-sided</option>
+                    <option value="one-sided">One-sided (Directional)</option>
+                  </select>
+                </div>
+              )}
+              {pwTest === "one_way_anova" && (
+                <div className="field">
+                  <label>Number of Groups (k ≥ 2)</label>
+                  <input type="number" min={2} max={50} value={pwGroups} onChange={(e) => setPwGroups(e.target.value)} />
+                </div>
+              )}
+              {pwTest === "chi_square" && (
+                <div className="field">
+                  <label>Degrees of Freedom (df)</label>
+                  <input type="number" min={1} max={100} value={pwDf} onChange={(e) => setPwDf(e.target.value)} />
+                </div>
+              )}
+              {pwSolve !== "power" && (
+                <div className="field">
+                  <label>Target Power (1 − β, e.g. 0.80)</label>
+                  <input type="number" step="0.01" min="0.06" max="0.999" value={pwTarget} onChange={(e) => setPwTarget(e.target.value)} />
+                </div>
+              )}
+              {pwSolve !== "n" && (
+                <div className="field">
+                  <label>{isPerGroup ? "Sample Size per Group (n)" : "Total Sample Size (N)"}</label>
+                  <input type="number" min={2} value={pwN} onChange={(e) => setPwN(e.target.value)} />
+                </div>
+              )}
+            </div>
+            {pwSolve !== "effect" && (
+              <>
+                <div className="field-row" style={{ alignItems: "flex-end" }}>
+                  <div className="field" style={{ flex: 1 }}>
+                    <label>{curEff.label}</label>
+                    <input type="number" step="any" value={pwEffect} onChange={(e) => setPwEffect(e.target.value)} />
+                  </div>
+                  <div style={{ display: "flex", gap: 4, paddingBottom: 2 }}>
+                    {curEff.presets.map(([lbl, val]) => (
+                      <button key={lbl} type="button" className="tb-btn" onClick={() => setPwEffect(val)}>
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <details className="opt-panel">
+                  <summary>Effect Size Helper (Compute from Means, η², Proportions, or R²)</summary>
+                  <div className="opt-panel-body">
+                    {(pwTest === "two_sample_t" || pwTest === "one_sample_t" || pwTest === "paired_t") && (
+                      <div className="field-row" style={{ alignItems: "flex-end" }}>
+                        <div className="field"><label>Mean 1 (M₁)</label><input type="number" step="any" value={esM1} onChange={(e) => setEsM1(e.target.value)} /></div>
+                        <div className="field"><label>Mean 2 / μ₀</label><input type="number" step="any" value={esM2} onChange={(e) => setEsM2(e.target.value)} /></div>
+                        <div className="field"><label>Pooled SD</label><input type="number" step="any" value={esSd} onChange={(e) => setEsSd(e.target.value)} /></div>
+                        <button
+                          type="button"
+                          className="tb-btn primary"
+                          onClick={() => {
+                            const m1 = parseFloat(esM1);
+                            const m2 = parseFloat(esM2);
+                            const sd = parseFloat(esSd);
+                            if (!Number.isFinite(m1) || !Number.isFinite(m2) || !Number.isFinite(sd) || sd <= 0) {
+                              setEsMsg("Enter finite means and SD > 0.");
+                              return;
+                            }
+                            const d = Math.abs(m1 - m2) / sd;
+                            if (d <= 0) {
+                              setEsMsg("Means must differ (M₁ ≠ M₂) so d > 0.");
+                              return;
+                            }
+                            setEsMsg(null);
+                            setPwEffect(d.toFixed(4));
+                          }}
+                        >
+                          Use d
+                        </button>
+                      </div>
+                    )}
+                    {pwTest === "one_way_anova" && (
+                      <div className="field-row" style={{ alignItems: "flex-end" }}>
+                        <div className="field"><label>Eta-squared (η², 0 &lt; η² &lt; 1)</label><input type="number" step="0.01" value={esEta2} onChange={(e) => setEsEta2(e.target.value)} /></div>
+                        <button
+                          type="button"
+                          className="tb-btn primary"
+                          onClick={() => {
+                            const eta = parseFloat(esEta2);
+                            if (!Number.isFinite(eta) || eta <= 0 || eta >= 1) {
+                              setEsMsg("Eta-squared (η²) must be strictly between 0 and 1.");
+                              return;
+                            }
+                            setEsMsg(null);
+                            setPwEffect(Math.sqrt(eta / (1 - eta)).toFixed(4));
+                          }}
+                        >
+                          Convert η² → f
+                        </button>
+                      </div>
+                    )}
+                    {pwTest === "two_proportions" && (
+                      <div className="field-row" style={{ alignItems: "flex-end" }}>
+                        <div className="field"><label>Prop 1 (p₁)</label><input type="number" step="0.01" value={esP1} onChange={(e) => setEsP1(e.target.value)} /></div>
+                        <div className="field"><label>Prop 2 (p₂)</label><input type="number" step="0.01" value={esP2} onChange={(e) => setEsP2(e.target.value)} /></div>
+                        <button
+                          type="button"
+                          className="tb-btn primary"
+                          onClick={() => {
+                            const p1 = parseFloat(esP1);
+                            const p2 = parseFloat(esP2);
+                            if (!Number.isFinite(p1) || !Number.isFinite(p2) || p1 <= 0 || p1 >= 1 || p2 <= 0 || p2 >= 1) {
+                              setEsMsg("Proportions p₁ and p₂ must be between 0 and 1.");
+                              return;
+                            }
+                            const h = Math.abs(2 * Math.asin(Math.sqrt(p1)) - 2 * Math.asin(Math.sqrt(p2)));
+                            if (h <= 0) {
+                              setEsMsg("Proportions must differ (p₁ ≠ p₂).");
+                              return;
+                            }
+                            setEsMsg(null);
+                            setPwEffect(h.toFixed(4));
+                          }}
+                        >
+                          Use Cohen&apos;s h
+                        </button>
+                      </div>
+                    )}
+                    {(pwTest === "correlation" || pwTest === "chi_square") && (
+                      <div className="field-row" style={{ alignItems: "flex-end" }}>
+                        <div className="field"><label>{pwTest === "correlation" ? "Variance Explained (R²)" : "Effect Size (w²)"}</label><input type="number" step="0.01" value={esR2} onChange={(e) => setEsR2(e.target.value)} /></div>
+                        <button
+                          type="button"
+                          className="tb-btn primary"
+                          onClick={() => {
+                            const r2 = parseFloat(esR2);
+                            if (!Number.isFinite(r2) || r2 <= 0 || (pwTest === "correlation" && r2 >= 1)) {
+                              setEsMsg(pwTest === "correlation" ? "R² must be between 0 and 1." : "w² must be > 0.");
+                              return;
+                            }
+                            setEsMsg(null);
+                            setPwEffect(Math.sqrt(r2).toFixed(4));
+                          }}
+                        >
+                          {pwTest === "correlation" ? "Use √R²" : "Use √w²"}
+                        </button>
+                      </div>
+                    )}
+                    {esMsg && <div style={{ fontSize: 11.5, color: "var(--danger)" }}>{esMsg}</div>}
+                  </div>
+                </details>
+              </>
             )}
-          </div>
-        </>
-      )}
+          </>
+        );
+      })()}
 
       {dialog === "process_capability" && (
         <>

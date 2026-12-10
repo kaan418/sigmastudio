@@ -222,7 +222,8 @@ export function MenuBar({
               <div className="drop-sec">Correlate, Regression &amp; Categorical</div>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("correlation")}><span>Correlation Matrix...</span>{hint("Pearson / Spearman / τ")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("partial_corr")}><span>Partial Correlation...</span>{hint("Control vars")}</button>
-              <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("regression")}><span>Linear Regression (OLS)...</span>{hint("VIF + Dummy + PRE_")}</button>
+              <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("regression")}><span>Linear Regression (OLS)...</span>{hint("VIF + Q-Q + Cook + HC3")}</button>
+              <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("hierarchical_regression")}><span>Hierarchical Regression (Blocks)...</span>{hint("ΔR² + ΔF + HC3")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("logistic")}><span>Binary Logistic Regression...</span>{hint("Odds Ratios + Dummy")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("chisquare")}><span>Crosstabs &amp; Chi-Square...</span>{hint("Cramér's V")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("gof_chisquare")}><span>Chi-Square Goodness-of-Fit...</span>{hint("Observed vs Exp")}</button>
@@ -238,7 +239,7 @@ export function MenuBar({
 
               <div className="drop-sep" />
               <div className="drop-sec">Multivariate, Quality &amp; Time Series</div>
-              <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("reliability")}><span>Reliability (Cronbach's α)...</span>{hint("Scale items")}</button>
+              <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("reliability")}><span>Reliability (Cronbach&apos;s α &amp; ω)...</span>{hint("Scale items")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("factor_pca")}><span>Factor Analysis / PCA...</span>{hint("KMO + Varimax")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("kmeans")}><span>K-Means Clustering...</span>{hint("Silhouette")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("power")}><span>Power &amp; Sample Size...</span>{hint("Required N")}</button>

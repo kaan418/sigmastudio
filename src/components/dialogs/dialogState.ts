@@ -69,8 +69,20 @@ export interface DialogFormState {
   setOpt2: Dispatch<SetStateAction<boolean>>;
   opt3: boolean;
   setOpt3: Dispatch<SetStateAction<boolean>>;
+  opt4: boolean;
+  setOpt4: Dispatch<SetStateAction<boolean>>;
+  opt5: boolean;
+  setOpt5: Dispatch<SetStateAction<boolean>>;
+  pAdjust: "none" | "bonferroni" | "holm" | "fdr";
+  setPAdjust: Dispatch<SetStateAction<"none" | "bonferroni" | "holm" | "fdr">>;
   saveCols: boolean;
   setSaveCols: Dispatch<SetStateAction<boolean>>;
+  regRobustSe: boolean;
+  setRegRobustSe: Dispatch<SetStateAction<boolean>>;
+  hierBlocks: string[][];
+  setHierBlocks: Dispatch<SetStateAction<string[][]>>;
+  hierActiveBlock: number;
+  setHierActiveBlock: Dispatch<SetStateAction<number>>;
   expectedStr: string;
   setExpectedStr: Dispatch<SetStateAction<string>>;
   catRefLevels: Record<string, string>;
@@ -83,14 +95,20 @@ export interface DialogFormState {
   setKClusters: Dispatch<SetStateAction<string>>;
   pwTest: string;
   setPwTest: Dispatch<SetStateAction<string>>;
-  pwSolve: "n" | "power";
-  setPwSolve: Dispatch<SetStateAction<"n" | "power">>;
+  pwSolve: "n" | "power" | "effect";
+  setPwSolve: Dispatch<SetStateAction<"n" | "power" | "effect">>;
   pwEffect: string;
   setPwEffect: Dispatch<SetStateAction<string>>;
   pwTarget: string;
   setPwTarget: Dispatch<SetStateAction<string>>;
   pwN: string;
   setPwN: Dispatch<SetStateAction<string>>;
+  pwTail: "two-sided" | "one-sided";
+  setPwTail: Dispatch<SetStateAction<"two-sided" | "one-sided">>;
+  pwGroups: string;
+  setPwGroups: Dispatch<SetStateAction<string>>;
+  pwDf: string;
+  setPwDf: Dispatch<SetStateAction<string>>;
   tsMa: string;
   setTsMa: Dispatch<SetStateAction<string>>;
   tsFc: string;
@@ -236,7 +254,13 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
   const [opt1, setOpt1] = useState(true);
   const [opt2, setOpt2] = useState(true);
   const [opt3, setOpt3] = useState(true);
+  const [opt4, setOpt4] = useState(false);
+  const [opt5, setOpt5] = useState(false);
+  const [pAdjust, setPAdjust] = useState<"none" | "bonferroni" | "holm" | "fdr">("none");
   const [saveCols, setSaveCols] = useState(false);
+  const [regRobustSe, setRegRobustSe] = useState(false);
+  const [hierBlocks, setHierBlocks] = useState<string[][]>([[], []]);
+  const [hierActiveBlock, setHierActiveBlock] = useState(0);
   const [expectedStr, setExpectedStr] = useState("");
   const [catRefLevels, setCatRefLevels] = useState<Record<string, string>>({});
   const [catLevelOptions, setCatLevelOptions] = useState<Record<string, [string, string][]>>({});
@@ -245,10 +269,13 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
   const [nFactors, setNFactors] = useState("");
   const [kClusters, setKClusters] = useState("3");
   const [pwTest, setPwTest] = useState("two_sample_t");
-  const [pwSolve, setPwSolve] = useState<"n" | "power">("n");
+  const [pwSolve, setPwSolve] = useState<"n" | "power" | "effect">("n");
   const [pwEffect, setPwEffect] = useState("0.5");
   const [pwTarget, setPwTarget] = useState("0.80");
   const [pwN, setPwN] = useState("30");
+  const [pwTail, setPwTail] = useState<"two-sided" | "one-sided">("two-sided");
+  const [pwGroups, setPwGroups] = useState("3");
+  const [pwDf, setPwDf] = useState("1");
   const [tsMa, setTsMa] = useState("5");
   const [tsFc, setTsFc] = useState("5");
 
@@ -367,6 +394,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setSelCols(numNames.slice(0, 4));
       setOpt1(true);
       setNFactors("");
+      if (dialog === "correlation") setPAdjust("none");
     } else if (dialog === "frequencies") {
       setSelCols((catVars.length ? catVars : allVars).slice(0, 2).map((v) => v.name));
       setGrpCol("");
@@ -393,7 +421,8 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     } else if (dialog === "means" || dialog === "one_way_anova" || dialog === "kruskal_wallis") {
       setColA(defaultNum("Claim_Amount"));
       setGrpCol(defaultCat("Region"));
-      setOpt1(true); setOpt2(true); setOpt3(true);
+      setOpt1(true); setOpt2(true); setOpt3(true); setOpt4(false); setOpt5(false);
+      if (dialog === "kruskal_wallis") setPAdjust("bonferroni");
     } else if (dialog === "two_way_anova") {
       setColA(defaultNum("Claim_Amount"));
       setColB(defaultCat("Gender", 0));
@@ -422,6 +451,17 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setColA(defaultNum("Claim_Amount", 0));
       setSelCols([defaultNum("Vehicle_Age", 1), defaultNum("Age", 2)].filter((v, i, a) => v && v !== defaultNum("Claim_Amount", 0) && a.indexOf(v) === i));
       setSaveCols(false);
+      setRegRobustSe(false);
+      setCatRefLevels({});
+      setCatLevelOptions({});
+    } else if (dialog === "hierarchical_regression") {
+      const yDef = defaultNum("Claim_Amount", 0);
+      setColA(yDef);
+      const b1 = [defaultNum("Age", 1)].filter((v) => v && v !== yDef);
+      const b2 = [defaultNum("Vehicle_Age", 2), defaultNum("Premium", 3)].filter((v, i, a) => v && v !== yDef && !b1.includes(v) && a.indexOf(v) === i);
+      setHierBlocks([b1, b2]);
+      setHierActiveBlock(0);
+      setRegRobustSe(false);
       setCatRefLevels({});
       setCatLevelOptions({});
     } else if (dialog === "logistic") {
@@ -433,6 +473,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       const def = ["Baseline", "Week4", "Week8"].filter((c) => numNames.includes(c));
       const def2 = ["Claim_Amount", "Prior_Claim", "Next_Claim"].filter((c) => numNames.includes(c));
       setSelCols(def.length >= 2 ? def : def2.length >= 2 ? def2 : numNames.slice(0, 3));
+      if (dialog === "repeated_anova") setPAdjust("bonferroni");
     } else if (dialog === "process_capability") {
       setColA(defaultNum("Diameter_mm", 0));
       setCapLsl("");
@@ -561,8 +602,9 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
   }, [dialog, vlIdx]);
 
   useEffect(() => {
-    if (dialog !== "regression" && dialog !== "logistic") return;
-    const catCols = selCols.filter((c) => {
+    if (dialog !== "regression" && dialog !== "logistic" && dialog !== "hierarchical_regression") return;
+    const poolCols = dialog === "hierarchical_regression" ? hierBlocks.flat() : selCols;
+    const catCols = poolCols.filter((c) => {
       const m = allVars.find((v) => v.name === c);
       return m && (m.var_type === "Text" || m.measure === "Nominal" || m.measure === "Ordinal");
     });
@@ -596,7 +638,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     return () => {
       cancelled = true;
     };
-  }, [dialog, selCols, allVars, catLevelOptions]);
+  }, [dialog, selCols, hierBlocks, allVars, catLevelOptions]);
 
   const parsedAlpha = (() => {
     const a = parseFloat(alphaStr);
@@ -613,10 +655,12 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     alt, setAlt, mu0, setMu0, p0Str, setP0Str, sigma0Str, setSigma0Str,
     freqChart, setFreqChart, freqDisplayTables, setFreqDisplayTables,
     descMetrics, setDescMetrics, freqStats, setFreqStats,
-    corrMethod, setCorrMethod, opt1, setOpt1, opt2, setOpt2, opt3, setOpt3,
-    saveCols, setSaveCols, expectedStr, setExpectedStr, catRefLevels, setCatRefLevels, catLevelOptions,
+    corrMethod, setCorrMethod, opt1, setOpt1, opt2, setOpt2, opt3, setOpt3, opt4, setOpt4, opt5, setOpt5, pAdjust, setPAdjust,
+    saveCols, setSaveCols, regRobustSe, setRegRobustSe, hierBlocks, setHierBlocks,
+    hierActiveBlock, setHierActiveBlock, expectedStr, setExpectedStr, catRefLevels, setCatRefLevels, catLevelOptions,
     nFactors, setNFactors, kClusters, setKClusters, pwTest, setPwTest,
     pwSolve, setPwSolve, pwEffect, setPwEffect, pwTarget, setPwTarget, pwN, setPwN,
+    pwTail, setPwTail, pwGroups, setPwGroups, pwDf, setPwDf,
     tsMa, setTsMa, tsFc, setTsFc,
     revMin, setRevMin, revMax, setRevMax, revInPlace, setRevInPlace,
     capLsl, setCapLsl, capUsl, setCapUsl, capTarget, setCapTarget,
@@ -648,9 +692,9 @@ export async function submitDialogAction(
     parsedAlpha, vlMap, grpCol, colA, colB, trOp, trVal, mergeFile, mergeMode, mergeLeftKey, mergeRightKey,
     trTarget, trFormula, trRules, revMin, revMax, selCols, revInPlace, trAsc, trStrat, trConst,
     findTxt, replTxt, stackValName, stackGrpName, descMetrics, freqChart, freqDisplayTables, freqStats,
-    mu0, alt, g1, g2, opt1, opt2, opt3, succVal, p0Str, sigma0Str, sumType, sumP, corrMethod,
-    saveCols, nFactors, kClusters, expectedStr, catRefLevels, distName, probMode, probVal, distP,
-    pwTest, pwSolve, pwEffect, pwTarget, pwN, spcSubgroup, capLsl, capUsl, capTarget,
+    mu0, alt, g1, g2, opt1, opt2, opt3, opt4, opt5, pAdjust, succVal, p0Str, sigma0Str, sumType, sumP, corrMethod,
+    saveCols, regRobustSe, hierBlocks, nFactors, kClusters, expectedStr, catRefLevels, distName, probMode, probVal, distP,
+    pwTest, pwSolve, pwEffect, pwTarget, pwN, pwTail, pwGroups, pwDf, spcSubgroup, capLsl, capUsl, capTarget,
     attrSizeCol, attrConstSize, gageTol, doeOrder, kmEventVal, tsMa, tsFc,
     outMethod, outThresh, outAction, txtTrim, txtCollapse, txtCase, splitDelim, splitMaxParts, splitTrim,
   } = s;
@@ -790,7 +834,7 @@ export async function submitDialogAction(
       case "one_sample_t": req = { kind: "OneSampleT", column: colA, mu0: parseFloat(mu0), alternative: alt, alpha }; break;
       case "two_sample_t": req = { kind: "TwoSampleT", val_col: colA, grp_col: grpCol, g1, g2, alternative: alt, alpha, assume_equal_var: opt1 }; break;
       case "paired_t": req = { kind: "PairedT", col1: colA, col2: colB, alternative: alt, alpha }; break;
-      case "one_way_anova": req = { kind: "OneWayAnova", val_col: colA, grp_col: grpCol, alpha, show_tukey: opt1, show_bonferroni: opt2, show_games_howell: opt3 }; break;
+      case "one_way_anova": req = { kind: "OneWayAnova", val_col: colA, grp_col: grpCol, alpha, show_tukey: opt1, show_bonferroni: opt2, show_games_howell: opt3, show_holm: opt4, show_fdr: opt5 }; break;
       case "two_way_anova": req = { kind: "TwoWayAnova", val_col: colA, factor1: colB, factor2: grpCol, alpha }; break;
       case "one_proportion": req = { kind: "OneProportionCol", column: colA, success_val: succVal, p0: parseFloat(p0Str), alternative: alt, alpha }; break;
       case "two_proportions": req = { kind: "TwoProportionsCol", column: colA, success_val: succVal, grp_col: grpCol, g1, g2, alternative: alt, alpha }; break;
@@ -804,7 +848,7 @@ export async function submitDialogAction(
         req = { kind: "SummarizedTest", test_type: sumType, params: numObj, alpha };
         break;
       }
-      case "correlation": req = { kind: "Correlation", columns: selCols, method: corrMethod }; break;
+      case "correlation": req = { kind: "Correlation", columns: selCols, method: corrMethod, p_adjust: pAdjust }; break;
       case "partial_corr": {
         const cleanCtrl = selCols.filter((c) => c !== colA && c !== colB);
         req = { kind: "PartialCorr", x_col: colA, y_col: colB, control_cols: cleanCtrl, alpha };
@@ -819,7 +863,23 @@ export async function submitDialogAction(
             refs[c] = catRefLevels[c];
           }
         }
-        req = { kind: "LinearRegression", y_col: colA, x_cols: cleanX, alpha, save_cols: saveCols, reference_levels: refs };
+        req = { kind: "LinearRegression", y_col: colA, x_cols: cleanX, alpha, save_cols: saveCols, reference_levels: refs, robust_se: regRobustSe };
+        break;
+      }
+      case "hierarchical_regression": {
+        const cleanBlocks = hierBlocks.map((b) => b.filter((c) => c !== colA)).filter((b) => b.length > 0);
+        if (cleanBlocks.length < 2) {
+          notify("Hierarchical Regression requires at least 2 non-empty predictor blocks.", true);
+          return;
+        }
+        const refs: Record<string, string> = {};
+        for (const c of cleanBlocks.flat()) {
+          const m = allVars.find((v) => v.name === c);
+          if (m && (m.var_type === "Text" || m.measure === "Nominal" || m.measure === "Ordinal") && catRefLevels[c]) {
+            refs[c] = catRefLevels[c];
+          }
+        }
+        req = { kind: "HierarchicalRegression", y_col: colA, blocks: cleanBlocks, alpha, robust_se: regRobustSe, reference_levels: refs };
         break;
       }
       case "logistic": {
@@ -841,7 +901,7 @@ export async function submitDialogAction(
       case "gof_chisquare": req = { kind: "GofChiSquare", column: colA, expected_probs: expectedStr.trim() || null, alpha }; break;
       case "mann_whitney": req = { kind: "MannWhitney", val_col: colA, grp_col: grpCol, g1, g2, alpha }; break;
       case "wilcoxon": req = { kind: "Wilcoxon", col1: colA, col2: colB, alpha }; break;
-      case "kruskal_wallis": req = { kind: "KruskalWallis", val_col: colA, grp_col: grpCol, alpha, show_dunn: opt1 }; break;
+      case "kruskal_wallis": req = { kind: "KruskalWallis", val_col: colA, grp_col: grpCol, alpha, show_dunn: opt1, dunn_adjust: pAdjust === "none" ? "bonferroni" : pAdjust }; break;
       case "friedman": req = { kind: "Friedman", columns: selCols, alpha }; break;
       case "mcnemar": req = { kind: "McNemar", col1: colA, col2: colB, alpha }; break;
       case "probability": {
@@ -850,7 +910,55 @@ export async function submitDialogAction(
         req = { kind: "Probability", dist_name: distName, mode: probMode, value: parseFloat(probVal), params: dp };
         break;
       }
-      case "power": req = { kind: "PowerAnalysis", test_type: pwTest, solve_for: pwSolve, effect_size: parseFloat(pwEffect), alpha, power_target: parseFloat(pwTarget), sample_n: parseInt(pwN, 10) || 30 }; break;
+      case "power": {
+        const effVal = pwSolve === "effect" ? 0.5 : Number(pwEffect);
+        if (pwSolve !== "effect" && (!Number.isFinite(effVal) || effVal <= 0)) {
+          notify("Enter a valid positive effect size (> 0).", true);
+          return;
+        }
+        if (pwSolve !== "effect" && pwTest === "correlation" && effVal >= 1) {
+          notify("Correlation effect size |r| must be strictly less than 1.", true);
+          return;
+        }
+        if (pwSolve !== "effect" && pwTest === "two_proportions" && effVal >= Math.PI) {
+          notify("Cohen's h for two proportions must be less than π (~3.14).", true);
+          return;
+        }
+        const tgtVal = pwSolve === "power" ? 0.8 : Number(pwTarget);
+        if (pwSolve !== "power" && (!Number.isFinite(tgtVal) || tgtVal <= alpha || tgtVal >= 0.9999)) {
+          notify(`Target power must be between α (${alpha}) and 0.9999.`, true);
+          return;
+        }
+        const minN = pwTest === "correlation" ? 4 : 2;
+        const nVal = pwSolve === "n" ? 30 : Number(pwN);
+        if (pwSolve !== "n" && (!Number.isInteger(nVal) || nVal < minN || nVal > 1_000_000)) {
+          notify(`Sample size must be an integer between ${minN} and 1,000,000.`, true);
+          return;
+        }
+        const grpVal = pwTest === "one_way_anova" ? Number(pwGroups) : 3;
+        if (pwTest === "one_way_anova" && (!Number.isInteger(grpVal) || grpVal < 2 || grpVal > 1_000)) {
+          notify("Number of groups k must be an integer between 2 and 1,000.", true);
+          return;
+        }
+        const dfVal = pwTest === "chi_square" ? Number(pwDf) : 1;
+        if (pwTest === "chi_square" && (!Number.isInteger(dfVal) || dfVal < 1 || dfVal > 100_000)) {
+          notify("Degrees of freedom (df) must be an integer between 1 and 100,000.", true);
+          return;
+        }
+        req = {
+          kind: "PowerAnalysis",
+          test_type: pwTest,
+          solve_for: pwSolve,
+          effect_size: effVal,
+          alpha,
+          power_target: tgtVal,
+          sample_n: nVal,
+          tail: pwTail,
+          groups: grpVal,
+          df: dfVal,
+        };
+        break;
+      }
       case "imr_chart": req = { kind: "ImrChart", column: colA }; break;
       case "xbar_r_chart": {
         const sg = Number(spcSubgroup);
@@ -892,7 +1000,7 @@ export async function submitDialogAction(
         };
         break;
       }
-      case "repeated_anova": req = { kind: "RepeatedAnova", columns: selCols, alpha }; break;
+      case "repeated_anova": req = { kind: "RepeatedAnova", columns: selCols, alpha, p_adjust: pAdjust === "none" ? "bonferroni" : pAdjust }; break;
       case "ancova": {
         const cleanCovs = selCols.filter((c) => c !== colA && c !== grpCol);
         if (cleanCovs.length === 0) {

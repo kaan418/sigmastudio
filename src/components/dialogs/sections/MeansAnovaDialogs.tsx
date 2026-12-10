@@ -7,7 +7,7 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
     allNames, numNames, selCols, setSelCols, colA, setColA, colB, setColB, grpCol, setGrpCol,
     groups, colGroups, g1, setG1, g2, setG2, succVal, setSuccVal, alt, setAlt,
     mu0, setMu0, p0Str, setP0Str, sigma0Str, setSigma0Str,
-    opt1, setOpt1, opt2, setOpt2, opt3, setOpt3,
+    opt1, setOpt1, opt2, setOpt2, opt3, setOpt3, opt4, setOpt4, opt5, setOpt5, pAdjust, setPAdjust,
     sumType, setSumType, sumP, setSP, loadGroups, loadColGroups,
   } = s;
 
@@ -134,22 +134,36 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
         <>
           <div className="modal-hint">
             {dialog === "means" && "Summarizes Mean, SD, and Median across subgroups with ANOVA F and Eta-Squared (η²)."}
-            {dialog === "one_way_anova" && "Tests equality of 3+ group means with Levene's test, Welch ANOVA, and Tukey HSD / Bonferroni / Games-Howell Post-Hoc."}
-            {dialog === "kruskal_wallis" && "Nonparametric comparison of 3+ groups with Dunn Bonferroni Post-Hoc."}
+            {dialog === "one_way_anova" && "Tests equality of 3+ group means with Levene's test, Welch ANOVA, and Tukey HSD / Bonferroni / Holm / BH (FDR) / Games-Howell Post-Hoc."}
+            {dialog === "kruskal_wallis" && "Nonparametric comparison of 3+ groups with Dunn (Bonferroni / Holm / BH FDR) Post-Hoc."}
           </div>
           <div className="field-row">
             <div className="field"><label>Dependent (Numeric) Variable</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
             <div className="field"><label>Grouping Factor</label><select value={grpCol} onChange={(e) => setGrpCol(e.target.value)}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
           </div>
           {dialog === "one_way_anova" && (
-            <div className="check-row">
+            <div className="check-row" style={{ flexWrap: "wrap", gap: 12 }}>
               <label><input type="checkbox" checked={opt1} onChange={(e) => setOpt1(e.target.checked)} /> Tukey HSD</label>
               <label><input type="checkbox" checked={opt2} onChange={(e) => setOpt2(e.target.checked)} /> Bonferroni</label>
               <label><input type="checkbox" checked={opt3} onChange={(e) => setOpt3(e.target.checked)} /> Games-Howell</label>
+              <label><input type="checkbox" checked={opt4} onChange={(e) => setOpt4(e.target.checked)} /> Holm</label>
+              <label><input type="checkbox" checked={opt5} onChange={(e) => setOpt5(e.target.checked)} /> BH (FDR)</label>
             </div>
           )}
           {dialog === "kruskal_wallis" && (
-            <div className="check-row"><label><input type="checkbox" checked={opt1} onChange={(e) => setOpt1(e.target.checked)} /> Include Dunn Post-Hoc (Bonferroni)</label></div>
+            <div className="field-row" style={{ alignItems: "center" }}>
+              <div className="check-row"><label><input type="checkbox" checked={opt1} onChange={(e) => setOpt1(e.target.checked)} /> Include Dunn Post-Hoc</label></div>
+              {opt1 && (
+                <div className="field">
+                  <label>Dunn p-Adjustment</label>
+                  <select value={pAdjust === "none" ? "bonferroni" : pAdjust} onChange={(e) => setPAdjust(e.target.value as "bonferroni" | "holm" | "fdr")}>
+                    <option value="bonferroni">Bonferroni</option>
+                    <option value="holm">Holm (Step-Down)</option>
+                    <option value="fdr">Benjamini–Hochberg (FDR)</option>
+                  </select>
+                </div>
+              )}
+            </div>
           )}
         </>
       )}
@@ -167,8 +181,16 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
 
       {dialog === "repeated_anova" && (
         <>
-          <div className="modal-hint">One-Way Within-Subjects Repeated Measures ANOVA with Greenhouse-Geisser ε correction, Partial η², Bonferroni pairwise tests, and 95% CI Profile Plot.</div>
+          <div className="modal-hint">One-Way Within-Subjects Repeated Measures ANOVA with Greenhouse-Geisser ε correction, Partial η², pairwise tests, and 95% CI Profile Plot.</div>
           <TransferBox available={numNames} selected={selCols} onChange={setSelCols} rightTitle="Repeated Measures (≥2)" />
+          <div className="field">
+            <label>Pairwise p-Value Adjustment</label>
+            <select value={pAdjust === "none" ? "bonferroni" : pAdjust} onChange={(e) => setPAdjust(e.target.value as "bonferroni" | "holm" | "fdr")}>
+              <option value="bonferroni">Bonferroni</option>
+              <option value="holm">Holm (Step-Down)</option>
+              <option value="fdr">Benjamini–Hochberg (FDR)</option>
+            </select>
+          </div>
         </>
       )}
 

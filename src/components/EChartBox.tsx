@@ -396,12 +396,45 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
     const x = (p.x as number[]) || [];
     const y = (p.y as number[]) || [];
     const mark = p.mark as number | undefined;
+    const markY = p.mark_y as number | undefined;
+    const xName = (p.x_name as string) || "";
+    const yName = (p.y_name as string) || "";
     const pts = x.map((xv, i) => [xv, y[i]]);
+    const markData: Record<string, unknown>[] = [];
+    if (typeof mark === "number" && Number.isFinite(mark)) {
+      markData.push({
+        xAxis: mark,
+        label: { formatter: `${Number.isInteger(mark) ? mark : mark.toFixed(3)}`, color: "#dc2626" },
+        lineStyle: { color: "#dc2626", type: "dashed", width: 2 },
+      });
+    }
+    if (typeof markY === "number" && Number.isFinite(markY)) {
+      markData.push({
+        yAxis: markY,
+        label: { formatter: `1−β = ${markY.toFixed(2)}`, color: "#059669", position: "insideEndTop" },
+        lineStyle: { color: "#059669", type: "dashed", width: 1.5 },
+      });
+    }
     return {
       ...base,
       tooltip: { trigger: "axis" },
-      xAxis: { type: "value", axisLabel: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
-      yAxis: { type: "value", axisLabel: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      grid: { left: yName ? 68 : 58, right: 26, top: 48, bottom: xName ? 52 : 44 },
+      xAxis: {
+        type: "value",
+        name: xName || undefined,
+        nameLocation: "middle",
+        nameGap: 26,
+        nameTextStyle: { color: fg },
+        axisLabel: { color: fg },
+        splitLine: { lineStyle: { color: gridLine } },
+      },
+      yAxis: {
+        type: "value",
+        name: yName || undefined,
+        nameTextStyle: { color: fg },
+        axisLabel: { color: fg },
+        splitLine: { lineStyle: { color: gridLine } },
+      },
       series: [
         {
           type: "line",
@@ -411,12 +444,68 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
           lineStyle: { color: "#2563eb", width: 2.5 },
           areaStyle: { color: "rgba(37, 99, 235, 0.18)" },
           markLine:
-            mark !== undefined
+            markData.length > 0
               ? {
                   symbol: "none",
-                  label: { formatter: `${mark.toFixed(2)}`, color: "#dc2626" },
-                  lineStyle: { color: "#dc2626", type: "dashed", width: 2 },
-                  data: [{ xAxis: mark }],
+                  data: markData as never,
+                }
+              : undefined,
+        },
+      ],
+    };
+  }
+
+  if (spec.chart_type === "cooks_d") {
+    const rows = (p.rows as number[]) || [];
+    const values = (p.values as number[]) || [];
+    const threshold = typeof p.threshold === "number" ? p.threshold : 0;
+    const isGrayscale = themePalette[0] === "#1f2937";
+    const normalColor = themePalette[0] ?? "#2563eb";
+    const flagColor = isGrayscale ? "#111827" : (themePalette[3] ?? "#dc2626");
+    return {
+      ...base,
+      tooltip: {
+        trigger: "axis",
+        formatter: (params: unknown) => {
+          const arr = Array.isArray(params) ? params : [params];
+          const first = arr[0] as { name?: string; value?: number };
+          if (!first) return "";
+          const v = Number(first.value ?? 0);
+          return `Row ${escapeHtml(String(first.name ?? ""))}<br/>Cook's D: <b>${v.toFixed(4)}</b>${v > threshold ? " (Influential)" : ""}`;
+        },
+      },
+      grid: { left: 66, right: 26, top: 48, bottom: 52 },
+      xAxis: {
+        type: "category",
+        name: "Observation Row #",
+        nameLocation: "middle",
+        nameGap: 26,
+        nameTextStyle: { color: fg },
+        data: rows.map((r) => String(r)),
+        axisLabel: { color: fg },
+      },
+      yAxis: {
+        type: "value",
+        name: "Cook's Distance (D)",
+        nameTextStyle: { color: fg },
+        axisLabel: { color: fg },
+        splitLine: { lineStyle: { color: gridLine } },
+      },
+      series: [
+        {
+          type: "bar",
+          data: values.map((v) => ({
+            value: v,
+            itemStyle: { color: v > threshold ? flagColor : normalColor, borderRadius: [3, 3, 0, 0] },
+          })),
+          markLine:
+            threshold > 0
+              ? {
+                  silent: true,
+                  symbol: "none",
+                  lineStyle: { color: flagColor, type: "dashed", width: 1.8 },
+                  label: { formatter: `4/n = ${threshold.toFixed(4)}`, color: flagColor, position: "insideEndTop" },
+                  data: [{ yAxis: threshold }],
                 }
               : undefined,
         },

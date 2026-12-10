@@ -48,8 +48,10 @@ test.describe("SigmaStudio Web WASM Smoke Suite", () => {
     await expect(page.locator(".out-card").first()).toContainText("Hedges' g");
     await expect(page.locator(".out-card canvas").first()).toBeVisible();
 
-    // 5. One-Way ANOVA -> Both Levene rows + ANOVA Effect Sizes
+    // 5. One-Way ANOVA -> Both Levene rows + ANOVA Effect Sizes + Holm + BH FDR
     await page.locator(".toolbar button", { hasText: "ANOVA" }).click();
+    await page.locator(".modal-body label", { hasText: /\bHolm\b/ }).click();
+    await page.locator(".modal-body label", { hasText: /BH \(FDR\)/ }).click();
     await page.locator(".modal-foot button.primary").click();
     const anovaCard = page.locator(".out-card").first();
     await expect(anovaCard).toContainText("One-Way ANOVA");
@@ -57,18 +59,49 @@ test.describe("SigmaStudio Web WASM Smoke Suite", () => {
     await expect(anovaCard).toContainText("Based on Median (Brown–Forsythe)");
     await expect(anovaCard).toContainText("ANOVA Effect Sizes (95% CI)");
     await expect(anovaCard).toContainText("Omega-squared");
+    await expect(anovaCard).toContainText("Holm–Bonferroni Post-Hoc");
+    await expect(anovaCard).toContainText("Benjamini–Hochberg (FDR) Post-Hoc");
 
-    // 6. Linear Regression with categorical predictor + reference category picker
+    // 6. Linear Regression with categorical predictor + HC3 Robust SE + Q-Q + Cook's D + sample-note
     await page.locator(".toolbar button", { hasText: "Regression" }).click();
     const availList = page.locator(".transfer-col").first();
     await availList.locator(".transfer-item", { hasText: /^Region$/ }).click();
     await page.locator(".transfer-actions button").first().click();
     await expect(page.getByText("Reference Categories (Dummy Coding)")).toBeVisible();
+    await page.locator(".modal-body label", { hasText: /HC3 Robust Standard Errors/ }).click();
     await page.locator(".modal-foot button.primary").click();
-    const regCard = page.locator(".out-card").first();
+    const regCard = page.locator(".out-card").filter({ hasText: "Linear Regression" }).first();
     await expect(regCard).toContainText("Linear Regression");
     await expect(regCard).toContainText("Region [");
+    await expect(regCard).toContainText("HC3 Heteroskedasticity-Consistent SE");
+    await expect(regCard).toContainText("Top Influential Observations");
+    await expect(regCard.locator(".sample-note")).toContainText("Sample: N =");
     await expect(regCard.locator("canvas").first()).toBeVisible();
+
+    // 6b. Hierarchical Regression (2 Blocks) -> Delta R2 & Delta F
+    await page.locator("button.menu-trigger", { hasText: "Analyze" }).click();
+    await page.locator(".menu-item.open .drop-btn", { hasText: /Hierarchical Regression/ }).click();
+    await page.locator(".modal-foot button.primary").click();
+    const hierCard = page.locator(".out-card").first();
+    await expect(hierCard).toContainText("Hierarchical Regression (2 Blocks)");
+    await expect(hierCard).toContainText("Model Summary & Block Change");
+
+    // 6c. Power Analysis Wizard (One-Way ANOVA k=3 + Power Curve)
+    await page.locator("button.menu-trigger", { hasText: "Analyze" }).click();
+    await page.locator(".menu-item.open .drop-btn", { hasText: /Power & Sample Size/ }).click();
+    await page.locator(".modal-body select").first().selectOption("one_way_anova");
+    await page.locator(".modal-foot button.primary").click();
+    const pwCard = page.locator(".out-card").first();
+    await expect(pwCard).toContainText("Exact Power & Sample Size Analysis");
+    await expect(pwCard).toContainText("One-Way ANOVA");
+    await expect(pwCard.locator("canvas").first()).toBeVisible();
+
+    // 6d. Reliability -> Cronbach's alpha + McDonald's omega
+    await page.locator("button.menu-trigger", { hasText: "Analyze" }).click();
+    await page.locator(".menu-item.open .drop-btn", { hasText: /Reliability \(Cronbach/ }).click();
+    await page.locator(".modal-foot button.primary").click();
+    const relCard = page.locator(".out-card").first();
+    await expect(relCard).toContainText("McDonald's Omega (ω)");
 
     // 7. Plot Studio modal -> switch to APA Grayscale and apply
     await regCard.locator("button", { hasText: "Plot Studio" }).first().click();

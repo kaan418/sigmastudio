@@ -100,6 +100,7 @@ export interface AnalysisResult {
   spss_syntax: string;
   save_columns?: [string, (number | null)[]][] | null;
   guards?: AssumptionGuard[];
+  sample_note?: string | null;
 }
 
 export interface OutputItem {
@@ -220,6 +221,7 @@ export type DialogKind =
   | "correlation"
   | "partial_corr"
   | "regression"
+  | "hierarchical_regression"
   | "logistic"
   | "reliability"
   | "factor_pca"

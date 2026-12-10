@@ -148,6 +148,20 @@ export function OutputViewerPane({
                 <strong>Interpretation:</strong> {item.result.decision}
               </div>
 
+              {item.result.sample_note && (
+                <div
+                  className={`sample-note ${
+                    (item.result.sample_note.includes("excluded") ||
+                      item.result.sample_note.includes("contain missing values")) &&
+                    /\([1-9]\d*\s/.test(item.result.sample_note)
+                      ? "has-missing"
+                      : ""
+                  }`}
+                >
+                  {item.result.sample_note}
+                </div>
+              )}
+
               <AssumptionGuardBanner
                 guards={item.result.guards}
                 onRunRequest={onRunGuardRequest}
