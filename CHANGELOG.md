@@ -3,6 +3,27 @@
 All notable changes to **SigmaStudio** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] - 2026-12-10
+
+Exact Power & Sample Size Wizard, Hierarchical Linear Regression & OLS Diagnostics (Cook's Distance, Leverage, Residuals Q-Q, HC3 Robust SE), McDonald's Omega ($\omega$ & $\omega_{\text{std}}$), Holm–Bonferroni & Benjamini–Hochberg (FDR) multiple-testing corrections, automatic Missing-Value Sample Transparency, CI security auditing, and community governance files.
+
+### Added
+- **Exact Power & Sample Size Wizard (`stats/quality_ts.rs`, `MultivariateQualityDialogs.tsx`, `EChartBox.tsx`):** Replaced approximate power formulas with exact noncentral $t$, noncentral $F$, noncentral $\chi^2$, and Fisher $z$ distributions across 6 test families (`two_sample_t`, `one_sample_t`, `paired_t`, `one_way_anova`, `correlation`, `chi_square`), supporting solving for **Sample Size ($N$)**, **Statistical Power ($1-\beta$)**, or **Minimum Detectable Effect Size**, complete with interactive **Power Curve** (`dist_curve`), input bounds validation, and R `pwr` / SPSS `POWER` syntax output.
+- **Hierarchical Linear Regression & OLS Diagnostics (`stats/relationships.rs`, `MultivariateQualityDialogs.tsx`, `EChartBox.tsx`):** Added sequential block-by-block OLS regression (`Hierarchical Regression`) reporting $\Delta R^2$, $\Delta F$, $p(\Delta F)$, common listwise $N$, and per-block coefficients; added **Residuals Q-Q Plot**, **Leverage ($h_{ii}$)**, **Cook's Distance ($D_i$)** bar chart with $4/n$ threshold & Top Influential Cases table, and **HC3 Heteroskedasticity-Consistent Robust Standard Errors** computed in centered/scaled coordinates with leverage-1 (`1 - h_i <= 1e-10`) `AssumptionGuard` protection.
+- **McDonald's Omega (`stats/advanced/multivariate.rs`):** Added single-factor **McDonald's $\omega$** (unstandardized) and **$\omega_{\text{std}}$** (standardized) alongside Cronbach's $\alpha$ in Reliability Analysis, with orthogonal-scale (`ω = 0.0`), constant-item (`"— (N/A: constant item)"`), 2-item (`"— (needs ≥3)"`), Heywood boundary, and mixed-sign `AssumptionGuard` handling.
+- **Holm–Bonferroni & Benjamini–Hochberg (FDR) Corrections (`stats/mod.rs`, `compare_means.rs`, `advanced/anova.rs`, `relationships.rs`, `nonparam_prob.rs`):** Added `adjust_p_values` (with `NaN`-safe filtering/preservation) across One-Way ANOVA post-hoc, Repeated Measures ANOVA pairwise comparisons, Kruskal–Wallis Dunn post-hoc, and Correlation Matrices.
+- **Missing-Value Sample Transparency (`pipeline.rs`, `OutputViewerPane.tsx`):** Added automatic `sample_note` (`Sample: N = ...`) across analyses, handling Split File subgroup aggregation, Descriptives/Frequencies min–max $N$, One-Way ANOVA / Kruskal–Wallis singleton-group exclusion, raw group matching in Two Variances / Two Proportions, zero-denominator exclusion in Ratio Statistics, and numeric-vs-categorical checks in Logistic Regression.
+- **Security & Governance (`SECURITY.md`, `CODE_OF_CONDUCT.md`, `.github/workflows/ci.yml`):** Added `SECURITY.md`, `CODE_OF_CONDUCT.md`, and a `security-audit` CI job running `cargo audit` and `npm audit --package-lock-only --audit-level=moderate`.
+- **R Cross-Validation & Regression Suite (`crates/sigma-core/tests/v034_stats.rs`):** Added 11 regression tests verified against R (`pwr`, `sandwich::vcovHC(type="HC3")`, `psych::omega`, `p.adjust`) (**124/124** workspace tests passing).
+
+### Changed
+- **Release Asset Cleanup (`.github/workflows/release.yml`):** Replaced per-name macOS duplicate asset loops with a single paginated query, numeric ID validation, and non-fatal delete warning.
+- **Chart Palette & Accessibility (`EChartBox.tsx`, `MeansAnovaDialogs.tsx`, `MultivariateQualityDialogs.tsx`):** Made Cook's Distance bars/threshold respect active `themePalette` and APA Grayscale mode, guarded `dist_curve` reference lines with `Number.isFinite`, added `aria-pressed` to Hierarchical block buttons, and updated ANOVA/Kruskal-Wallis hints to list Holm & BH (FDR).
+
+### Fixed
+- **Reference Categories Modal Scroll & Clipping (`src/styles.css`, `MultivariateQualityDialogs.tsx`):** Prevented Flexbox `.modal-body` from crushing `.opt-panel` containers (`flex-shrink: 0` + `min-height: 0`) and added `.ref-cat-body` (`max-height: 180px; overflow-y: auto`) so mouse-wheel scrolling works cleanly in Linear, Hierarchical, and Logistic Regression dialogs.
+- **Version Consistency (`src/components/RecipeModal.tsx`, `package-lock.json`):** Updated remaining `0.3.3` version strings to `0.3.4`.
+
 ## [0.3.3] - 2026-12-10
 
 Statistical depth (exact effect size CIs, SPSS-parity One-Way ANOVA Levene table, native categorical predictor dummy coding), Excel/SPSS multi-cell Data Grid UX & blank desktop startup with unsaved close guard, WASM bundle optimization, ECharts 6.1, Playwright E2E CI, and UI modularization/accessibility.
