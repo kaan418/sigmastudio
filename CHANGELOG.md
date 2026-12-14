@@ -3,6 +3,22 @@
 All notable changes to **SigmaStudio** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] - 2026-12-14
+
+SPSS Data/Variable View parity (active/passive 40-block buffer + right-click context menus), SPSS-standard `Based on Mean` Levene default, `One-Way ANOVA: Options` (including Brown–Forsythe $F^*$ & Means Plot), 5 new One-Way ANOVA Post-Hoc tests (LSD, Scheffé, Tamhane's T2, Dunnett, Duncan), 2×2 Fisher's Exact Test with Assumption Guard fallback, and Filter/Split modal clear UX.
+
+### Added
+- **SPSS-Style Data View & Variable View (`dataset.rs`, `DataGridPane.tsx`, `VariableViewPane.tsx`, `App.tsx`):** Blank datasets now open cleanly (`0×0` active) with a 40-row/column dimmed passive buffer that auto-activates only when non-empty values are entered, grows in 40-block increments on `Enter`/navigation, excludes passive space from analyses/exports, and supports right-click context menus (`Cut`, `Copy`, `Paste`, `Clear`, `Insert Cases` / `Insert Variable`) plus `Ctrl+X`.
+- **One-Way ANOVA: Options & 5 New Post-Hoc Tests (`compare_means.rs`, `pipeline.rs`, `MeansAnovaDialogs.tsx`):** Added `OneWayAnovaOptions` (Levene method selector `Based on Mean` / `Based on Median` / `Both`, Descriptives, Homogeneity of variance, Welch, Brown–Forsythe robust $F^*$, Means Plot, and Missing Values mode) and 5 new Post-Hocs (**Fisher's LSD**, **Scheffé**, **Tamhane's T2**, **Dunnett** with Control Category & 2-sided / `<` / `>` directions via 2D Gauss–Legendre integration, and **Duncan** Homogeneous Subsets).
+- **2×2 Fisher's Exact Test & Guard Fallback (`relationships.rs`, `guards.rs`, `MenuBar.tsx`):** Added exact hypergeometric 2×2 Fisher's Exact Test (two-sided, left-tailed, right-tailed *p*, Odds Ratio, 95% Woolf CI) and wired the sparse 2×2 Chi-Square Assumption Guard card to launch it in one click.
+- **Filter & Split Clear UX (`AnalysisDialogModal.tsx`, `dialogState.ts`):** Added one-click **Clear Filter** and **Turn Off Split** buttons directly inside `.modal-foot` when active.
+- **Dev Build Cache Lightening (`Cargo.toml`):** Added `[profile.dev]` (`debug = "line-tables-only"`, `[profile.dev.package."*"]` `debug = false`, `opt-level = 1`) to reduce `%LOCALAPPDATA%\sigmastudio-target` disk growth.
+
+### Changed
+- **SPSS Levene Default (`compare_means.rs`):** Switched Independent Samples t-Test and One-Way ANOVA default Levene variance check to `Based on Mean` (Classic SPSS).
+- **Dependency Security Fix (`a2307b8`):** Ships updated `zip` (9.9.0), `rust_xlsxwriter` (0.105.0), and `serde_json` (1.0.157) in `v0.3.5` release binaries.
+- **README Cleanup (`README.md`):** Removed the `"Production Unwrap 0"` badge.
+
 ## [0.3.4] - 2026-12-10
 
 Exact Power & Sample Size Wizard, Hierarchical Linear Regression & OLS Diagnostics (Cook's Distance, Leverage, Residuals Q-Q, HC3 Robust SE), McDonald's Omega ($\omega$ & $\omega_{\text{std}}$), Holm–Bonferroni & Benjamini–Hochberg (FDR) multiple-testing corrections, automatic Missing-Value Sample Transparency, CI security auditing, and community governance files.

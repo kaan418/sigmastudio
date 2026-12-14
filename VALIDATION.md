@@ -1,12 +1,12 @@
 # Mathematical Validation Report
 
-SigmaStudio's statistical core (`sigma-core`) is verified continuously by **118 automated Rust integration tests** (plus **6 WASM host integration tests** in `sigma-wasm` = **124 workspace tests**) spanning five independent verification pillars:
+SigmaStudio's statistical core (`sigma-core`) is verified continuously by **124 automated Rust integration tests** (plus **6 WASM host integration tests** in `sigma-wasm` = **130 workspace tests**) spanning five independent verification pillars:
 
 1. **NIST StRD (15-Digit Certified Reference Benchmarks)** — `crates/sigma-core/tests/nist.rs`
 2. **SciPy & Statsmodels Cross-Validation (36 Frozen Fixtures)** — `crates/sigma-core/tests/golden.rs`
 3. **Edge-Case, Zero-Panic & ReadStat (`.sav`) Interoperability Suite** — `crates/sigma-core/tests/edge_cases.rs` & `tests/golden.rs`
 4. **v0.2.0 Quality, ANCOVA, Repeated-Measures, Survival, Merge/Join, Rich Report & Exact Permutation Suite** — `crates/sigma-core/tests/v02_features.rs` (18 tests covering AIAG Process Capability, ASTM E2587 Xbar-R, p-Chart & u-Chart, AIAG Crossed Gage R&R ANOVA, One-Way ANCOVA Type III + EMM, SciPy Repeated Measures ANOVA + Greenhouse-Geisser $\varepsilon$, exact Mantel-Cox Kaplan-Meier Log-Rank, Likert Reverse Coding, Merge/Join + Append, DOCX/HTML embedded PNG charts, small-sample exact permutation $p$-values, and independent audit regressions)
-5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth** — `crates/sigma-core/tests/v03_*.rs` (40 tests) + `crates/sigma-core/tests/v031_polish.rs` (3 tests) + `crates/sigma-core/tests/v033_stats.rs` (5 tests) + `crates/sigma-core/tests/v034_stats.rs` (11 tests) + `crates/sigma-wasm` (6 tests)
+5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth** — `crates/sigma-core/tests/v03_*.rs` (40 tests) + `crates/sigma-core/tests/v031_polish.rs` (3 tests) + `crates/sigma-core/tests/v033_stats.rs` (5 tests) + `crates/sigma-core/tests/v034_stats.rs` (11 tests) + `crates/sigma-core/tests/v035_stats.rs` (6 tests) + `crates/sigma-wasm` (6 tests)
 
 All tests execute locally in **< 0.15 seconds** via `cargo test -p sigma-core` with zero network access and zero external runtimes.
 
@@ -49,7 +49,7 @@ Verbatim public-domain `.dat` files from the **NIST/ITL Statistical Reference Da
 Every statistical procedure in SigmaStudio is cross-checked against frozen reference outputs generated with **Python `scipy.stats` and `statsmodels`**:
 
 - **Descriptive & Exploration:** Descriptives (including custom metric selection & grouped output), Frequencies (counts, valid %, cumulative %, optional stats), Normality (Shapiro–Wilk, Anderson–Darling, K–S), Minitab Graphical Summary, Ratio Statistics (PRD/COD), Means & Eta ($\eta^2$).
-- **Parametric Hypothesis Tests:** One-Sample $t$, Independent Samples $t$ (Brown–Forsythe Levene + Student + Welch), Paired-Samples $t$, One-Way ANOVA (Levene + Welch + Tukey HSD + Bonferroni + Games–Howell), Two-Way ANOVA (Type II SS), 1/2-Proportions, 1/2-Variances, and 6 Minitab Summarized Hypothesis Tests.
+- **Parametric Hypothesis Tests:** One-Sample $t$, Independent Samples $t$ (SPSS Based-on-Mean Levene + Student + Welch), Paired-Samples $t$, One-Way ANOVA (Levene + Welch + Brown–Forsythe $F^*$ + 10 Post-Hoc tests), Two-Way ANOVA (Type II SS), 1/2-Proportions, 1/2-Variances, and 6 Minitab Summarized Hypothesis Tests.
 - **Relationships & Multivariate:** Pearson / Spearman / Kendall Correlation Matrix, Partial Correlation, Multiple Linear Regression (OLS + VIF + Durbin–Watson + `PRE_`/`RES_`), Binary Logistic Regression (IRLS + Odds Ratios), Crosstabs Chi-Square & Cramér's $V$, Goodness-of-Fit, Cronbach's $\alpha$, Factor Analysis / PCA (KMO, Bartlett, Varimax), K-Means + Silhouette.
 - **Nonparametric, Quality & Time Series:** Mann–Whitney $U$, Wilcoxon Signed-Rank, Kruskal–Wallis $H$ (+ Dunn), Friedman (+ Kendall's $W$), McNemar, Probability Calculator (6 distributions), Power & Sample Size, I-MR Control Chart ($d_2=1.128, D_4=3.267$), Time Series Trend/MA/ACF/Forecast.
 
@@ -71,7 +71,7 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
 
 ---
 
-## 4. v0.3.x Suite (Wrangling, Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth — 59 `sigma-core` + 6 `sigma-wasm` Tests)
+## 4. v0.3.x Suite (Wrangling, Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth — 65 `sigma-core` + 6 `sigma-wasm` Tests)
 
 - **Data Wrangling (`tests/v03_wrangling.rs` — 8 Tests):** Missing-value pattern matrices, IQR/Z-Score/MAD outlier flagging, winsorizing, missing-setting, filtering, text cleaning, delimiter splitting with collision safety, and key-based deduplication.
 - **Deterministic Assumption Guard (`tests/v03_guards.rs` — 8 Tests):** Automated triggers for non-normal One-Sample/$t$/Paired-$t$/ANOVA/RM-ANOVA/Pearson Correlation, regression VIF & residual normality, chi-square expected counts, and ANCOVA slope homogeneity.
@@ -83,6 +83,7 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
 - **v0.3.1 Academic & Guard Polish (`tests/v031_polish.rs` — 3 Tests):** APA 7 $p$-value formatting (`p < .001`, no leading zero), Welch's $t$-test default with Student opt-in & legacy JSON compatibility, and Nominal/Ordinal predictor coding checks in linear/logistic regression.
 - **v0.3.3 Effect Size CIs, Levene Mean/Median, Dummy Coding & Grid Primitives (`tests/v033_stats.rs` — 5 Tests):** Cross-validated against R 4.6.1 for Cohen's $d$/Hedges' $g$ 95% CIs, Pearson $r$ Fisher-$z$ 95% CI, ANOVA $\eta^2$/$\omega^2$ 95% CIs + both Levene rows, categorical dummy coding with custom reference levels in Linear & Logistic regression, and range copy/clear/sparse-paste/edge-jump grid primitives.
 - **v0.3.4 Exact Power, Hierarchical Regression & Diagnostics, McDonald's $\omega$, Holm/FDR & Sample Transparency (`tests/v034_stats.rs` — 11 Tests):** Cross-validated against R (`pwr`, `sandwich::vcovHC(type="HC3")`, `psych::omega`, `p.adjust`) for exact power & sensitivity, Cook's Distance / Leverage / stiff-$X$ HC3 SE / leverage-1 guards, constant-$Y$ & perfect-fit regression, orthogonal/constant-item $\omega$, Holm/BH adjustments, and singleton-group ANOVA sample transparency.
+- **v0.3.5 SPSS Parity, Active/Passive Grid, 5 Post-Hocs & Fisher's Exact (`tests/v035_stats.rs` — 6 Tests):** Verified active/passive `0×0` grid auto-activation & OOM bounds, `update_or_create_variable` auto-naming collision safety, SPSS `Based on Mean` Levene + Brown–Forsythe $F^*$, LSD/Scheffé/Tamhane's T2/Dunnett/Duncan step-down subsets, Games-Howell constant-group guards, and R-matched 2×2 Fisher's Exact Test with Assumption Guard fallback.
 
 ---
 
@@ -92,4 +93,4 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
 cargo test --workspace --locked
 ```
 
-Expected result: **124 passed; 0 failed** (`118` in `sigma-core`: `tests/nist.rs` 7, `tests/golden.rs` 22, `tests/edge_cases.rs` 12, `tests/v02_features.rs` 18, `tests/v03_wrangling.rs` 8, `tests/v03_guards.rs` 8, `tests/v03_plot_studio.rs` 2, `tests/v03_recipe.rs` 7, `tests/v03_advanced_models.rs` 7, `tests/v03_stage8b.rs` 8, `tests/v031_polish.rs` 3, `tests/v033_stats.rs` 5, `tests/v034_stats.rs` 11; plus `6` host tests in `sigma-wasm`). Plus Playwright Web WASM E2E smoke tests (`npm run test:e2e`).
+Expected result: **130 passed; 0 failed** (`124` in `sigma-core`: `tests/nist.rs` 7, `tests/golden.rs` 22, `tests/edge_cases.rs` 12, `tests/v02_features.rs` 18, `tests/v03_wrangling.rs` 8, `tests/v03_guards.rs` 8, `tests/v03_plot_studio.rs` 2, `tests/v03_recipe.rs` 7, `tests/v03_advanced_models.rs` 7, `tests/v03_stage8b.rs` 8, `tests/v031_polish.rs` 3, `tests/v033_stats.rs` 5, `tests/v034_stats.rs` 11, `tests/v035_stats.rs` 6; plus `6` host tests in `sigma-wasm`). Plus Playwright Web WASM E2E smoke tests (`npm run test:e2e`).
