@@ -38,6 +38,26 @@ export function AnalysisDialogModal(props: DialogProps) {
         </div>
 
         <div className="modal-foot">
+          {dialog === "d_select_cases" && props.meta?.active_filter_label && (
+            <button
+              type="button"
+              className="tb-btn"
+              style={{ marginRight: "auto" }}
+              onClick={s.clearActiveSelectCases}
+            >
+              Clear Filter
+            </button>
+          )}
+          {dialog === "d_split_file" && props.meta?.split_col && (
+            <button
+              type="button"
+              className="tb-btn"
+              style={{ marginRight: "auto" }}
+              onClick={s.clearActiveSplitFile}
+            >
+              Turn Off Split
+            </button>
+          )}
           <button className="tb-btn" onClick={onClose}>Cancel</button>
           <button
             className="tb-btn primary"

@@ -355,9 +355,12 @@ impl WasmWorkspace {
 
     pub fn inner_set_cell(&mut self, row: usize, col: usize, value: &str) -> Result<String, String> {
         let mut ds = self.dataset.clone();
-        ds.set_cell(row, col, value)?;
-        let old = std::mem::replace(&mut self.dataset, ds);
-        self.push_undo(old);
+        let prev_dims = (ds.n_rows, ds.variables.len());
+        let edit = ds.set_cell(row, col, value)?;
+        if edit.old_value != edit.new_value || (ds.n_rows, ds.variables.len()) != prev_dims {
+            let old = std::mem::replace(&mut self.dataset, ds);
+            self.push_undo(old);
+        }
         to_json(&self.meta_dto())
     }
 
@@ -429,6 +432,31 @@ impl WasmWorkspace {
         to_json(&self.meta_dto())
     }
 
+    pub fn inner_insert_row(&mut self, row: usize) -> Result<String, String> {
+        let mut ds = self.dataset.clone();
+        let prev_rows = ds.n_rows;
+        ds.insert_row_at(row)?;
+        if ds.n_rows != prev_rows {
+            let old = std::mem::replace(&mut self.dataset, ds);
+            self.push_undo(old);
+        }
+        to_json(&self.meta_dto())
+    }
+
+    pub fn inner_insert_column(
+        &mut self,
+        col: usize,
+        name: Option<String>,
+        is_text: bool,
+    ) -> Result<String, String> {
+        let mut ds = self.dataset.clone();
+        let vt = if is_text { VarType::Text } else { VarType::Numeric };
+        ds.insert_column_at(col, name, vt)?;
+        let old = std::mem::replace(&mut self.dataset, ds);
+        self.push_undo(old);
+        to_json(&self.meta_dto())
+    }
+
     pub fn inner_delete_column(&mut self, col: usize) -> Result<String, String> {
         let prev_views = self.capture_views();
         let mut ds = self.dataset.clone();
@@ -444,14 +472,12 @@ impl WasmWorkspace {
             serde_json::from_str(meta_json).map_err(|e| format!("Invalid variable metadata: {e}"))?;
         let prev_views = self.capture_views();
         let mut ds = self.dataset.clone();
-        let old_name = ds
-            .variables
-            .get(col)
-            .map(|v| v.name.clone())
-            .ok_or_else(|| "Column index out of bounds".to_string())?;
-        ds.update_variable(col, meta)?;
+        let old_name = ds.variables.get(col).map(|v| v.name.clone());
+        ds.update_or_create_variable(col, meta)?;
         let new_name = ds.variables[col].name.clone();
-        self.on_column_renamed(&old_name, &new_name);
+        if let Some(prev) = old_name {
+            self.on_column_renamed(&prev, &new_name);
+        }
         let old = std::mem::replace(&mut self.dataset, ds);
         self.push_undo_with_views(old, prev_views);
         to_json(&self.meta_dto())
@@ -498,7 +524,7 @@ impl WasmWorkspace {
     pub fn inner_new_blank_dataset(&mut self) -> Result<String, String> {
         let prev_views = self.capture_views();
         self.clear_views();
-        let old = std::mem::replace(&mut self.dataset, Dataset::new_blank(50, 8));
+        let old = std::mem::replace(&mut self.dataset, Dataset::new_empty());
         self.push_undo_with_views(old, prev_views);
         to_json(&self.meta_dto())
     }
@@ -991,7 +1017,7 @@ impl WasmWorkspace {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
         let initial = load_golden_grid_json(EMBEDDED_SAMPLE_JSON)
-            .unwrap_or_else(|_| Dataset::new_blank(50, 8));
+            .unwrap_or_else(|_| Dataset::new_empty());
         Self {
             dataset: initial,
             undo_stack: Vec::new(),
@@ -1090,6 +1116,19 @@ impl WasmWorkspace {
 
     pub fn add_column(&mut self, name: &str, is_text: bool) -> Result<String, JsValue> {
         self.inner_add_column(name, is_text).map_err(to_js_err)
+    }
+
+    pub fn insert_row(&mut self, row: usize) -> Result<String, JsValue> {
+        self.inner_insert_row(row).map_err(to_js_err)
+    }
+
+    pub fn insert_column(
+        &mut self,
+        col: usize,
+        name: Option<String>,
+        is_text: bool,
+    ) -> Result<String, JsValue> {
+        self.inner_insert_column(col, name, is_text).map_err(to_js_err)
     }
 
     pub fn delete_column(&mut self, col: usize) -> Result<String, JsValue> {

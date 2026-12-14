@@ -48,19 +48,28 @@ test.describe("SigmaStudio Web WASM Smoke Suite", () => {
     await expect(page.locator(".out-card").first()).toContainText("Hedges' g");
     await expect(page.locator(".out-card canvas").first()).toBeVisible();
 
-    // 5. One-Way ANOVA -> Both Levene rows + ANOVA Effect Sizes + Holm + BH FDR
+    // 5. One-Way ANOVA -> SPSS Options (Levene Both, Brown-Forsythe) + Holm, BH FDR, LSD, Duncan, Dunnett
     await page.locator(".toolbar button", { hasText: "ANOVA" }).click();
     await page.locator(".modal-body label", { hasText: /\bHolm\b/ }).click();
     await page.locator(".modal-body label", { hasText: /BH \(FDR\)/ }).click();
+    await page.locator(".modal-body label", { hasText: /\bLSD\b/ }).click();
+    await page.locator(".modal-body label", { hasText: /\bDuncan\b/ }).click();
+    await page.locator(".modal-body label", { hasText: /\bDunnett\b/ }).click();
+    await page.locator(".modal-body label", { hasText: /Brown–Forsythe/ }).click();
+    await page.locator(".modal-body select").nth(4).selectOption("both");
     await page.locator(".modal-foot button.primary").click();
     const anovaCard = page.locator(".out-card").first();
     await expect(anovaCard).toContainText("One-Way ANOVA");
-    await expect(anovaCard).toContainText("Based on Mean (Classic SPSS)");
+    await expect(anovaCard).toContainText("Based on Mean");
     await expect(anovaCard).toContainText("Based on Median (Brown–Forsythe)");
+    await expect(anovaCard).toContainText("Brown–Forsythe ANOVA");
     await expect(anovaCard).toContainText("ANOVA Effect Sizes (95% CI)");
     await expect(anovaCard).toContainText("Omega-squared");
     await expect(anovaCard).toContainText("Holm–Bonferroni Post-Hoc");
     await expect(anovaCard).toContainText("Benjamini–Hochberg (FDR) Post-Hoc");
+    await expect(anovaCard).toContainText("Fisher's LSD Post-Hoc");
+    await expect(anovaCard).toContainText("Duncan Homogeneous Subsets");
+    await expect(anovaCard).toContainText("Dunnett t Post-Hoc");
 
     // 6. Linear Regression with categorical predictor + HC3 Robust SE + Q-Q + Cook's D + sample-note
     await page.locator(".toolbar button", { hasText: "Regression" }).click();
@@ -122,11 +131,32 @@ test.describe("SigmaStudio Web WASM Smoke Suite", () => {
     await page.locator(".recipe-tab", { hasText: "Apply Recipe" }).click();
     await page.keyboard.press("Escape");
 
-    // 9. Export Markdown download + zero uncaught page errors
+    // 9. Export Markdown download
     const dlPromise = page.waitForEvent("download");
     await page.locator(".out-card").first().locator("button", { hasText: ".md" }).click();
     const dl = await dlPromise;
     expect(dl.suggestedFilename()).toMatch(/\.md$/);
+
+    // 10. v0.3.5: Fisher's Exact Test (2x2) + Filter/Split modal-foot clear + Data View right-click menu
+    await page.locator("button.menu-trigger", { hasText: "Analyze" }).click();
+    await page.locator(".menu-item.open .drop-btn", { hasText: /Fisher's Exact Test/ }).click();
+    await page.locator(".modal-body select").nth(1).selectOption("Policy_Type");
+    await page.locator(".modal-foot button.primary").click();
+    await expect(page.locator(".out-card").first()).toContainText("Fisher's Exact Test (2×2)");
+
+    await page.getByRole("button", { name: "Split", exact: true }).click();
+    await page.locator(".modal-body select").first().selectOption("Gender");
+    await page.locator(".modal-foot button.primary").click();
+    await page.locator("button.menu-trigger", { hasText: "Data" }).click();
+    await page.locator(".menu-item.open .drop-btn", { hasText: /Split File/ }).click();
+    await expect(page.locator(".modal-foot button", { hasText: "Turn Off Split" })).toBeVisible();
+    await page.locator(".modal-foot button", { hasText: "Turn Off Split" }).click();
+
+    await page.locator("button[aria-label='Data View']").click();
+    await page.locator(".grid-row").first().locator(".grid-cell").first().click({ button: "right" });
+    await expect(page.locator(".context-menu")).toBeVisible();
+    await expect(page.locator(".context-menu-item", { hasText: "Insert Cases" })).toBeVisible();
+    await page.keyboard.press("Escape");
 
     expect(pageErrors).toEqual([]);
   });

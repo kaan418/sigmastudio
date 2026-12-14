@@ -119,9 +119,28 @@ fn anova_reports_both_levene_rows_and_effect_size_cis() {
         .iter()
         .find(|t| t.caption.contains("Test of Homogeneity of Variances (Levene)"))
         .expect("Levene table");
-    assert_eq!(lev_tbl.rows.len(), 2);
+    // v0.3.5: Default SPSS Levene reports Based on Mean; "both" option includes Median as well.
+    assert_eq!(lev_tbl.rows.len(), 1);
     assert!(lev_tbl.rows[0][0].as_str().unwrap().contains("Based on Mean"));
-    assert!(lev_tbl.rows[1][0].as_str().unwrap().contains("Based on Median"));
+
+    let both_res = sigma_core::stats::one_way_anova_configured(
+        &ds,
+        "Val",
+        "Grp",
+        0.05,
+        &sigma_core::stats::OneWayAnovaOptions {
+            levene_method: "both".into(),
+            ..Default::default()
+        },
+    )
+    .expect("anova both");
+    let both_lev = both_res
+        .tables
+        .iter()
+        .find(|t| t.caption.contains("Test of Homogeneity of Variances (Levene)"))
+        .expect("both Levene table");
+    assert_eq!(both_lev.rows.len(), 2);
+    assert!(both_lev.rows[1][0].as_str().unwrap().contains("Based on Median"));
 
     let es_tbl = res
         .tables

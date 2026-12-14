@@ -31,6 +31,8 @@ interface RawWasmWorkspace {
   find_edge_cell(row: number, col: number, dr: number, dc: number): string;
   add_rows(count: number): string;
   add_column(name: string, isText: boolean): string;
+  insert_row(row: number): string;
+  insert_column(col: number, name: string | null, isText: boolean): string;
   delete_column(col: number): string;
   update_variable(col: number, metaJson: string): string;
   undo_action(): string;
@@ -300,6 +302,10 @@ export const wasmApi = {
     parseJson<DatasetMetaDto>((await getWorkspace()).add_rows(count)),
   addColumn: async (name: string, isText: boolean) =>
     parseJson<DatasetMetaDto>((await getWorkspace()).add_column(name, isText)),
+  insertRow: async (row: number) =>
+    parseJson<DatasetMetaDto>((await getWorkspace()).insert_row(row)),
+  insertColumn: async (col: number, name: string | null, isText: boolean) =>
+    parseJson<DatasetMetaDto>((await getWorkspace()).insert_column(col, name, isText)),
   deleteColumn: async (col: number) =>
     parseJson<DatasetMetaDto>((await getWorkspace()).delete_column(col)),
   updateVariable: async (col: number, meta: VariableMeta) =>

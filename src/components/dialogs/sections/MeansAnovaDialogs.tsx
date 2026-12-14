@@ -7,7 +7,13 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
     allNames, numNames, selCols, setSelCols, colA, setColA, colB, setColB, grpCol, setGrpCol,
     groups, colGroups, g1, setG1, g2, setG2, succVal, setSuccVal, alt, setAlt,
     mu0, setMu0, p0Str, setP0Str, sigma0Str, setSigma0Str,
-    opt1, setOpt1, opt2, setOpt2, opt3, setOpt3, opt4, setOpt4, opt5, setOpt5, pAdjust, setPAdjust,
+    opt1, setOpt1, opt2, setOpt2, opt3, setOpt3, opt4, setOpt4, opt5, setOpt5,
+    anovaLsd, setAnovaLsd, anovaScheffe, setAnovaScheffe, anovaTamhane, setAnovaTamhane,
+    anovaDunnett, setAnovaDunnett, anovaDunnettCtrl, setAnovaDunnettCtrl, anovaDunnettSide, setAnovaDunnettSide,
+    anovaDuncan, setAnovaDuncan, anovaLeveneMethod, setAnovaLeveneMethod, anovaDescriptives, setAnovaDescriptives,
+    anovaHomogeneity, setAnovaHomogeneity, anovaWelch, setAnovaWelch, anovaBrownForsythe, setAnovaBrownForsythe,
+    anovaMeansPlot, setAnovaMeansPlot, anovaMissingMode, setAnovaMissingMode,
+    pAdjust, setPAdjust,
     sumType, setSumType, sumP, setSP, loadGroups, loadColGroups,
   } = s;
 
@@ -139,16 +145,103 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
           </div>
           <div className="field-row">
             <div className="field"><label>Dependent (Numeric) Variable</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-            <div className="field"><label>Grouping Factor</label><select value={grpCol} onChange={(e) => setGrpCol(e.target.value)}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+            <div className="field">
+              <label>Grouping Factor</label>
+              <select
+                value={grpCol}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (dialog === "one_way_anova") {
+                    loadGroups(next);
+                    setAnovaDunnettCtrl("");
+                  } else {
+                    setGrpCol(next);
+                  }
+                }}
+              >
+                {allNames.map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </div>
           </div>
           {dialog === "one_way_anova" && (
-            <div className="check-row" style={{ flexWrap: "wrap", gap: 12 }}>
-              <label><input type="checkbox" checked={opt1} onChange={(e) => setOpt1(e.target.checked)} /> Tukey HSD</label>
-              <label><input type="checkbox" checked={opt2} onChange={(e) => setOpt2(e.target.checked)} /> Bonferroni</label>
-              <label><input type="checkbox" checked={opt3} onChange={(e) => setOpt3(e.target.checked)} /> Games-Howell</label>
-              <label><input type="checkbox" checked={opt4} onChange={(e) => setOpt4(e.target.checked)} /> Holm</label>
-              <label><input type="checkbox" checked={opt5} onChange={(e) => setOpt5(e.target.checked)} /> BH (FDR)</label>
-            </div>
+            <>
+              <div className="field-group-box" style={{ border: "1px solid var(--border)", borderRadius: 6, padding: "8px 10px", marginTop: 6 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6 }}>
+                  Post-Hoc — Equal Variances Assumed
+                </div>
+                <div className="check-row" style={{ flexWrap: "wrap", gap: 10 }}>
+                  <label><input type="checkbox" checked={opt1} onChange={(e) => setOpt1(e.target.checked)} /> Tukey HSD</label>
+                  <label><input type="checkbox" checked={opt2} onChange={(e) => setOpt2(e.target.checked)} /> Bonferroni</label>
+                  <label><input type="checkbox" checked={opt4} onChange={(e) => setOpt4(e.target.checked)} /> Holm</label>
+                  <label><input type="checkbox" checked={opt5} onChange={(e) => setOpt5(e.target.checked)} /> BH (FDR)</label>
+                  <label><input type="checkbox" checked={anovaLsd} onChange={(e) => setAnovaLsd(e.target.checked)} /> LSD</label>
+                  <label><input type="checkbox" checked={anovaScheffe} onChange={(e) => setAnovaScheffe(e.target.checked)} /> Scheffé</label>
+                  <label><input type="checkbox" checked={anovaDuncan} onChange={(e) => setAnovaDuncan(e.target.checked)} /> Duncan</label>
+                  <label><input type="checkbox" checked={anovaDunnett} onChange={(e) => setAnovaDunnett(e.target.checked)} /> Dunnett</label>
+                </div>
+                {anovaDunnett && (
+                  <div className="field-row" style={{ marginTop: 8 }}>
+                    <div className="field">
+                      <label>Dunnett Control Category</label>
+                      <select value={anovaDunnettCtrl} onChange={(e) => setAnovaDunnettCtrl(e.target.value)}>
+                        <option value="">Last category (SPSS Default)</option>
+                        {groups.map(([k, lbl]) => (
+                          <option key={k} value={lbl}>{lbl}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Dunnett Test</label>
+                      <select value={anovaDunnettSide} onChange={(e) => setAnovaDunnettSide(e.target.value as "two-sided" | "less" | "greater")}>
+                        <option value="two-sided">2-sided</option>
+                        <option value="less">&lt; Control</option>
+                        <option value="greater">&gt; Control</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="field-group-box" style={{ border: "1px solid var(--border)", borderRadius: 6, padding: "8px 10px", marginTop: 8 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6 }}>
+                  Post-Hoc — Equal Variances Not Assumed
+                </div>
+                <div className="check-row" style={{ flexWrap: "wrap", gap: 12 }}>
+                  <label><input type="checkbox" checked={opt3} onChange={(e) => setOpt3(e.target.checked)} /> Games-Howell</label>
+                  <label><input type="checkbox" checked={anovaTamhane} onChange={(e) => setAnovaTamhane(e.target.checked)} /> Tamhane&apos;s T2</label>
+                </div>
+              </div>
+
+              <div className="field-group-box" style={{ border: "1px solid var(--border)", borderRadius: 6, padding: "8px 10px", marginTop: 8 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6 }}>
+                  Options (SPSS Standard)
+                </div>
+                <div className="field-row">
+                  <div className="field">
+                    <label>Levene Variance Test</label>
+                    <select value={anovaLeveneMethod} onChange={(e) => setAnovaLeveneMethod(e.target.value as "mean" | "median" | "both")}>
+                      <option value="mean">Based on Mean (SPSS Default)</option>
+                      <option value="median">Based on Median (Brown–Forsythe)</option>
+                      <option value="both">Both (Mean &amp; Median)</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Missing Values <span style={{ fontSize: 10.5, fontWeight: 400, color: "var(--text-muted)" }}>(SPSS syntax parity)</span></label>
+                    <select value={anovaMissingMode} onChange={(e) => setAnovaMissingMode(e.target.value as "analysis" | "listwise")}>
+                      <option value="analysis">Exclude cases analysis by analysis</option>
+                      <option value="listwise">Exclude cases listwise</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="check-row" style={{ flexWrap: "wrap", gap: 10, marginTop: 6 }}>
+                  <label><input type="checkbox" checked={anovaDescriptives} onChange={(e) => setAnovaDescriptives(e.target.checked)} /> Descriptives</label>
+                  <label><input type="checkbox" checked={anovaHomogeneity} onChange={(e) => setAnovaHomogeneity(e.target.checked)} /> Homogeneity of variance</label>
+                  <label><input type="checkbox" checked={anovaWelch} onChange={(e) => setAnovaWelch(e.target.checked)} /> Welch</label>
+                  <label><input type="checkbox" checked={anovaBrownForsythe} onChange={(e) => setAnovaBrownForsythe(e.target.checked)} /> Brown–Forsythe</label>
+                  <label><input type="checkbox" checked={anovaMeansPlot} onChange={(e) => setAnovaMeansPlot(e.target.checked)} /> Means plot</label>
+                </div>
+              </div>
+            </>
           )}
           {dialog === "kruskal_wallis" && (
             <div className="field-row" style={{ alignItems: "center" }}>

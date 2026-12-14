@@ -55,11 +55,6 @@ export function DataTransformDialogs({ dialog, s }: { dialog: Exclude<DialogKind
           {trOp !== "not_missing" && trOp !== "is_missing" && (
             <div className="field"><label>Value (Code, Number, or Value Label)</label><input value={trVal} onChange={(e) => setTrVal(e.target.value)} /></div>
           )}
-          {meta?.active_filter_label && (
-            <button type="button" className="tb-btn" onClick={clearActiveSelectCases}>
-              Clear Active Filter ({meta.active_filter_label})
-            </button>
-          )}
         </>
       )}
 

@@ -4,6 +4,7 @@ use crate::stats::{
     sample_var, studentized_range_sf, t_ci, t_p_value, AnalysisResult, ChartSpec, StatTable,
 };
 use statrs::distribution::{Binomial, ChiSquared, ContinuousCDF, Discrete, DiscreteCDF, FisherSnedecor, Normal, StudentsT};
+use statrs::function::gamma::ln_gamma;
 use std::collections::BTreeMap;
 
 fn fmt_ci(ci: (Option<f64>, Option<f64>)) -> String {
@@ -170,10 +171,8 @@ pub fn two_sample_t_with_opts(
     let se2 = sd2 / n2.sqrt();
     let diff = m1 - m2;
 
-    let med1 = median(&s1);
-    let med2 = median(&s2);
-    let z1: Vec<f64> = s1.iter().map(|x| (x - med1).abs()).collect();
-    let z2: Vec<f64> = s2.iter().map(|x| (x - med2).abs()).collect();
+    let z1: Vec<f64> = s1.iter().map(|x| (x - m1).abs()).collect();
+    let z2: Vec<f64> = s2.iter().map(|x| (x - m2).abs()).collect();
     let zm1 = mean(&z1);
     let zm2 = mean(&z2);
     let z_all = (z1.iter().sum::<f64>() + z2.iter().sum::<f64>()) / (n1 + n2);
@@ -293,7 +292,8 @@ pub fn two_sample_t_with_opts(
             payload: serde_json::json!({ "groups": [{ "name": name1, "values": s1 }, { "name": name2, "values": s2 }] }),
         }],
         r_code: format!(
-            "sub <- subset(data, `{grp_col}` %in% c(\"{g1}\", \"{g2}\"))\nt.test(`{val_col}` ~ `{grp_col}`, data = sub, var.equal = FALSE)"
+            "sub <- subset(data, `{grp_col}` %in% c(\"{g1}\", \"{g2}\"))\nt.test(`{val_col}` ~ `{grp_col}`, data = sub, var.equal = {})",
+            if assume_equal_var { "TRUE" } else { "FALSE" }
         ),
         spss_syntax: format!("T-TEST GROUPS={grp_col}('{g1}' '{g2}')\n  /VARIABLES={val_col}."),
         save_columns: None,
@@ -502,6 +502,162 @@ fn levene_anova(groups: &[Vec<f64>], use_median: bool) -> Result<(f64, f64), Str
     Ok((lev_f, lev_p))
 }
 
+#[derive(Debug, Clone)]
+pub struct OneWayAnovaOptions {
+    pub show_tukey: bool,
+    pub show_bonferroni: bool,
+    pub show_games_howell: bool,
+    pub show_holm: bool,
+    pub show_fdr: bool,
+    pub show_lsd: bool,
+    pub show_scheffe: bool,
+    pub show_tamhane_t2: bool,
+    pub show_dunnett: bool,
+    pub dunnett_control: Option<String>,
+    pub dunnett_side: String,
+    pub show_duncan: bool,
+    pub levene_method: String,
+    pub show_descriptives: bool,
+    pub show_homogeneity: bool,
+    pub show_welch: bool,
+    pub show_brown_forsythe: bool,
+    pub show_means_plot: bool,
+    pub missing_mode: String,
+}
+
+impl Default for OneWayAnovaOptions {
+    fn default() -> Self {
+        Self {
+            show_tukey: true,
+            show_bonferroni: true,
+            show_games_howell: true,
+            show_holm: false,
+            show_fdr: false,
+            show_lsd: false,
+            show_scheffe: false,
+            show_tamhane_t2: false,
+            show_dunnett: false,
+            dunnett_control: None,
+            dunnett_side: "two-sided".into(),
+            show_duncan: false,
+            levene_method: "mean".into(),
+            show_descriptives: true,
+            show_homogeneity: true,
+            show_welch: true,
+            show_brown_forsythe: false,
+            show_means_plot: false,
+            missing_mode: "analysis".into(),
+        }
+    }
+}
+
+fn gl24_nodes_weights() -> &'static [(f64, f64)] {
+    &[
+        (-0.9951872199970213, 0.0123412297999872),
+        (-0.9747285559713095, 0.0285313886289337),
+        (-0.9382745520027328, 0.0442774388174198),
+        (-0.886_415_527_004_401, 0.0592985849154368),
+        (-0.820_001_985_973_903, 0.0733464814110803),
+        (-0.7401241915785544, 0.0861901615319533),
+        (-0.6480936519369755, 0.0976186521041139),
+        (-0.5454214713888396, 0.1074442701159656),
+        (-0.4337935076260451, 0.1155056680537256),
+        (-0.3150426796961634, 0.1216704729278034),
+        (-0.1911188674736163, 0.1258374563468283),
+        (-0.0640568928626056, 0.1279381953467522),
+        (0.0640568928626056, 0.1279381953467522),
+        (0.1911188674736163, 0.1258374563468283),
+        (0.3150426796961634, 0.1216704729278034),
+        (0.4337935076260451, 0.1155056680537256),
+        (0.5454214713888396, 0.1074442701159656),
+        (0.6480936519369755, 0.0976186521041139),
+        (0.7401241915785544, 0.0861901615319533),
+        (0.820_001_985_973_903, 0.0733464814110803),
+        (0.886_415_527_004_401, 0.0592985849154368),
+        (0.9382745520027328, 0.0442774388174198),
+        (0.9747285559713095, 0.0285313886289337),
+        (0.9951872199970213, 0.0123412297999872),
+    ]
+}
+
+fn dunnett_p_value(t_obs: f64, side: &str, lambdas: &[f64], df_w: f64) -> f64 {
+    let Ok(norm) = Normal::new(0.0, 1.0) else {
+        return 1.0;
+    };
+    let nodes = gl24_nodes_weights();
+    let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+    let z_lo = -7.5_f64;
+    let z_hi = 7.5_f64;
+    let z_mid = 0.5 * (z_lo + z_hi);
+    let z_half = 0.5 * (z_hi - z_lo);
+
+    let spread = 6.5 / (2.0 * df_w).sqrt().max(1.0);
+    let s_lo = (1.0 - spread).max(1e-4);
+    let s_hi = 1.0 + spread + 6.0 / df_w.max(1.0);
+    let s_mid = 0.5 * (s_lo + s_hi);
+    let s_half = 0.5 * (s_hi - s_lo);
+    let half_df = 0.5 * df_w;
+    let log_norm_const = half_df * (half_df.ln()) - ln_gamma(half_df);
+
+    let eval_given_s = |s: f64| -> f64 {
+        let mut z_sum = 0.0;
+        for &(uz, wz) in nodes {
+            let z = z_mid + z_half * uz;
+            let phi_z = inv_sqrt_2pi * (-0.5 * z * z).exp();
+            let mut prod = 1.0;
+            for &lam in lambdas {
+                let denom = (1.0 - lam * lam).sqrt().max(1e-12);
+                let prob_j = match side {
+                    "greater" => {
+                        let cutoff = (lam * z + t_obs * s) / denom;
+                        norm.cdf(cutoff)
+                    }
+                    "less" => {
+                        let cutoff = (lam * z + t_obs * s) / denom;
+                        1.0 - norm.cdf(cutoff)
+                    }
+                    _ => {
+                        let c_hi = (lam * z + t_obs.abs() * s) / denom;
+                        let c_lo = (lam * z - t_obs.abs() * s) / denom;
+                        (norm.cdf(c_hi) - norm.cdf(c_lo)).clamp(0.0, 1.0)
+                    }
+                };
+                prod *= prob_j;
+            }
+            z_sum += wz * phi_z * prod;
+        }
+        z_half * z_sum
+    };
+
+    let mut total = 0.0;
+    for &(us, ws) in nodes {
+        let s = s_mid + s_half * us;
+        // Density of S = sqrt(chi2_nu / nu): f_S(s) = 2 * s * (nu/2)^(nu/2) / Gamma(nu/2) * s^(nu-2) * exp(-nu * s^2 / 2)
+        let log_fs = (2.0_f64).ln() + log_norm_const + (df_w - 1.0) * s.ln() - half_df * s * s;
+        let fs = log_fs.exp();
+        if fs > 1e-15 {
+            total += ws * fs * eval_given_s(s);
+        }
+    }
+    let cdf_val = (s_half * total).clamp(0.0, 1.0);
+    (1.0 - cdf_val).clamp(0.0, 1.0)
+}
+
+fn duncan_critical_q(alpha_r: f64, r: usize, df_w: f64) -> f64 {
+    let mut lo = 0.0_f64;
+    let mut hi = 60.0_f64;
+    for _ in 0..45 {
+        let mid = 0.5 * (lo + hi);
+        let sf = studentized_range_sf(mid, r, df_w);
+        if sf > alpha_r {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
 pub fn one_way_anova(
     ds: &Dataset,
     val_col: &str,
@@ -535,6 +691,24 @@ pub fn one_way_anova_with_opts(
     show_games_howell: bool,
     show_holm: bool,
     show_fdr: bool,
+) -> Result<AnalysisResult, String> {
+    let opts = OneWayAnovaOptions {
+        show_tukey,
+        show_bonferroni,
+        show_games_howell,
+        show_holm,
+        show_fdr,
+        ..Default::default()
+    };
+    one_way_anova_configured(ds, val_col, grp_col, alpha, &opts)
+}
+
+pub fn one_way_anova_configured(
+    ds: &Dataset,
+    val_col: &str,
+    grp_col: &str,
+    alpha: f64,
+    opts: &OneWayAnovaOptions,
 ) -> Result<AnalysisResult, String> {
     let v_idx = ds.col_index(val_col).ok_or_else(|| format!("Column not found: {val_col}"))?;
     let g_idx = ds.col_index(grp_col).ok_or_else(|| format!("Column not found: {grp_col}"))?;
@@ -578,7 +752,12 @@ pub fn one_way_anova_with_opts(
     let pct = ((1.0 - alpha) * 100.0).round() as i32;
 
     let (lev_mean_f, lev_mean_p) = levene_anova(&raw_groups, false)?;
-    let (lev_f, lev_p) = levene_anova(&raw_groups, true)?;
+    let (lev_med_f, lev_med_p) = levene_anova(&raw_groups, true)?;
+    let selected_lev_p = if opts.levene_method == "median" {
+        lev_med_p
+    } else {
+        lev_mean_p
+    };
 
     // Welch ANOVA
     let ws: Vec<f64> = groups.iter().map(|(_, g)| g.len() as f64 / sample_var(g).max(1e-12)).collect();
@@ -591,33 +770,79 @@ pub fn one_way_anova_with_opts(
     let df2_w = if lam > 0.0 { (kf * kf - 1.0) / (3.0 * lam) } else { df_w };
     let p_welch = 1.0 - FisherSnedecor::new(df_b, df2_w).map_err(|e| e.to_string())?.cdf(f_welch);
 
-    let mut tables = vec![
-        StatTable {
+    // Brown-Forsythe Robust ANOVA (F*)
+    let n_tot_f = n_total as f64;
+    let bf_terms: Vec<f64> = groups
+        .iter()
+        .map(|(_, g)| (1.0 - g.len() as f64 / n_tot_f) * sample_var(g))
+        .collect();
+    let bf_denom: f64 = bf_terms.iter().sum();
+    let f_bf = if bf_denom > 0.0 { ss_b / bf_denom } else { 0.0 };
+    let bf_df2_inv: f64 = if bf_denom > 0.0 {
+        groups
+            .iter()
+            .zip(bf_terms.iter())
+            .map(|((_, g), &t)| (t / bf_denom).powi(2) / (g.len() as f64 - 1.0))
+            .sum()
+    } else {
+        0.0
+    };
+    let df2_bf = if bf_df2_inv > 0.0 { 1.0 / bf_df2_inv } else { df_w };
+    let p_bf = if f_bf.is_finite() && df2_bf > 0.0 {
+        1.0 - FisherSnedecor::new(df_b, df2_bf).map_err(|e| e.to_string())?.cdf(f_bf)
+    } else {
+        1.0
+    };
+
+    let mut tables = Vec::new();
+    if opts.show_descriptives {
+        tables.push(StatTable {
             caption: "Group Descriptives".into(),
             headers: vec!["Group", "N", "Mean", "SD", "SE Mean"].into_iter().map(String::from).collect(),
             rows: groups.iter().map(|(name, g)| {
                 let sd = sample_var(g).sqrt();
                 vec![serde_json::json!(name), serde_json::json!(g.len()), serde_json::json!(round4(mean(g))), serde_json::json!(round4(sd)), serde_json::json!(round4(sd / (g.len() as f64).sqrt()))]
             }).collect(),
-        },
-        StatTable {
-            caption: format!("ANOVA (Levene p = {lev_p:.4}, η² = {eta_sq:.4})"),
-            headers: vec!["Source", "SS", "df", "MS", "F", "p-value"].into_iter().map(String::from).collect(),
-            rows: vec![
-                vec![serde_json::json!("Between Groups"), serde_json::json!(round4(ss_b)), serde_json::json!(k - 1), serde_json::json!(round4(ms_b)), serde_json::json!(round4(f_stat)), serde_json::json!(round4(p_val))],
-                vec![serde_json::json!("Within Groups"), serde_json::json!(round4(ss_w)), serde_json::json!(n_total - k), serde_json::json!(round4(ms_w)), serde_json::json!(""), serde_json::json!("")],
-                vec![serde_json::json!("Total"), serde_json::json!(round4(ss_t)), serde_json::json!(n_total - 1), serde_json::json!(""), serde_json::json!(""), serde_json::json!("")],
-            ],
-        },
-        StatTable {
-            caption: "Robust Test of Equality of Means (Welch ANOVA)".into(),
+        });
+    }
+    tables.push(StatTable {
+        caption: format!("ANOVA (Levene p = {selected_lev_p:.4}, η² = {eta_sq:.4})"),
+        headers: vec!["Source", "SS", "df", "MS", "F", "p-value"].into_iter().map(String::from).collect(),
+        rows: vec![
+            vec![serde_json::json!("Between Groups"), serde_json::json!(round4(ss_b)), serde_json::json!(k - 1), serde_json::json!(round4(ms_b)), serde_json::json!(round4(f_stat)), serde_json::json!(round4(p_val))],
+            vec![serde_json::json!("Within Groups"), serde_json::json!(round4(ss_w)), serde_json::json!(n_total - k), serde_json::json!(round4(ms_w)), serde_json::json!(""), serde_json::json!("")],
+            vec![serde_json::json!("Total"), serde_json::json!(round4(ss_t)), serde_json::json!(n_total - 1), serde_json::json!(""), serde_json::json!(""), serde_json::json!("")],
+        ],
+    });
+    if opts.show_welch || opts.show_brown_forsythe {
+        let mut robust_rows = Vec::new();
+        if opts.show_welch {
+            robust_rows.push(vec![
+                serde_json::json!("Welch ANOVA"),
+                serde_json::json!(round4(f_welch)),
+                serde_json::json!(k - 1),
+                serde_json::json!((df2_w * 100.0).round() / 100.0),
+                serde_json::json!(round4(p_welch)),
+            ]);
+        }
+        if opts.show_brown_forsythe {
+            robust_rows.push(vec![
+                serde_json::json!("Brown–Forsythe ANOVA"),
+                serde_json::json!(round4(f_bf)),
+                serde_json::json!(k - 1),
+                serde_json::json!((df2_bf * 100.0).round() / 100.0),
+                serde_json::json!(round4(p_bf)),
+            ]);
+        }
+        tables.push(StatTable {
+            caption: "Robust Tests of Equality of Means".into(),
             headers: vec!["Test", "F", "df1", "df2", "p-value"].into_iter().map(String::from).collect(),
-            rows: vec![vec![serde_json::json!("Welch ANOVA"), serde_json::json!(round4(f_welch)), serde_json::json!(k - 1), serde_json::json!((df2_w * 100.0).round() / 100.0), serde_json::json!(round4(p_welch))]],
-        },
-    ];
+            rows: robust_rows,
+        });
+    }
 
     let m_pairs = (k * (k - 1)) as f64 / 2.0;
-    if show_tukey {
+    if opts.show_tukey {
         let mut t_rows = Vec::new();
         for i in 0..k {
             for j in (i + 1)..k {
@@ -640,7 +865,7 @@ pub fn one_way_anova_with_opts(
         });
     }
 
-    if show_bonferroni {
+    if opts.show_bonferroni {
         let t_dist = StudentsT::new(0.0, 1.0, df_w).map_err(|e| e.to_string())?;
         let mut b_rows = Vec::new();
         for i in 0..k {
@@ -664,7 +889,7 @@ pub fn one_way_anova_with_opts(
         });
     }
 
-    if show_games_howell {
+    if opts.show_games_howell {
         let mut gh_rows = Vec::new();
         for i in 0..k {
             for j in (i + 1)..k {
@@ -675,12 +900,22 @@ pub fn one_way_anova_with_opts(
                 let v2 = sample_var(g2);
                 let nn1 = g1.len() as f64;
                 let nn2 = g2.len() as f64;
-                let se = (v1 / nn1 + v2 / nn2).sqrt();
-                let q_stat = diff.abs() / (0.5 * (v1 / nn1 + v2 / nn2)).sqrt();
-                let df_ij = ((v1 / nn1 + v2 / nn2).powi(2)
-                    / ((v1 / nn1).powi(2) / (nn1 - 1.0) + (v2 / nn2).powi(2) / (nn2 - 1.0)))
-                    .max(1.0);
-                let p_adj = studentized_range_sf(q_stat, k, df_ij);
+                let var_sum = v1 / nn1 + v2 / nn2;
+                let se = var_sum.sqrt();
+                let denom = (v1 / nn1).powi(2) / (nn1 - 1.0) + (v2 / nn2).powi(2) / (nn2 - 1.0);
+                let df_ij = if denom > 0.0 {
+                    (var_sum.powi(2) / denom).max(1.0)
+                } else {
+                    (nn1 + nn2 - 2.0).max(1.0)
+                };
+                let p_adj = if var_sum > 0.0 {
+                    let q_stat = diff.abs() / (0.5 * var_sum).sqrt();
+                    studentized_range_sf(q_stat, k, df_ij)
+                } else if diff.abs() > 0.0 {
+                    0.0
+                } else {
+                    1.0
+                };
                 gh_rows.push(vec![
                     serde_json::json!(n1), serde_json::json!(n2), serde_json::json!(round4(diff)),
                     serde_json::json!(round4(se)), serde_json::json!((df_ij * 10.0).round() / 10.0),
@@ -695,7 +930,7 @@ pub fn one_way_anova_with_opts(
         });
     }
 
-    if show_holm || show_fdr {
+    if opts.show_holm || opts.show_fdr {
         let t_dist = StudentsT::new(0.0, 1.0, df_w).map_err(|e| e.to_string())?;
         let mut pair_meta: Vec<(&str, &str, f64, f64, f64)> = Vec::new();
         let mut raw_ps = Vec::new();
@@ -710,7 +945,7 @@ pub fn one_way_anova_with_opts(
                 raw_ps.push(p_raw);
             }
         }
-        if show_holm {
+        if opts.show_holm {
             let holm_ps = crate::stats::adjust_p_values(&raw_ps, "holm");
             let rows = pair_meta
                 .iter()
@@ -736,7 +971,7 @@ pub fn one_way_anova_with_opts(
                 rows,
             });
         }
-        if show_fdr {
+        if opts.show_fdr {
             let fdr_ps = crate::stats::adjust_p_values(&raw_ps, "fdr");
             let rows = pair_meta
                 .iter()
@@ -764,26 +999,274 @@ pub fn one_way_anova_with_opts(
         }
     }
 
-    tables.push(StatTable {
-        caption: "Test of Homogeneity of Variances (Levene)".into(),
-        headers: vec!["Method", "Levene F", "df1", "df2", "p-value"].into_iter().map(String::from).collect(),
-        rows: vec![
-            vec![
-                serde_json::json!("Based on Mean (Classic SPSS)"),
+    if opts.show_lsd {
+        let t_dist = StudentsT::new(0.0, 1.0, df_w).map_err(|e| e.to_string())?;
+        let t_crit = t_dist.inverse_cdf(1.0 - alpha / 2.0);
+        let mut rows = Vec::new();
+        for i in 0..k {
+            for j in (i + 1)..k {
+                let (n1, g1) = &groups[i];
+                let (n2, g2) = &groups[j];
+                let diff = mean(g1) - mean(g2);
+                let se = (ms_w * (1.0 / g1.len() as f64 + 1.0 / g2.len() as f64)).sqrt();
+                let p_val_ij = (2.0 * (1.0 - t_dist.cdf((diff / se).abs()))).clamp(0.0, 1.0);
+                let half = t_crit * se;
+                rows.push(vec![
+                    serde_json::json!(n1),
+                    serde_json::json!(n2),
+                    serde_json::json!(round4(diff)),
+                    serde_json::json!(round4(se)),
+                    serde_json::json!(round4(p_val_ij)),
+                    serde_json::json!(format!("[{:.4}, {:.4}]", diff - half, diff + half)),
+                    serde_json::json!(if p_val_ij < alpha { "Yes" } else { "No" }),
+                ]);
+            }
+        }
+        tables.push(StatTable {
+            caption: "Fisher's LSD Post-Hoc (Unadjusted)".into(),
+            headers: vec!["Group 1", "Group 2", "Mean Diff", "SE", "p-value", &format!("{pct}% CI"), "Significant?"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows,
+        });
+    }
+
+    if opts.show_scheffe {
+        let f_crit = f_dist.inverse_cdf(1.0 - alpha);
+        let mult = ((k - 1) as f64 * f_crit).sqrt();
+        let mut rows = Vec::new();
+        for i in 0..k {
+            for j in (i + 1)..k {
+                let (n1, g1) = &groups[i];
+                let (n2, g2) = &groups[j];
+                let diff = mean(g1) - mean(g2);
+                let se = (ms_w * (1.0 / g1.len() as f64 + 1.0 / g2.len() as f64)).sqrt();
+                let f_s = if se > 0.0 {
+                    (diff * diff) / ((k - 1) as f64 * se * se)
+                } else {
+                    0.0
+                };
+                let p_adj = (1.0 - f_dist.cdf(f_s)).clamp(0.0, 1.0);
+                let half = mult * se;
+                rows.push(vec![
+                    serde_json::json!(n1),
+                    serde_json::json!(n2),
+                    serde_json::json!(round4(diff)),
+                    serde_json::json!(round4(se)),
+                    serde_json::json!(round4(p_adj)),
+                    serde_json::json!(format!("[{:.4}, {:.4}]", diff - half, diff + half)),
+                    serde_json::json!(if p_adj < alpha { "Yes" } else { "No" }),
+                ]);
+            }
+        }
+        tables.push(StatTable {
+            caption: "Scheffé Post-Hoc".into(),
+            headers: vec!["Group 1", "Group 2", "Mean Diff", "SE", "p-adj", &format!("{pct}% CI"), "Significant?"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows,
+        });
+    }
+
+    if opts.show_tamhane_t2 {
+        let alpha_star = 1.0 - (1.0 - alpha).powf(1.0 / m_pairs.max(1.0));
+        let mut rows = Vec::new();
+        for i in 0..k {
+            for j in (i + 1)..k {
+                let (n1, g1) = &groups[i];
+                let (n2, g2) = &groups[j];
+                let diff = mean(g1) - mean(g2);
+                let v1 = sample_var(g1);
+                let v2 = sample_var(g2);
+                let nn1 = g1.len() as f64;
+                let nn2 = g2.len() as f64;
+                let se = (v1 / nn1 + v2 / nn2).sqrt();
+                let denom = (v1 / nn1).powi(2) / (nn1 - 1.0) + (v2 / nn2).powi(2) / (nn2 - 1.0);
+                let df_ij = if denom > 0.0 {
+                    ((v1 / nn1 + v2 / nn2).powi(2) / denom).max(1.0)
+                } else {
+                    (nn1 + nn2 - 2.0).max(1.0)
+                };
+                let t_ij = StudentsT::new(0.0, 1.0, df_ij).map_err(|e| e.to_string())?;
+                let p_raw = if se > 0.0 {
+                    (2.0 * (1.0 - t_ij.cdf((diff / se).abs()))).clamp(0.0, 1.0)
+                } else if diff.abs() > 0.0 {
+                    0.0
+                } else {
+                    1.0
+                };
+                let p_adj = if p_raw >= 1.0 {
+                    1.0
+                } else {
+                    (-((-p_raw).ln_1p() * m_pairs).exp_m1()).clamp(0.0, 1.0)
+                };
+                let t_crit = t_ij.inverse_cdf(1.0 - alpha_star / 2.0);
+                let half = t_crit * se;
+                rows.push(vec![
+                    serde_json::json!(n1),
+                    serde_json::json!(n2),
+                    serde_json::json!(round4(diff)),
+                    serde_json::json!(round4(se)),
+                    serde_json::json!((df_ij * 10.0).round() / 10.0),
+                    serde_json::json!(round4(p_adj)),
+                    serde_json::json!(format!("[{:.4}, {:.4}]", diff - half, diff + half)),
+                    serde_json::json!(if p_adj < alpha { "Yes" } else { "No" }),
+                ]);
+            }
+        }
+        tables.push(StatTable {
+            caption: "Tamhane's T2 Post-Hoc (Unequal Variances)".into(),
+            headers: vec!["Group 1", "Group 2", "Mean Diff", "SE", "df", "p-adj", &format!("{pct}% CI"), "Significant?"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows,
+        });
+    }
+
+    if opts.show_dunnett {
+        let ctrl_idx = opts
+            .dunnett_control
+            .as_deref()
+            .and_then(|target| groups.iter().position(|(name, _)| name == target))
+            .unwrap_or(k - 1);
+        let (ctrl_name, ctrl_g) = &groups[ctrl_idx];
+        let nc = ctrl_g.len() as f64;
+        let mc = mean(ctrl_g);
+        let lambdas: Vec<f64> = groups
+            .iter()
+            .enumerate()
+            .filter(|&(idx, _)| idx != ctrl_idx)
+            .map(|(_, (_, g))| (g.len() as f64 / (g.len() as f64 + nc)).sqrt())
+            .collect();
+        let side = opts.dunnett_side.as_str();
+        let mut rows = Vec::new();
+        for (idx, (gname, g)) in groups.iter().enumerate() {
+            if idx == ctrl_idx {
+                continue;
+            }
+            let diff = mean(g) - mc;
+            let se = (ms_w * (1.0 / g.len() as f64 + 1.0 / nc)).sqrt();
+            let t_stat = if se > 0.0 { diff / se } else { 0.0 };
+            let p_adj = dunnett_p_value(t_stat, side, &lambdas, df_w);
+            rows.push(vec![
+                serde_json::json!(gname),
+                serde_json::json!(ctrl_name),
+                serde_json::json!(round4(diff)),
+                serde_json::json!(round4(se)),
+                serde_json::json!(round4(t_stat)),
+                serde_json::json!(round4(p_adj)),
+                serde_json::json!(if p_adj < alpha { "Yes" } else { "No" }),
+            ]);
+        }
+        let side_lbl = match side {
+            "greater" => "> Control",
+            "less" => "< Control",
+            _ => "2-sided",
+        };
+        tables.push(StatTable {
+            caption: format!("Dunnett t Post-Hoc ({side_lbl}; Control: {ctrl_name})"),
+            headers: vec!["Group (I)", "Control (J)", "Mean Diff (I-J)", "SE", "t", "p-adj", "Significant?"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            rows,
+        });
+    }
+
+    if opts.show_duncan {
+        let mut sorted: Vec<(&str, usize, f64)> = groups
+            .iter()
+            .map(|(name, g)| (name.as_str(), g.len(), mean(g)))
+            .collect();
+        sorted.sort_by(|a, b| a.2.total_cmp(&b.2));
+        let inv_n_sum: f64 = sorted.iter().map(|(_, n, _)| 1.0 / *n as f64).sum();
+        let n_h = (k as f64) / inv_n_sum;
+        let se_h = (ms_w / n_h).sqrt();
+        let mut ranges = vec![0.0_f64; k + 1];
+        for (r, slot) in ranges.iter_mut().enumerate().skip(2).take(k - 1) {
+            let alpha_r = 1.0 - (1.0 - alpha).powi((r - 1) as i32);
+            let q_r = duncan_critical_q(alpha_r, r, df_w);
+            *slot = q_r * se_h;
+        }
+        let mut subsets: Vec<(usize, usize)> = Vec::new();
+        for i in 0..k {
+            let mut end = i;
+            for j in ((i + 1)..k).rev() {
+                let r = j - i + 1;
+                if (sorted[j].2 - sorted[i].2) <= ranges[r] {
+                    end = j;
+                    break;
+                }
+            }
+            let covered = subsets.iter().any(|&(a, b)| a <= i && end <= b);
+            if !covered {
+                subsets.push((i, end));
+            }
+        }
+        let n_sub = subsets.len();
+        let mut headers = vec!["Group".to_string(), "N".to_string()];
+        for s in 1..=n_sub {
+            headers.push(format!("Subset {s}"));
+        }
+        let mut rows: Vec<Vec<serde_json::Value>> = sorted
+            .iter()
+            .enumerate()
+            .map(|(gi, (name, n, m))| {
+                let mut r = vec![serde_json::json!(name), serde_json::json!(n)];
+                for &(a, b) in &subsets {
+                    if gi >= a && gi <= b {
+                        r.push(serde_json::json!(round4(*m)));
+                    } else {
+                        r.push(serde_json::json!(""));
+                    }
+                }
+                r
+            })
+            .collect();
+        let mut footer = vec![
+            serde_json::json!(format!("Harmonic Mean N = {n_h:.2}")),
+            serde_json::json!(""),
+        ];
+        for _ in 0..n_sub {
+            footer.push(serde_json::json!(""));
+        }
+        rows.push(footer);
+        tables.push(StatTable {
+            caption: format!("Duncan Homogeneous Subsets (α = {alpha:.2})"),
+            headers,
+            rows,
+        });
+    }
+
+    if opts.show_homogeneity {
+        let mut lev_rows = Vec::new();
+        if opts.levene_method == "mean" || opts.levene_method == "both" {
+            lev_rows.push(vec![
+                serde_json::json!("Based on Mean"),
                 serde_json::json!(round4(lev_mean_f)),
                 serde_json::json!(k - 1),
                 serde_json::json!(n_total - k),
                 serde_json::json!(round4(lev_mean_p)),
-            ],
-            vec![
+            ]);
+        }
+        if opts.levene_method == "median" || opts.levene_method == "both" {
+            lev_rows.push(vec![
                 serde_json::json!("Based on Median (Brown–Forsythe)"),
-                serde_json::json!(round4(lev_f)),
+                serde_json::json!(round4(lev_med_f)),
                 serde_json::json!(k - 1),
                 serde_json::json!(n_total - k),
-                serde_json::json!(round4(lev_p)),
-            ],
-        ],
-    });
+                serde_json::json!(round4(lev_med_p)),
+            ]);
+        }
+        tables.push(StatTable {
+            caption: "Test of Homogeneity of Variances (Levene)".into(),
+            headers: vec!["Method", "Levene F", "df1", "df2", "p-value"].into_iter().map(String::from).collect(),
+            rows: lev_rows,
+        });
+    }
     tables.push(StatTable {
         caption: format!("ANOVA Effect Sizes ({pct}% CI)"),
         headers: vec![
@@ -800,7 +1283,7 @@ pub fn one_way_anova_with_opts(
                 serde_json::json!(round4(eta_hi)),
             ],
             vec![
-                serde_json::json!("Omega-squared (ω²)"),
+                serde_json::json!("Omega-squared (ω², pop. CI)"),
                 serde_json::json!(round4(omega_sq)),
                 serde_json::json!(round4(eta_lo)),
                 serde_json::json!(round4(eta_hi)),
@@ -808,7 +1291,68 @@ pub fn one_way_anova_with_opts(
         ],
     });
 
+    let mut charts = vec![ChartSpec {
+        title: format!("{val_col} by {grp_col}"),
+        chart_type: "boxplot".into(),
+        payload: serde_json::json!({
+            "groups": groups.iter().map(|(n, g)| serde_json::json!({ "name": n, "values": g })).collect::<Vec<_>>()
+        }),
+    }];
+    if opts.show_means_plot {
+        charts.push(ChartSpec {
+            title: format!("Means Plot — {val_col} by {grp_col}"),
+            chart_type: "line_multi".into(),
+            payload: serde_json::json!({
+                "labels": groups.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
+                "series": [{
+                    "name": format!("Mean of {val_col}"),
+                    "data": groups.iter().map(|(_, g)| round4(mean(g))).collect::<Vec<_>>()
+                }]
+            }),
+        });
+    }
+
     let reject = p_val < alpha;
+    let missing_syntax = if opts.missing_mode == "listwise" { "LISTWISE" } else { "ANALYSIS" };
+    let mut stats_kw = Vec::new();
+    if opts.show_descriptives { stats_kw.push("DESCRIPTIVES"); }
+    if opts.show_homogeneity { stats_kw.push("HOMOGENEITY"); }
+    if opts.show_welch { stats_kw.push("WELCH"); }
+    if opts.show_brown_forsythe { stats_kw.push("BROWNFORSYTHE"); }
+    let stats_line = if stats_kw.is_empty() {
+        String::new()
+    } else {
+        format!("\n  /STATISTICS {}", stats_kw.join(" "))
+    };
+    let plot_line = if opts.show_means_plot { "\n  /PLOT MEANS" } else { "" };
+    let mut ph_kw = Vec::new();
+    if opts.show_tukey { ph_kw.push("TUKEY"); }
+    if opts.show_bonferroni { ph_kw.push("BONFERRONI"); }
+    if opts.show_games_howell { ph_kw.push("GH"); }
+    if opts.show_lsd { ph_kw.push("LSD"); }
+    if opts.show_scheffe { ph_kw.push("SCHEFFE"); }
+    if opts.show_tamhane_t2 { ph_kw.push("T2"); }
+    if opts.show_dunnett { ph_kw.push("DUNNETT"); }
+    if opts.show_duncan { ph_kw.push("DUNCAN"); }
+    let posthoc_line = if ph_kw.is_empty() {
+        String::new()
+    } else {
+        format!("\n  /POSTHOC={} ALPHA({alpha})", ph_kw.join(" "))
+    };
+    let mut r_lines = vec![
+        format!("model <- aov(`{val_col}` ~ as.factor(`{grp_col}`), data = data)"),
+        "summary(model)".to_string(),
+    ];
+    if opts.show_welch {
+        r_lines.push(format!("oneway.test(`{val_col}` ~ as.factor(`{grp_col}`), data = data, var.equal = FALSE)"));
+    }
+    if opts.show_tukey {
+        r_lines.push("TukeyHSD(model)".to_string());
+    }
+    if opts.show_bonferroni || opts.show_holm || opts.show_fdr || opts.show_lsd {
+        let m_adj = if opts.show_holm { "holm" } else if opts.show_fdr { "BH" } else if opts.show_bonferroni { "bonferroni" } else { "none" };
+        r_lines.push(format!("pairwise.t.test(data$`{val_col}`, data$`{grp_col}`, p.adjust.method = \"{m_adj}\")"));
+    }
     Ok(AnalysisResult {
         title: format!("One-Way ANOVA — {val_col} by {grp_col}"),
         decision: format!(
@@ -825,17 +1369,13 @@ pub fn one_way_anova_with_opts(
         reject_h0: Some(reject),
         decision_tone: None,
         tables,
-        charts: vec![ChartSpec {
-            title: format!("{val_col} by {grp_col}"),
-            chart_type: "boxplot".into(),
-            payload: serde_json::json!({
-                "groups": groups.iter().map(|(n, g)| serde_json::json!({ "name": n, "values": g })).collect::<Vec<_>>()
-            }),
-        }],
-        r_code: format!("model <- aov(`{val_col}` ~ as.factor(`{grp_col}`), data = data)\nsummary(model)\nTukeyHSD(model)"),
-        spss_syntax: format!("ONEWAY {val_col} BY {grp_col}\n  /STATISTICS DESCRIPTIVES HOMOGENEITY WELCH\n  /POSTHOC=TUKEY GH ALPHA({alpha})."),
+        charts,
+        r_code: r_lines.join("\n"),
+        spss_syntax: format!(
+            "ONEWAY {val_col} BY {grp_col}{stats_line}{plot_line}\n  /MISSING={missing_syntax}{posthoc_line}."
+        ),
         save_columns: None,
-        guards: crate::stats::guards::check_one_way_anova(&groups, lev_p, val_col, grp_col, alpha),
+        guards: crate::stats::guards::check_one_way_anova(&groups, selected_lev_p, val_col, grp_col, alpha),
         sample_note: None,
     })
 }

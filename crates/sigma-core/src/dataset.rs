@@ -14,6 +14,9 @@ pub enum Measure {
     Nominal,
 }
 
+pub const MAX_GRID_ROWS: usize = 1_000_000;
+pub const MAX_GRID_COLS: usize = 5_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VariableMeta {
     pub name: String,
@@ -110,6 +113,19 @@ impl ColumnData {
         }
     }
 
+    pub fn insert_empty(&mut self, row: usize) {
+        match self {
+            ColumnData::Numeric(v) => {
+                let idx = row.min(v.len());
+                v.insert(idx, None);
+            }
+            ColumnData::Text(v) => {
+                let idx = row.min(v.len());
+                v.insert(idx, None);
+            }
+        }
+    }
+
     pub fn raw_string(&self, row: usize) -> String {
         match self {
             ColumnData::Numeric(v) => match v.get(row).copied().flatten() {
@@ -174,6 +190,25 @@ impl Dataset {
         }
     }
 
+    pub fn new_empty() -> Self {
+        Self::new_blank(0, 0)
+    }
+
+    pub fn next_auto_var_name(&self) -> String {
+        self.next_auto_var_name_excluding(None)
+    }
+
+    pub fn next_auto_var_name_excluding(&self, reserved: Option<&str>) -> String {
+        let mut suffix = self.variables.len() + 1;
+        loop {
+            let candidate = format!("VAR{suffix:02}");
+            if reserved != Some(candidate.as_str()) && self.col_index(&candidate).is_none() {
+                return candidate;
+            }
+            suffix += 1;
+        }
+    }
+
     pub fn col_index(&self, name: &str) -> Option<usize> {
         self.variables.iter().position(|v| v.name == name)
     }
@@ -217,8 +252,24 @@ impl Dataset {
     }
 
     pub fn set_cell(&mut self, row: usize, col: usize, value: &str) -> Result<CellEdit, String> {
-        if col >= self.columns.len() {
-            return Err("Column index out of bounds".into());
+        if row >= MAX_GRID_ROWS {
+            return Err(format!("Row index exceeds maximum limit ({MAX_GRID_ROWS})."));
+        }
+        if col >= MAX_GRID_COLS {
+            return Err(format!("Column index exceeds maximum limit ({MAX_GRID_COLS})."));
+        }
+        let trimmed = value.trim();
+        if trimmed.is_empty() && (row >= self.n_rows || col >= self.columns.len()) {
+            return Ok(CellEdit {
+                row,
+                col,
+                old_value: String::new(),
+                new_value: String::new(),
+            });
+        }
+        while col >= self.columns.len() {
+            let next_name = self.next_auto_var_name();
+            self.add_column(next_name, VarType::Numeric)?;
         }
         while row >= self.n_rows {
             for c in &mut self.columns {
@@ -227,7 +278,6 @@ impl Dataset {
             self.n_rows += 1;
         }
         let old_value = self.columns[col].raw_string(row);
-        let trimmed = value.trim();
 
         match &mut self.columns[col] {
             ColumnData::Numeric(v) => {
@@ -460,20 +510,17 @@ impl Dataset {
             return Ok(0);
         }
         let lines: Vec<&str> = trimmed.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+        if start_row.saturating_add(lines.len()) > MAX_GRID_ROWS {
+            return Err(format!("Paste exceeds maximum row limit ({MAX_GRID_ROWS})."));
+        }
         let mut count = 0usize;
         for (dr, line) in lines.iter().enumerate() {
             let cells: Vec<&str> = line.split('\t').collect();
+            if start_col.saturating_add(cells.len()) > MAX_GRID_COLS {
+                return Err(format!("Paste exceeds maximum column limit ({MAX_GRID_COLS})."));
+            }
             for (dc, val) in cells.iter().enumerate() {
                 let target_col = start_col + dc;
-                while target_col >= self.variables.len() {
-                    let mut suffix = self.variables.len() + 1;
-                    let mut next_name = format!("VAR{:02}", suffix);
-                    while self.col_index(&next_name).is_some() {
-                        suffix += 1;
-                        next_name = format!("VAR{:02}", suffix);
-                    }
-                    self.add_column(next_name, VarType::Numeric)?;
-                }
                 self.set_cell(start_row + dr, target_col, val)?;
                 count += 1;
             }
@@ -485,10 +532,17 @@ impl Dataset {
         if self.n_rows == 0 || self.columns.is_empty() {
             return Ok(0);
         }
-        let r_lo = r1.min(r2).min(self.n_rows - 1);
-        let r_hi = r1.max(r2).min(self.n_rows - 1);
-        let c_lo = c1.min(c2).min(self.columns.len() - 1);
-        let c_hi = c1.max(c2).min(self.columns.len() - 1);
+        let r_start = r1.min(r2);
+        let r_end = r1.max(r2);
+        let c_start = c1.min(c2);
+        let c_end = c1.max(c2);
+        if r_start >= self.n_rows || c_start >= self.columns.len() {
+            return Ok(0);
+        }
+        let r_lo = r_start;
+        let r_hi = r_end.min(self.n_rows - 1);
+        let c_lo = c_start;
+        let c_hi = c_end.min(self.columns.len() - 1);
         let mut cleared = 0usize;
         for col in &mut self.columns[c_lo..=c_hi] {
             match col {
@@ -521,13 +575,10 @@ impl Dataset {
         c2: usize,
         show_labels: bool,
     ) -> Result<String, String> {
-        if self.n_rows == 0 || self.columns.is_empty() {
-            return Ok(String::new());
-        }
-        let r_lo = r1.min(r2).min(self.n_rows - 1);
-        let r_hi = r1.max(r2).min(self.n_rows - 1);
-        let c_lo = c1.min(c2).min(self.columns.len() - 1);
-        let c_hi = c1.max(c2).min(self.columns.len() - 1);
+        let r_lo = r1.min(r2);
+        let r_hi = r1.max(r2);
+        let c_lo = c1.min(c2);
+        let c_hi = c1.max(c2);
         let n_cells = (r_hi - r_lo + 1).saturating_mul(c_hi - c_lo + 1);
         if n_cells > 1_000_000 {
             return Err("Selection exceeds 1,000,000 cells copy limit.".into());
@@ -536,6 +587,10 @@ impl Dataset {
         for row in r_lo..=r_hi {
             let mut cells = Vec::with_capacity(c_hi - c_lo + 1);
             for col in c_lo..=c_hi {
+                if row >= self.n_rows || col >= self.columns.len() {
+                    cells.push(String::new());
+                    continue;
+                }
                 let raw = self.columns[col].raw_string(row);
                 if show_labels && !raw.is_empty() {
                     if let Some(lbl) = self.variables[col].format_label(&raw) {
@@ -596,6 +651,88 @@ impl Dataset {
             }
             (r, c)
         }
+    }
+
+    pub fn insert_row_at(&mut self, row: usize) -> Result<(), String> {
+        if row >= MAX_GRID_ROWS || self.n_rows >= MAX_GRID_ROWS {
+            return Err(format!("Row index exceeds maximum limit ({MAX_GRID_ROWS})."));
+        }
+        if self.columns.is_empty() || row >= self.n_rows {
+            return Ok(());
+        }
+        for col in &mut self.columns {
+            col.insert_empty(row);
+        }
+        self.n_rows += 1;
+        Ok(())
+    }
+
+    pub fn insert_column_at(
+        &mut self,
+        col: usize,
+        name: Option<String>,
+        var_type: VarType,
+    ) -> Result<(), String> {
+        if col >= MAX_GRID_COLS || self.columns.len() >= MAX_GRID_COLS {
+            return Err(format!("Column count exceeds maximum limit ({MAX_GRID_COLS})."));
+        }
+        while self.columns.len() < col {
+            let next_name = self.next_auto_var_name();
+            self.add_column(next_name, VarType::Numeric)?;
+        }
+        let clean = match name {
+            Some(n) => {
+                let trimmed = n.trim().to_string();
+                if trimmed.is_empty() {
+                    return Err("Variable name cannot be empty".into());
+                }
+                if self.col_index(&trimmed).is_some() {
+                    return Err(format!("Variable '{trimmed}' already exists"));
+                }
+                trimmed
+            }
+            None => self.next_auto_var_name(),
+        };
+        let meta = match var_type {
+            VarType::Numeric => VariableMeta::numeric(clean),
+            VarType::Text => VariableMeta::text(clean),
+        };
+        let col_data = match var_type {
+            VarType::Numeric => ColumnData::Numeric(vec![None; self.n_rows]),
+            VarType::Text => ColumnData::Text(vec![None; self.n_rows]),
+        };
+        let idx = col.min(self.variables.len());
+        self.variables.insert(idx, meta);
+        self.columns.insert(idx, col_data);
+        Ok(())
+    }
+
+    pub fn update_or_create_variable(&mut self, col: usize, mut meta: VariableMeta) -> Result<(), String> {
+        if col >= MAX_GRID_COLS {
+            return Err(format!("Column index exceeds maximum limit ({MAX_GRID_COLS})."));
+        }
+        if col < self.variables.len() {
+            return self.update_variable(col, meta);
+        }
+        let clean_name = meta.name.trim().to_string();
+        if clean_name.is_empty() {
+            return Err("Variable name cannot be empty".into());
+        }
+        if self.col_index(&clean_name).is_some() {
+            return Err(format!("Variable '{clean_name}' already exists"));
+        }
+        meta.name = clean_name;
+        while self.columns.len() < col {
+            let next_name = self.next_auto_var_name_excluding(Some(&meta.name));
+            self.add_column(next_name, VarType::Numeric)?;
+        }
+        let col_data = match meta.var_type {
+            VarType::Numeric => ColumnData::Numeric(vec![None; self.n_rows]),
+            VarType::Text => ColumnData::Text(vec![None; self.n_rows]),
+        };
+        self.variables.push(meta);
+        self.columns.push(col_data);
+        Ok(())
     }
 
     pub fn delete_column(&mut self, col: usize) -> Result<(), String> {

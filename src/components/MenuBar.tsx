@@ -226,6 +226,7 @@ export function MenuBar({
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("hierarchical_regression")}><span>Hierarchical Regression (Blocks)...</span>{hint("ΔR² + ΔF + HC3")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("logistic")}><span>Binary Logistic Regression...</span>{hint("Odds Ratios + Dummy")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("chisquare")}><span>Crosstabs &amp; Chi-Square...</span>{hint("Cramér's V")}</button>
+              <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("fisher_exact")}><span>Fisher&apos;s Exact Test (2×2)...</span>{hint("Exact p & OR")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onOpenDialog("gof_chisquare")}><span>Chi-Square Goodness-of-Fit...</span>{hint("Observed vs Exp")}</button>
 
               <div className="drop-sep" />

@@ -392,6 +392,9 @@ pub(crate) fn check_chi_square(
     expected_flat: &[f64],
     n_rows: usize,
     n_cols: usize,
+    row_col: &str,
+    col_col: &str,
+    alpha: f64,
 ) -> Vec<AssumptionGuard> {
     let mut out = Vec::new();
     let total = expected_flat.len();
@@ -402,8 +405,9 @@ pub(crate) fn check_chi_square(
     let n_lt1 = expected_flat.iter().filter(|&&e| e < 1.0).count();
     let pct_lt5 = (n_lt5 as f64 / total as f64) * 100.0;
     if pct_lt5 > 20.0 || n_lt1 > 0 {
-        let extra = if n_rows == 2 && n_cols == 2 {
-            " For 2×2 tables, rely on Yates' Continuity Correction or Fisher's Exact Test."
+        let is_2x2 = n_rows == 2 && n_cols == 2;
+        let extra = if is_2x2 {
+            " For 2×2 tables, rely on Fisher's Exact Test."
         } else {
             " Consider collapsing sparse categories or using exact permutation methods."
         };
@@ -413,8 +417,21 @@ pub(crate) fn check_chi_square(
             message: format!(
                 "{n_lt5}/{total} cells ({pct_lt5:.1}%) have expected count < 5 ({n_lt1} cell(s) < 1). Asymptotic Pearson χ² may be inaccurate.{extra}"
             ),
-            action_label: None,
-            action_request: None,
+            action_label: if is_2x2 {
+                Some("Run Fisher's Exact Test (2×2)".into())
+            } else {
+                None
+            },
+            action_request: if is_2x2 {
+                Some(serde_json::json!({
+                    "kind": "FisherExact",
+                    "row_col": row_col,
+                    "col_col": col_col,
+                    "alpha": alpha
+                }))
+            } else {
+                None
+            },
         });
     }
     out

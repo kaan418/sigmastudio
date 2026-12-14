@@ -73,6 +73,34 @@ export interface DialogFormState {
   setOpt4: Dispatch<SetStateAction<boolean>>;
   opt5: boolean;
   setOpt5: Dispatch<SetStateAction<boolean>>;
+  anovaLsd: boolean;
+  setAnovaLsd: Dispatch<SetStateAction<boolean>>;
+  anovaScheffe: boolean;
+  setAnovaScheffe: Dispatch<SetStateAction<boolean>>;
+  anovaTamhane: boolean;
+  setAnovaTamhane: Dispatch<SetStateAction<boolean>>;
+  anovaDunnett: boolean;
+  setAnovaDunnett: Dispatch<SetStateAction<boolean>>;
+  anovaDunnettCtrl: string;
+  setAnovaDunnettCtrl: Dispatch<SetStateAction<string>>;
+  anovaDunnettSide: "two-sided" | "less" | "greater";
+  setAnovaDunnettSide: Dispatch<SetStateAction<"two-sided" | "less" | "greater">>;
+  anovaDuncan: boolean;
+  setAnovaDuncan: Dispatch<SetStateAction<boolean>>;
+  anovaLeveneMethod: "mean" | "median" | "both";
+  setAnovaLeveneMethod: Dispatch<SetStateAction<"mean" | "median" | "both">>;
+  anovaDescriptives: boolean;
+  setAnovaDescriptives: Dispatch<SetStateAction<boolean>>;
+  anovaHomogeneity: boolean;
+  setAnovaHomogeneity: Dispatch<SetStateAction<boolean>>;
+  anovaWelch: boolean;
+  setAnovaWelch: Dispatch<SetStateAction<boolean>>;
+  anovaBrownForsythe: boolean;
+  setAnovaBrownForsythe: Dispatch<SetStateAction<boolean>>;
+  anovaMeansPlot: boolean;
+  setAnovaMeansPlot: Dispatch<SetStateAction<boolean>>;
+  anovaMissingMode: "analysis" | "listwise";
+  setAnovaMissingMode: Dispatch<SetStateAction<"analysis" | "listwise">>;
   pAdjust: "none" | "bonferroni" | "holm" | "fdr";
   setPAdjust: Dispatch<SetStateAction<"none" | "bonferroni" | "holm" | "fdr">>;
   saveCols: boolean;
@@ -217,6 +245,7 @@ export interface DialogFormState {
   loadColGroups: (col: string) => Promise<void>;
   pickMergeFile: () => Promise<void>;
   clearActiveSelectCases: () => Promise<void>;
+  clearActiveSplitFile: () => Promise<void>;
 }
 
 export function useDialogFormState(props: DialogProps): DialogFormState {
@@ -256,6 +285,20 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
   const [opt3, setOpt3] = useState(true);
   const [opt4, setOpt4] = useState(false);
   const [opt5, setOpt5] = useState(false);
+  const [anovaLsd, setAnovaLsd] = useState(false);
+  const [anovaScheffe, setAnovaScheffe] = useState(false);
+  const [anovaTamhane, setAnovaTamhane] = useState(false);
+  const [anovaDunnett, setAnovaDunnett] = useState(false);
+  const [anovaDunnettCtrl, setAnovaDunnettCtrl] = useState("");
+  const [anovaDunnettSide, setAnovaDunnettSide] = useState<"two-sided" | "less" | "greater">("two-sided");
+  const [anovaDuncan, setAnovaDuncan] = useState(false);
+  const [anovaLeveneMethod, setAnovaLeveneMethod] = useState<"mean" | "median" | "both">("mean");
+  const [anovaDescriptives, setAnovaDescriptives] = useState(true);
+  const [anovaHomogeneity, setAnovaHomogeneity] = useState(true);
+  const [anovaWelch, setAnovaWelch] = useState(true);
+  const [anovaBrownForsythe, setAnovaBrownForsythe] = useState(false);
+  const [anovaMeansPlot, setAnovaMeansPlot] = useState(false);
+  const [anovaMissingMode, setAnovaMissingMode] = useState<"analysis" | "listwise">("analysis");
   const [pAdjust, setPAdjust] = useState<"none" | "bonferroni" | "holm" | "fdr">("none");
   const [saveCols, setSaveCols] = useState(false);
   const [regRobustSe, setRegRobustSe] = useState(false);
@@ -382,6 +425,12 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     onClose();
   };
 
+  const clearActiveSplitFile = async () => {
+    await api.setSplitFile(null);
+    await onTransformed("Split File turned off");
+    onClose();
+  };
+
   useEffect(() => {
     if (!dialog) return;
     setAlphaStr(String(defaultAlpha));
@@ -420,7 +469,17 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setGrpCol(defaultCat("Gender"));
     } else if (dialog === "means" || dialog === "one_way_anova" || dialog === "kruskal_wallis") {
       setColA(defaultNum("Claim_Amount"));
-      setGrpCol(defaultCat("Region"));
+      const defGrp = defaultCat("Region");
+      if (dialog === "one_way_anova") {
+        loadGroups(defGrp);
+        setAnovaLsd(false); setAnovaScheffe(false); setAnovaTamhane(false);
+        setAnovaDunnett(false); setAnovaDunnettCtrl(""); setAnovaDunnettSide("two-sided"); setAnovaDuncan(false);
+        setAnovaLeveneMethod("mean"); setAnovaDescriptives(true); setAnovaHomogeneity(true);
+        setAnovaWelch(true); setAnovaBrownForsythe(false); setAnovaMeansPlot(false);
+        setAnovaMissingMode("analysis");
+      } else {
+        setGrpCol(defGrp);
+      }
       setOpt1(true); setOpt2(true); setOpt3(true); setOpt4(false); setOpt5(false);
       if (dialog === "kruskal_wallis") setPAdjust("bonferroni");
     } else if (dialog === "two_way_anova") {
@@ -548,6 +607,10 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setColA(defaultCat("Gender", 0));
       setColB(defaultCat("Education", 1));
       setOpt1(true);
+    } else if (dialog === "fisher_exact") {
+      setColA(defaultCat("Gender", 0));
+      setColB(defaultCat("Policy_Type", 1));
+      setOpt1(true);
     } else if (dialog === "gof_chisquare") {
       setColA(defaultCat("Education", 0));
       setExpectedStr("");
@@ -655,7 +718,13 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     alt, setAlt, mu0, setMu0, p0Str, setP0Str, sigma0Str, setSigma0Str,
     freqChart, setFreqChart, freqDisplayTables, setFreqDisplayTables,
     descMetrics, setDescMetrics, freqStats, setFreqStats,
-    corrMethod, setCorrMethod, opt1, setOpt1, opt2, setOpt2, opt3, setOpt3, opt4, setOpt4, opt5, setOpt5, pAdjust, setPAdjust,
+    corrMethod, setCorrMethod, opt1, setOpt1, opt2, setOpt2, opt3, setOpt3, opt4, setOpt4, opt5, setOpt5,
+    anovaLsd, setAnovaLsd, anovaScheffe, setAnovaScheffe, anovaTamhane, setAnovaTamhane,
+    anovaDunnett, setAnovaDunnett, anovaDunnettCtrl, setAnovaDunnettCtrl, anovaDunnettSide, setAnovaDunnettSide,
+    anovaDuncan, setAnovaDuncan, anovaLeveneMethod, setAnovaLeveneMethod, anovaDescriptives, setAnovaDescriptives,
+    anovaHomogeneity, setAnovaHomogeneity, anovaWelch, setAnovaWelch, anovaBrownForsythe, setAnovaBrownForsythe,
+    anovaMeansPlot, setAnovaMeansPlot, anovaMissingMode, setAnovaMissingMode,
+    pAdjust, setPAdjust,
     saveCols, setSaveCols, regRobustSe, setRegRobustSe, hierBlocks, setHierBlocks,
     hierActiveBlock, setHierActiveBlock, expectedStr, setExpectedStr, catRefLevels, setCatRefLevels, catLevelOptions,
     nFactors, setNFactors, kClusters, setKClusters, pwTest, setPwTest,
@@ -678,7 +747,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     sumType, setSumType, sumP, setSP, distName, setDistName, probMode, setProbMode,
     probVal, setProbVal, distP, setDP,
     vlMap, setVlMap, vlCode, setVlCode, vlText, setVlText,
-    parsedAlpha, loadGroups, loadColGroups, pickMergeFile, clearActiveSelectCases,
+    parsedAlpha, loadGroups, loadColGroups, pickMergeFile, clearActiveSelectCases, clearActiveSplitFile,
   };
 }
 
@@ -692,7 +761,10 @@ export async function submitDialogAction(
     parsedAlpha, vlMap, grpCol, colA, colB, trOp, trVal, mergeFile, mergeMode, mergeLeftKey, mergeRightKey,
     trTarget, trFormula, trRules, revMin, revMax, selCols, revInPlace, trAsc, trStrat, trConst,
     findTxt, replTxt, stackValName, stackGrpName, descMetrics, freqChart, freqDisplayTables, freqStats,
-    mu0, alt, g1, g2, opt1, opt2, opt3, opt4, opt5, pAdjust, succVal, p0Str, sigma0Str, sumType, sumP, corrMethod,
+    mu0, alt, g1, g2, opt1, opt2, opt3, opt4, opt5,
+    anovaLsd, anovaScheffe, anovaTamhane, anovaDunnett, anovaDunnettCtrl, anovaDunnettSide, anovaDuncan,
+    anovaLeveneMethod, anovaDescriptives, anovaHomogeneity, anovaWelch, anovaBrownForsythe, anovaMeansPlot, anovaMissingMode,
+    pAdjust, succVal, p0Str, sigma0Str, sumType, sumP, corrMethod,
     saveCols, regRobustSe, hierBlocks, nFactors, kClusters, expectedStr, catRefLevels, distName, probMode, probVal, distP,
     pwTest, pwSolve, pwEffect, pwTarget, pwN, pwTail, pwGroups, pwDf, spcSubgroup, capLsl, capUsl, capTarget,
     attrSizeCol, attrConstSize, gageTol, doeOrder, kmEventVal, tsMa, tsFc,
@@ -834,7 +906,33 @@ export async function submitDialogAction(
       case "one_sample_t": req = { kind: "OneSampleT", column: colA, mu0: parseFloat(mu0), alternative: alt, alpha }; break;
       case "two_sample_t": req = { kind: "TwoSampleT", val_col: colA, grp_col: grpCol, g1, g2, alternative: alt, alpha, assume_equal_var: opt1 }; break;
       case "paired_t": req = { kind: "PairedT", col1: colA, col2: colB, alternative: alt, alpha }; break;
-      case "one_way_anova": req = { kind: "OneWayAnova", val_col: colA, grp_col: grpCol, alpha, show_tukey: opt1, show_bonferroni: opt2, show_games_howell: opt3, show_holm: opt4, show_fdr: opt5 }; break;
+      case "one_way_anova":
+        req = {
+          kind: "OneWayAnova",
+          val_col: colA,
+          grp_col: grpCol,
+          alpha,
+          show_tukey: opt1,
+          show_bonferroni: opt2,
+          show_games_howell: opt3,
+          show_holm: opt4,
+          show_fdr: opt5,
+          show_lsd: anovaLsd,
+          show_scheffe: anovaScheffe,
+          show_tamhane_t2: anovaTamhane,
+          show_dunnett: anovaDunnett,
+          dunnett_control: anovaDunnettCtrl || null,
+          dunnett_side: anovaDunnettSide,
+          show_duncan: anovaDuncan,
+          levene_method: anovaLeveneMethod,
+          show_descriptives: anovaDescriptives,
+          show_homogeneity: anovaHomogeneity,
+          show_welch: anovaWelch,
+          show_brown_forsythe: anovaBrownForsythe,
+          show_means_plot: anovaMeansPlot,
+          missing_mode: anovaMissingMode,
+        };
+        break;
       case "two_way_anova": req = { kind: "TwoWayAnova", val_col: colA, factor1: colB, factor2: grpCol, alpha }; break;
       case "one_proportion": req = { kind: "OneProportionCol", column: colA, success_val: succVal, p0: parseFloat(p0Str), alternative: alt, alpha }; break;
       case "two_proportions": req = { kind: "TwoProportionsCol", column: colA, success_val: succVal, grp_col: grpCol, g1, g2, alternative: alt, alpha }; break;
@@ -898,6 +996,7 @@ export async function submitDialogAction(
       case "factor_pca": req = { kind: "FactorPca", columns: selCols, n_factors: nFactors.trim() ? parseInt(nFactors, 10) : null, use_varimax: opt1 }; break;
       case "kmeans": req = { kind: "KMeans", columns: selCols, k: parseInt(kClusters, 10) || 3, save_cluster: saveCols }; break;
       case "chisquare": req = { kind: "ChiSquare", row_col: colA, col_col: colB, alpha, show_expected: opt1 }; break;
+      case "fisher_exact": req = { kind: "FisherExact", row_col: colA, col_col: colB, alpha }; break;
       case "gof_chisquare": req = { kind: "GofChiSquare", column: colA, expected_probs: expectedStr.trim() || null, alpha }; break;
       case "mann_whitney": req = { kind: "MannWhitney", val_col: colA, grp_col: grpCol, g1, g2, alpha }; break;
       case "wilcoxon": req = { kind: "Wilcoxon", col1: colA, col2: colB, alpha }; break;

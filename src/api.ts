@@ -118,6 +118,14 @@ export const api = {
     isTauriRuntime()
       ? invoke<DatasetMetaDto>("add_column", { name, isText })
       : (await getWasmApi()).addColumn(name, isText),
+  insertRow: async (row: number) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("insert_row", { row })
+      : (await getWasmApi()).insertRow(row),
+  insertColumn: async (col: number, name: string | null, isText: boolean) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("insert_column", { col, name, isText })
+      : (await getWasmApi()).insertColumn(col, name, isText),
   deleteColumn: async (col: number) =>
     isTauriRuntime()
       ? invoke<DatasetMetaDto>("delete_column", { col })

@@ -88,7 +88,7 @@ struct AppState {
 
 impl AppState {
     fn new() -> Self {
-        let initial = Dataset::new_blank(50, 8);
+        let initial = Dataset::new_empty();
         Self {
             dataset: RwLock::new(initial),
             undo_stack: RwLock::new(Vec::new()),
@@ -297,9 +297,12 @@ fn set_cell(
     value: String,
 ) -> Result<DatasetMetaDto, String> {
     let mut ds = read_lock(&state.dataset).clone();
-    ds.set_cell(row, col, &value)?;
-    let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
-    state.push_undo(old);
+    let prev_dims = (ds.n_rows, ds.variables.len());
+    let edit = ds.set_cell(row, col, &value)?;
+    if edit.old_value != edit.new_value || (ds.n_rows, ds.variables.len()) != prev_dims {
+        let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
+        state.push_undo(old);
+    }
     Ok(meta_dto(&state))
 }
 
@@ -379,6 +382,33 @@ fn add_column(state: State<AppState>, name: String, is_text: bool) -> Result<Dat
 }
 
 #[tauri::command]
+fn insert_row(state: State<AppState>, row: usize) -> Result<DatasetMetaDto, String> {
+    let mut ds = read_lock(&state.dataset).clone();
+    let prev_rows = ds.n_rows;
+    ds.insert_row_at(row)?;
+    if ds.n_rows != prev_rows {
+        let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
+        state.push_undo(old);
+    }
+    Ok(meta_dto(&state))
+}
+
+#[tauri::command]
+fn insert_column(
+    state: State<AppState>,
+    col: usize,
+    name: Option<String>,
+    is_text: bool,
+) -> Result<DatasetMetaDto, String> {
+    let mut ds = read_lock(&state.dataset).clone();
+    let vt = if is_text { VarType::Text } else { VarType::Numeric };
+    ds.insert_column_at(col, name, vt)?;
+    let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
+    state.push_undo(old);
+    Ok(meta_dto(&state))
+}
+
+#[tauri::command]
 fn delete_column(state: State<AppState>, col: usize) -> Result<DatasetMetaDto, String> {
     let prev_views = state.capture_views();
     let mut ds = read_lock(&state.dataset).clone();
@@ -397,14 +427,12 @@ fn update_variable(
 ) -> Result<DatasetMetaDto, String> {
     let prev_views = state.capture_views();
     let mut ds = read_lock(&state.dataset).clone();
-    let old_name = ds
-        .variables
-        .get(col)
-        .map(|v| v.name.clone())
-        .ok_or_else(|| "Column index out of bounds".to_string())?;
-    ds.update_variable(col, meta)?;
+    let old_name = ds.variables.get(col).map(|v| v.name.clone());
+    ds.update_or_create_variable(col, meta)?;
     let new_name = ds.variables[col].name.clone();
-    state.on_column_renamed(&old_name, &new_name);
+    if let Some(prev) = old_name {
+        state.on_column_renamed(&prev, &new_name);
+    }
     let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
     state.push_undo_with_views(old, prev_views);
     Ok(meta_dto(&state))
@@ -456,7 +484,7 @@ fn redo_action(state: State<AppState>) -> DatasetMetaDto {
 fn new_blank_dataset(state: State<AppState>) -> DatasetMetaDto {
     let prev_views = state.capture_views();
     state.clear_views();
-    let old = std::mem::replace(&mut *write_lock(&state.dataset), Dataset::new_blank(50, 8));
+    let old = std::mem::replace(&mut *write_lock(&state.dataset), Dataset::new_empty());
     state.push_undo_with_views(old, prev_views);
     meta_dto(&state)
 }
@@ -1043,6 +1071,8 @@ pub fn run() {
             find_edge_cell,
             add_rows,
             add_column,
+            insert_row,
+            insert_column,
             delete_column,
             update_variable,
             undo_action,

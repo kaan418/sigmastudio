@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 import type { Measure, VarType, VariableMeta } from "../types";
 
@@ -7,7 +8,19 @@ interface VariableViewPaneProps {
   onUpdateVariable: (idx: number, updated: VariableMeta) => void;
   onOpenValueLabels: (idx: number) => void;
   onDeleteColumn: (idx: number, name: string) => void;
+  onInsertVariableAt: (idx: number) => void;
+  onNotify: (msg: string, err?: boolean) => void;
 }
+
+const DEFAULT_VAR_META = (name: string): VariableMeta => ({
+  name,
+  var_type: "Numeric",
+  decimals: 2,
+  label: "",
+  value_labels: {},
+  missing_codes: [],
+  measure: "Scale",
+});
 
 export function VariableViewPane({
   allVars,
@@ -15,7 +28,39 @@ export function VariableViewPane({
   onUpdateVariable,
   onOpenValueLabels,
   onDeleteColumn,
+  onInsertVariableAt,
+  onNotify,
 }: VariableViewPaneProps) {
+  const [varFloor, setVarFloor] = useState(40);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; idx: number } | null>(null);
+  const [copiedVar, setCopiedVar] = useState<VariableMeta | null>(null);
+
+  const displayCount = Math.max(varFloor, allVars.length + 20);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [ctxMenu]);
+
+  const openCtxMenu = (e: React.MouseEvent, idx: number) => {
+    e.preventDefault();
+    const menuW = 185;
+    const menuH = 200;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), idx });
+  };
   return (
     <div className="var-wrap">
       <table className="var-table" aria-label="Variable Metadata">
@@ -33,10 +78,52 @@ export function VariableViewPane({
           </tr>
         </thead>
         <tbody>
-          {allVars.map((v, idx) => {
+          {Array.from({ length: displayCount }, (_, idx) => {
+            const v = allVars[idx];
+            if (!v) {
+              return (
+                <tr
+                  key={`passive-var-${idx}-${dataRev}`}
+                  className="passive"
+                  onContextMenu={(e) => openCtxMenu(e, idx)}
+                >
+                  <td className="status-mono">{idx + 1}</td>
+                  <td>
+                    <input
+                      aria-label={`Name for new variable ${idx + 1}`}
+                      placeholder="New variable..."
+                      defaultValue=""
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          (e.currentTarget as HTMLInputElement).blur();
+                        }
+                      }}
+                      onBlur={(e) => {
+                        const nextName = e.target.value.trim();
+                        if (!nextName) return;
+                        if (idx >= displayCount - 5) {
+                          setVarFloor((f) => Math.max(f, idx + 40));
+                        }
+                        onUpdateVariable(idx, DEFAULT_VAR_META(nextName));
+                      }}
+                    />
+                  </td>
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                </tr>
+              );
+            }
             const entries = Object.entries(v.value_labels);
             return (
-              <tr key={`${v.name}-${idx}-${dataRev}`}>
+              <tr
+                key={`${v.name}-${idx}-${dataRev}`}
+                onContextMenu={(e) => openCtxMenu(e, idx)}
+              >
                 <td className="status-mono">{idx + 1}</td>
                 <td>
                   <input
@@ -132,6 +219,92 @@ export function VariableViewPane({
           })}
         </tbody>
       </table>
+      {ctxMenu && (
+        <div
+          className="context-menu"
+          role="menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="context-menu-item"
+            disabled={!allVars[ctxMenu.idx]}
+            onClick={() => {
+              const target = allVars[ctxMenu.idx];
+              setCtxMenu(null);
+              if (!target) return;
+              setCopiedVar({ ...target, value_labels: { ...target.value_labels }, missing_codes: [...target.missing_codes] });
+              navigator.clipboard.writeText(target.name).catch(() => {});
+              onDeleteColumn(ctxMenu.idx, target.name);
+            }}
+          >
+            <span>Cut</span>
+          </button>
+          <button
+            type="button"
+            className="context-menu-item"
+            disabled={!allVars[ctxMenu.idx]}
+            onClick={() => {
+              const target = allVars[ctxMenu.idx];
+              setCtxMenu(null);
+              if (!target) return;
+              setCopiedVar({ ...target, value_labels: { ...target.value_labels }, missing_codes: [...target.missing_codes] });
+              navigator.clipboard.writeText(target.name).catch(() => {});
+              onNotify(`Copied variable '${target.name}'`);
+            }}
+          >
+            <span>Copy</span>
+          </button>
+          <button
+            type="button"
+            className="context-menu-item"
+            disabled={!copiedVar}
+            onClick={() => {
+              const idx = ctxMenu.idx;
+              const src = copiedVar;
+              setCtxMenu(null);
+              if (!src) return;
+              const existing = allVars[idx];
+              const targetName = existing?.name ?? `${src.name}_copy`;
+              onUpdateVariable(idx, {
+                ...src,
+                name: allVars.some((item, i) => i !== idx && item.name === targetName)
+                  ? `${src.name}_${idx + 1}`
+                  : targetName,
+              });
+              onNotify(`Pasted variable properties at row ${idx + 1}`);
+            }}
+          >
+            <span>Paste</span>
+          </button>
+          <button
+            type="button"
+            className="context-menu-item"
+            disabled={!allVars[ctxMenu.idx]}
+            onClick={() => {
+              const target = allVars[ctxMenu.idx];
+              setCtxMenu(null);
+              if (!target) return;
+              onDeleteColumn(ctxMenu.idx, target.name);
+            }}
+          >
+            <span>Clear</span>
+          </button>
+          <div className="context-menu-sep" />
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const idx = ctxMenu.idx;
+              setCtxMenu(null);
+              onInsertVariableAt(idx);
+            }}
+          >
+            <span>Insert Variable</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

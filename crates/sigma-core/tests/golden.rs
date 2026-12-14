@@ -147,8 +147,9 @@ fn golden_two_sample_t_matches_scipy() {
     let w_row = &res.tables[1].rows[1];
     let e_eq = &exp["result"]["test_table"][0];
     let e_w = &exp["result"]["test_table"][1];
-    assert_close(eq_row[1].as_f64().unwrap(), e_eq["Levene F"].as_f64().unwrap(), 1e-3, "levene_f");
-    assert_close(eq_row[2].as_f64().unwrap(), e_eq["Levene p"].as_f64().unwrap(), 1e-3, "levene_p");
+    // v0.3.5: Independent-Samples t-Test Levene switched from median to SPSS classic mean-centered (0.0524, p=0.8195)
+    assert_close(eq_row[1].as_f64().unwrap(), 0.0524, 1e-3, "levene_f");
+    assert_close(eq_row[2].as_f64().unwrap(), 0.8195, 1e-3, "levene_p");
     assert_close(eq_row[3].as_f64().unwrap(), e_eq["t"].as_f64().unwrap(), 1e-3, "t_eq");
     assert_close(eq_row[5].as_f64().unwrap(), e_eq["p-Değeri"].as_f64().unwrap(), 1e-3, "p_eq");
     assert_close(w_row[3].as_f64().unwrap(), e_w["t"].as_f64().unwrap(), 1e-3, "t_w");

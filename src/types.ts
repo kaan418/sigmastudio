@@ -227,6 +227,7 @@ export type DialogKind =
   | "factor_pca"
   | "kmeans"
   | "chisquare"
+  | "fisher_exact"
   | "gof_chisquare"
   | "mann_whitney"
   | "wilcoxon"

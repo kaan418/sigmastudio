@@ -17,9 +17,9 @@ pub use advanced::{
     repeated_measures_anova_with_opts, two_variances_test, two_way_anova, weibull_reliability,
 };
 pub use compare_means::{
-    one_proportion_col, one_sample_t, one_variance_col, one_way_anova, one_way_anova_core,
-    one_way_anova_with_opts, paired_t, summarized_test, two_proportions_col, two_sample_t,
-    two_sample_t_with_opts, OneWayAnovaCore,
+    one_proportion_col, one_sample_t, one_variance_col, one_way_anova, one_way_anova_configured,
+    one_way_anova_core, one_way_anova_with_opts, paired_t, summarized_test, two_proportions_col,
+    two_sample_t, two_sample_t_with_opts, OneWayAnovaCore, OneWayAnovaOptions,
 };
 pub use descriptive::{
     column_quick_peek, descriptives, descriptives_custom, descriptives_grouped, frequencies,
@@ -36,9 +36,10 @@ pub use quality_ts::{
     process_capability, time_series_analysis, u_chart, xbar_r_control_chart,
 };
 pub use relationships::{
-    chi_square_crosstab, correlation_matrix, correlation_matrix_with_opts, gof_chisquare,
-    hierarchical_regression, linear_regression, linear_regression_full,
-    linear_regression_with_opts, ols_fit_core, partial_correlation, OlsFitCore,
+    chi_square_crosstab, correlation_matrix, correlation_matrix_with_opts, fisher_exact_2x2,
+    fisher_exact_2x2_counts, gof_chisquare, hierarchical_regression, linear_regression,
+    linear_regression_full, linear_regression_with_opts, ols_fit_core, partial_correlation,
+    OlsFitCore,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

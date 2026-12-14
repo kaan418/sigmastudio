@@ -5,6 +5,7 @@ use crate::stats::{
 };
 use nalgebra::{DMatrix, DVector};
 use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
+use statrs::function::gamma::ln_gamma;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn pearson_r_p(x: &[f64], y: &[f64]) -> (f64, f64) {
@@ -1585,7 +1586,7 @@ pub fn chi_square_crosstab(
         let mut erow = vec![serde_json::json!(r)];
         for (ci, c) in c_list.iter().enumerate() {
             let obs = *counts.get(&(r.clone(), c.clone())).unwrap_or(&0) as f64;
-            let exp = (row_totals[ri] * col_totals[ci]) as f64 / n as f64;
+            let exp = (row_totals[ri] as f64 * col_totals[ci] as f64) / n as f64;
             exp_flat.push(exp);
             if exp > 0.0 {
                 chi2 += (obs - exp).powi(2) / exp;
@@ -1628,7 +1629,168 @@ pub fn chi_square_crosstab(
         r_code: format!("chisq.test(table(data[[\"{row_col}\"]], data[[\"{col_col}\"]]))"),
         spss_syntax: format!("CROSSTABS /TABLES={row_col} BY {col_col} /STATISTICS=CHISQ PHI /CELLS=COUNT EXPECTED."),
         save_columns: None,
-        guards: crate::stats::guards::check_chi_square(&exp_flat, r_list.len(), c_list.len()),
+        guards: crate::stats::guards::check_chi_square(&exp_flat, r_list.len(), c_list.len(), row_col, col_col, alpha),
+        sample_note: None,
+    })
+}
+
+fn log_binom(n: usize, k: usize) -> f64 {
+    if k > n {
+        return f64::NEG_INFINITY;
+    }
+    ln_gamma((n + 1) as f64) - ln_gamma((k + 1) as f64) - ln_gamma((n - k + 1) as f64)
+}
+
+pub fn fisher_exact_2x2_counts(a: usize, b: usize, c: usize, d: usize) -> (f64, f64, f64, f64) {
+    let r1 = a + b;
+    let r2 = c + d;
+    let c1 = a + c;
+    let n = r1 + r2;
+    if n == 0 {
+        return (1.0, 1.0, 1.0, f64::NAN);
+    }
+    let min_x = c1.saturating_sub(r2);
+    let max_x = r1.min(c1);
+    let log_denom = log_binom(n, c1);
+    let pmf = |x: usize| -> f64 {
+        (log_binom(r1, x) + log_binom(r2, c1 - x) - log_denom).exp()
+    };
+    let p_obs = pmf(a);
+    let mut p_two = 0.0;
+    let mut p_less = 0.0;
+    let mut p_greater = 0.0;
+    for x in min_x..=max_x {
+        let p = pmf(x);
+        if p <= p_obs * (1.0 + 1e-12) {
+            p_two += p;
+        }
+        if x <= a {
+            p_less += p;
+        }
+        if x >= a {
+            p_greater += p;
+        }
+    }
+    let ad = a as f64 * d as f64;
+    let bc = b as f64 * c as f64;
+    let or = if bc > 0.0 {
+        ad / bc
+    } else if ad > 0.0 {
+        f64::INFINITY
+    } else {
+        f64::NAN
+    };
+    (p_two.clamp(0.0, 1.0), p_less.clamp(0.0, 1.0), p_greater.clamp(0.0, 1.0), or)
+}
+
+pub fn fisher_exact_2x2(
+    ds: &Dataset,
+    row_col: &str,
+    col_col: &str,
+    alpha: f64,
+) -> Result<AnalysisResult, String> {
+    let rv = ds.labeled_values(row_col)?;
+    let cv = ds.labeled_values(col_col)?;
+    let mut r_cats = BTreeSet::new();
+    let mut c_cats = BTreeSet::new();
+    let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (ro, co) in rv.into_iter().zip(cv) {
+        if let (Some(r), Some(c)) = (ro, co) {
+            r_cats.insert(r.clone());
+            c_cats.insert(c.clone());
+            *counts.entry((r, c)).or_insert(0) += 1;
+        }
+    }
+    let r_list: Vec<String> = r_cats.into_iter().collect();
+    let c_list: Vec<String> = c_cats.into_iter().collect();
+    if r_list.len() != 2 || c_list.len() != 2 {
+        return Err(format!(
+            "Fisher's Exact Test requires an exact 2×2 contingency table (found {}×{}).",
+            r_list.len(),
+            c_list.len()
+        ));
+    }
+
+    let a = *counts.get(&(r_list[0].clone(), c_list[0].clone())).unwrap_or(&0);
+    let b = *counts.get(&(r_list[0].clone(), c_list[1].clone())).unwrap_or(&0);
+    let c = *counts.get(&(r_list[1].clone(), c_list[0].clone())).unwrap_or(&0);
+    let d = *counts.get(&(r_list[1].clone(), c_list[1].clone())).unwrap_or(&0);
+    let n = a + b + c + d;
+    if n == 0 {
+        return Err("Fisher's Exact Test requires at least one valid observation.".into());
+    }
+
+    let (p_two, p_less, p_greater, or) = fisher_exact_2x2_counts(a, b, c, d);
+    let reject = p_two < alpha;
+
+    let or_str = if or.is_finite() {
+        format!("{:.4}", or)
+    } else if or.is_infinite() {
+        "∞".into()
+    } else {
+        "—".into()
+    };
+    let ci_str = if a > 0 && b > 0 && c > 0 && d > 0 {
+        let z = Normal::standard().inverse_cdf(1.0 - alpha / 2.0);
+        let se_ln = (1.0 / a as f64 + 1.0 / b as f64 + 1.0 / c as f64 + 1.0 / d as f64).sqrt();
+        let ln_or = or.ln();
+        format!("[{:.4}, {:.4}]", (ln_or - z * se_ln).exp(), (ln_or + z * se_ln).exp())
+    } else {
+        "—".into()
+    };
+    let pct = ((1.0 - alpha) * 100.0).round() as i32;
+
+    let obs_headers = vec![row_col.to_string(), c_list[0].clone(), c_list[1].clone(), "Total".into()];
+    let obs_rows = vec![
+        vec![serde_json::json!(r_list[0]), serde_json::json!(a), serde_json::json!(b), serde_json::json!(a + b)],
+        vec![serde_json::json!(r_list[1]), serde_json::json!(c), serde_json::json!(d), serde_json::json!(c + d)],
+    ];
+
+    let test_rows = vec![vec![
+        serde_json::json!("Fisher's Exact Test (2×2)"),
+        serde_json::json!(round4(p_two)),
+        serde_json::json!(round4(p_less)),
+        serde_json::json!(round4(p_greater)),
+        serde_json::json!(or_str),
+        serde_json::json!(ci_str),
+        serde_json::json!(n),
+    ]];
+
+    Ok(AnalysisResult {
+        title: format!("Fisher's Exact Test (2×2) — {row_col} × {col_col}"),
+        decision: format!(
+            "Exact two-sided p = {p_two:.4} {} {alpha:.2} → {} (OR = {or_str}).",
+            if reject { "<" } else { "≥" },
+            if reject { "Reject H₀; significant association" } else { "Fail to reject H₀ (independent)" }
+        ),
+        apa: Some(format!(
+            "Fisher's exact test revealed {} association between {row_col} and {col_col} ({}, OR = {or_str}).",
+            if reject { "a statistically significant" } else { "no significant" },
+            fmt_p_apa(p_two)
+        )),
+        reject_h0: Some(reject),
+        decision_tone: None,
+        tables: vec![
+            StatTable { caption: "Observed 2×2 Crosstabulation".into(), headers: obs_headers, rows: obs_rows },
+            StatTable {
+                caption: "Fisher's Exact Test".into(),
+                headers: vec![
+                    "Test".into(),
+                    "Two-Sided p".into(),
+                    "One-Sided (<) p".into(),
+                    "One-Sided (>) p".into(),
+                    "Odds Ratio".into(),
+                    format!("{pct}% CI (OR)"),
+                    "N".into(),
+                ],
+                rows: test_rows,
+            },
+        ],
+        charts: vec![],
+        r_code: format!("fisher.test(table(data[[\"{row_col}\"]], data[[\"{col_col}\"]]))"),
+        spss_syntax: format!("CROSSTABS /TABLES={row_col} BY {col_col}\n  /STATISTICS=CHISQ\n  /METHOD=EXACT."),
+        save_columns: None,
+        guards: vec![],
         sample_note: None,
     })
 }

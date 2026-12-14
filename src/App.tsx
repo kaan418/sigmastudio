@@ -46,6 +46,7 @@ type ViewMode = "data" | "variable" | "split" | "output";
 
 const GRID_WINDOW_SIZE = 400;
 const GRID_WINDOW_BUFFER = 80;
+const PASSIVE_BLOCK = 40;
 
 export default function App() {
   const [view, setView] = useState<ViewMode>("data");
@@ -77,6 +78,8 @@ export default function App() {
   const [meta, setMeta] = useState<DatasetMetaDto | null>(null);
   const [slice, setSlice] = useState<GridSlice | null>(null);
   const [dataRev, setDataRev] = useState(0);
+  const [rowBlockFloor, setRowBlockFloor] = useState(PASSIVE_BLOCK);
+  const [colBlockFloor, setColBlockFloor] = useState(PASSIVE_BLOCK);
   const [peek, setPeek] = useState<ColumnPeek | null>(null);
   const [selection, setSelection] = useState<GridSelection>({
     anchor: { r: 0, c: 0 },
@@ -179,9 +182,15 @@ export default function App() {
         const m = await api.getDatasetMeta();
         if (myGen !== loadGenRef.current) return;
         setMeta(m);
+        if (!keepWindow) {
+          setRowBlockFloor(PASSIVE_BLOCK);
+          setColBlockFloor(PASSIVE_BLOCK);
+        }
+        const dispR = Math.max(keepWindow ? rowBlockFloor : PASSIVE_BLOCK, m.total_rows + PASSIVE_BLOCK);
+        const dispC = Math.max(keepWindow ? colBlockFloor : PASSIVE_BLOCK, m.total_cols + 16);
         setSelection((prev) => {
-          const maxR = Math.max(0, m.total_rows - 1);
-          const maxC = Math.max(0, m.total_cols - 1);
+          const maxR = Math.max(0, dispR - 1);
+          const maxC = Math.max(0, dispC - 1);
           return {
             anchor: { r: Math.min(prev.anchor.r, maxR), c: Math.min(prev.anchor.c, maxC) },
             focus: { r: Math.min(prev.focus.r, maxR), c: Math.min(prev.focus.c, maxC) },
@@ -307,9 +316,12 @@ export default function App() {
   }, [refreshData, showLabels, notify]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const totalRows = meta?.total_rows ?? 0;
+  const activeRows = meta?.total_rows ?? 0;
+  const activeCols = meta?.total_cols ?? 0;
+  const displayRows = Math.max(rowBlockFloor, activeRows + PASSIVE_BLOCK);
+  const displayCols = Math.max(colBlockFloor, activeCols + 16);
   const rowVirtualizer = useVirtualizer({
-    count: totalRows,
+    count: displayRows,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 28,
     overscan: 12,
@@ -446,12 +458,18 @@ export default function App() {
             : selAnchor.parentElement?.closest?.(".output-layout"))
       );
       if (inOutput || selInOutput) return;
-      const maxR = Math.max(0, meta.total_rows - 1);
-      const maxC = Math.max(0, meta.total_cols - 1);
+      const maxR = Math.max(0, displayRows - 1);
+      const maxC = Math.max(0, displayCols - 1);
 
       const moveFocusOrCollapse = (nr: number, nc: number, extend: boolean) => {
-        const cr = Math.max(0, Math.min(maxR, nr));
-        const cc = Math.max(0, Math.min(maxC, nc));
+        if (nr >= displayRows - 5) {
+          setRowBlockFloor((f) => Math.max(f, nr + PASSIVE_BLOCK));
+        }
+        if (nc >= displayCols - 3) {
+          setColBlockFloor((f) => Math.max(f, nc + PASSIVE_BLOCK));
+        }
+        const cr = Math.max(0, nr);
+        const cc = Math.max(0, nc);
         setSelection((prev) =>
           extend ? { anchor: prev.anchor, focus: { r: cr, c: cc } } : { anchor: { r: cr, c: cc }, focus: { r: cr, c: cc } }
         );
@@ -460,7 +478,26 @@ export default function App() {
 
       if (mod && keyLower === "a") {
         e.preventDefault();
-        setSelection({ anchor: { r: 0, c: 0 }, focus: { r: maxR, c: maxC } });
+        const selMaxR = activeRows > 0 ? activeRows - 1 : maxR;
+        const selMaxC = activeCols > 0 ? activeCols - 1 : maxC;
+        setSelection({ anchor: { r: 0, c: 0 }, focus: { r: selMaxR, c: selMaxC } });
+        return;
+      }
+
+      if (mod && keyLower === "x") {
+        if (hasTextSelection) return;
+        e.preventDefault();
+        const b = selectionBounds(selection);
+        await safeRun(async () => {
+          const tsv = await api.copyRangeTsv(b.r1, b.c1, b.r2, b.c2, showLabels);
+          await navigator.clipboard.writeText(tsv);
+          if (b.r1 < activeRows && b.c1 < activeCols) {
+            await api.clearRange(b.r1, b.c1, b.r2, b.c2);
+            await refreshData();
+            setIsDirty(true);
+          }
+          notify(b.isSingle ? `Cut R${b.r1 + 1}C${b.c1 + 1}` : `Cut ${b.rows}×${b.cols} cells`);
+        });
         return;
       }
 
@@ -499,14 +536,14 @@ export default function App() {
       if (e.key === "Enter" || e.key === "F2") {
         e.preventDefault();
         const loadedRow = getRowAt(selection.anchor.r);
-        if (!loadedRow) return;
-        const curRaw = loadedRow[selection.anchor.c]?.raw ?? "";
+        const curRaw = loadedRow?.[selection.anchor.c]?.raw ?? "";
         setEditing({ r: selection.anchor.r, c: selection.anchor.c, val: curRaw });
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         const b = selectionBounds(selection);
+        if (b.r1 >= activeRows || b.c1 >= activeCols) return;
         await safeRun(async () => {
           await api.clearRange(b.r1, b.c1, b.r2, b.c2);
           await refreshData();
@@ -516,13 +553,12 @@ export default function App() {
       }
       if (!mod && !e.altKey && e.key.length === 1) {
         e.preventDefault();
-        if (!getRowAt(selection.anchor.r)) return;
         setEditing({ r: selection.anchor.r, c: selection.anchor.c, val: e.key });
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, addVarModal, editing, selection, showLabels, getRowAt, meta, refreshData, notify, safeRun, rowVirtualizer]);
+  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, addVarModal, editing, selection, showLabels, getRowAt, meta, activeRows, activeCols, displayRows, displayCols, refreshData, notify, safeRun, rowVirtualizer]);
 
   // Multi-cell Ctrl+V paste in Data View / Split View
   useEffect(() => {
@@ -669,15 +705,24 @@ export default function App() {
     if (!editing) return;
     const { r, c, val } = editing;
     setEditing(null);
+    const isPassive = r >= activeRows || c >= activeCols;
+    const prevRaw = isPassive ? "" : (getRowAt(r)?.[c]?.raw ?? "");
+    const isNoop = (isPassive && val.trim() === "") || (!isPassive && val === prevRaw);
     try {
-      await api.setCell(r, c, val);
-      await refreshData();
-      setIsDirty(true);
+      if (!isNoop) {
+        await api.setCell(r, c, val);
+        await refreshData();
+        setIsDirty(true);
+      }
       if (moveDr !== 0 || moveDc !== 0) {
-        const maxR = Math.max(0, (meta?.total_rows ?? 1) - 1);
-        const maxC = Math.max(0, (meta?.total_cols ?? 1) - 1);
-        const nr = Math.max(0, Math.min(maxR, r + moveDr));
-        const nc = Math.max(0, Math.min(maxC, c + moveDc));
+        const nr = Math.max(0, r + moveDr);
+        const nc = Math.max(0, c + moveDc);
+        if (nr >= displayRows - 5) {
+          setRowBlockFloor((f) => Math.max(f, nr + PASSIVE_BLOCK));
+        }
+        if (nc >= displayCols - 3) {
+          setColBlockFloor((f) => Math.max(f, nc + PASSIVE_BLOCK));
+        }
         setSelectedCell({ r: nr, c: nc });
         rowVirtualizer.scrollToIndex(nr, { align: "auto" });
       }
@@ -734,6 +779,62 @@ export default function App() {
 
   const selBounds = selectionBounds(selection);
 
+  const handleCutRange = (r1: number, c1: number, r2: number, c2: number) =>
+    safeRun(async () => {
+      const tsv = await api.copyRangeTsv(r1, c1, r2, c2, showLabels);
+      await navigator.clipboard.writeText(tsv);
+      if (r1 < activeRows && c1 < activeCols) {
+        await api.clearRange(r1, c1, r2, c2);
+        await refreshData();
+        setIsDirty(true);
+      }
+      notify("Cut selection to clipboard");
+    });
+
+  const handleCopyRange = (r1: number, c1: number, r2: number, c2: number) =>
+    safeRun(async () => {
+      const tsv = await api.copyRangeTsv(r1, c1, r2, c2, showLabels);
+      await navigator.clipboard.writeText(tsv);
+      notify("Copied selection to clipboard");
+    });
+
+  const handlePasteAt = (r: number, c: number) =>
+    safeRun(async () => {
+      const text = await navigator.clipboard.readText();
+      if (!text) return;
+      await api.pasteTsv(r, c, text);
+      await refreshData();
+      setIsDirty(true);
+      notify(`Pasted clipboard block at R${r + 1}C${c + 1}`);
+    });
+
+  const handleClearRange = (r1: number, c1: number, r2: number, c2: number) => {
+    if (r1 >= activeRows || c1 >= activeCols) return;
+    return safeRun(async () => {
+      await api.clearRange(r1, c1, r2, c2);
+      await refreshData();
+      setIsDirty(true);
+    });
+  };
+
+  const handleInsertRowAt = (r: number) => {
+    if (r >= activeRows || activeCols === 0) return;
+    return safeRun(async () => {
+      await api.insertRow(r);
+      await refreshData();
+      setIsDirty(true);
+      notify(`Inserted case at row ${r + 1}`);
+    });
+  };
+
+  const handleInsertColumnAt = (c: number) =>
+    safeRun(async () => {
+      await api.insertColumn(c, null, false);
+      await refreshData();
+      setIsDirty(true);
+      notify(`Inserted variable at column ${c + 1}`);
+    });
+
   const renderDataPane = () => (
     <DataGridPane
       wasmLoad={wasmLoad}
@@ -744,6 +845,8 @@ export default function App() {
       scrollRef={scrollRef}
       meta={meta}
       allVars={allVars}
+      displayRows={displayRows}
+      displayCols={displayCols}
       selection={selection}
       setSelection={setSelection}
       editing={editing}
@@ -755,6 +858,12 @@ export default function App() {
       dragModeRef={dragModeRef}
       headerDraggedRef={headerDraggedRef}
       onPeekColumn={handlePeekColumn}
+      onCutRange={handleCutRange}
+      onCopyRange={handleCopyRange}
+      onPasteAt={handlePasteAt}
+      onClearRange={handleClearRange}
+      onInsertRowAt={handleInsertRowAt}
+      onInsertColumnAt={handleInsertColumnAt}
     />
   );
 
@@ -1032,6 +1141,8 @@ export default function App() {
                   notify(`Deleted variable '${name}'`);
                 })
               }
+              onInsertVariableAt={handleInsertColumnAt}
+              onNotify={notify}
             />
           )}
 
@@ -1055,7 +1166,7 @@ export default function App() {
               onClick={() => setAboutOpen(true)}
               title="About SigmaStudio"
             >
-              SigmaStudio v0.3.4
+              SigmaStudio v0.3.5
             </button>
             <span className="status-mono">
               {meta
@@ -1240,7 +1351,7 @@ export default function App() {
       <AboutModal
         open={aboutOpen}
         isWebDemo={isWebDemo}
-        version="0.3.4"
+        version="0.3.5"
         onClose={() => setAboutOpen(false)}
         onOpenUpdater={() => {
           setAboutOpen(false);
@@ -1249,7 +1360,7 @@ export default function App() {
       />
 
       {!isWebDemo && (
-        <UpdaterModal open={updaterOpen} currentVersion="0.3.4" onClose={() => setUpdaterOpen(false)} />
+        <UpdaterModal open={updaterOpen} currentVersion="0.3.5" onClose={() => setUpdaterOpen(false)} />
       )}
 
       <CloseConfirmModal

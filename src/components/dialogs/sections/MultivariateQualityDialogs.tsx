@@ -347,14 +347,20 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
         </>
       )}
 
-      {dialog === "chisquare" && (
+      {(dialog === "chisquare" || dialog === "fisher_exact") && (
         <>
-          <div className="modal-hint">Builds a contingency crosstabulation and runs Pearson's Chi-Square test of independence with Cramér's V.</div>
+          <div className="modal-hint">
+            {dialog === "fisher_exact"
+              ? "Computes exact two-sided and one-sided hypergeometric p-values plus Odds Ratio for 2×2 tables (ideal when expected cell counts < 5)."
+              : "Builds a contingency crosstabulation and runs Pearson's Chi-Square test of independence with Cramér's V."}
+          </div>
           <div className="field-row">
             <div className="field"><label>Row Variable</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
             <div className="field"><label>Column Variable</label><select value={colB} onChange={(e) => setColB(e.target.value)}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
           </div>
-          <div className="check-row"><label><input type="checkbox" checked={opt1} onChange={(e) => setOpt1(e.target.checked)} /> Show Expected Counts table</label></div>
+          {dialog === "chisquare" && (
+            <div className="check-row"><label><input type="checkbox" checked={opt1} onChange={(e) => setOpt1(e.target.checked)} /> Show Expected Counts table</label></div>
+          )}
         </>
       )}
 

@@ -1,17 +1,18 @@
 use crate::dataset::Dataset;
 use crate::stats::{
     ancova_one_way, chi_square_crosstab, correlation_matrix_with_opts, cox_proportional_hazards,
-    descriptives_custom, doe_factorial, factor_pca, frequencies_custom, friedman_test,
+    descriptives_custom, doe_factorial, factor_pca, fisher_exact_2x2, frequencies_custom,
+    friedman_test,
     gage_rr_crossed, gof_chisquare, graphical_summary, hierarchical_regression,
     imr_control_chart, kaplan_meier_survival, kmeans_clustering, kruskal_wallis_with_opts,
     linear_regression_full, logistic_regression_with_opts, mann_whitney_test, manova_one_way,
     mcnemar_test, means_report, missing_value_pattern, mixed_linear_model, normality,
-    one_proportion_col, one_sample_t, one_variance_col, one_way_anova_with_opts, p_chart,
+    one_proportion_col, one_sample_t, one_variance_col, one_way_anova_configured, p_chart,
     paired_t, partial_correlation, power_analysis_with_opts, probability_calc, process_capability,
     ratio_stats, reliability_cronbach, repeated_measures_anova_with_opts, standalone_graph,
     summarized_test, time_series_analysis, two_proportions_col, two_sample_t_with_opts,
     two_variances_test, two_way_anova, u_chart, weibull_reliability, wilcoxon_test,
-    xbar_r_control_chart, AnalysisResult,
+    xbar_r_control_chart, AnalysisResult, OneWayAnovaOptions,
 };
 use crate::transform::{
     aggregate_by_group, clean_empty_rows, clean_text_columns, compute_variable, filter_indices,
@@ -56,6 +57,18 @@ fn default_bonferroni() -> String {
 
 fn default_none() -> String {
     "none".to_string()
+}
+
+fn default_levene_mean() -> String {
+    "mean".to_string()
+}
+
+fn default_dunnett_side() -> String {
+    "two-sided".to_string()
+}
+
+fn default_missing_analysis() -> String {
+    "analysis".to_string()
 }
 
 /// Active non-destructive case filter applied before statistical analyses.
@@ -191,6 +204,34 @@ pub enum AnalysisRequest {
         show_holm: bool,
         #[serde(default)]
         show_fdr: bool,
+        #[serde(default)]
+        show_lsd: bool,
+        #[serde(default)]
+        show_scheffe: bool,
+        #[serde(default)]
+        show_tamhane_t2: bool,
+        #[serde(default)]
+        show_dunnett: bool,
+        #[serde(default)]
+        dunnett_control: Option<String>,
+        #[serde(default = "default_dunnett_side")]
+        dunnett_side: String,
+        #[serde(default)]
+        show_duncan: bool,
+        #[serde(default = "default_levene_mean")]
+        levene_method: String,
+        #[serde(default = "default_true")]
+        show_descriptives: bool,
+        #[serde(default = "default_true")]
+        show_homogeneity: bool,
+        #[serde(default = "default_true")]
+        show_welch: bool,
+        #[serde(default)]
+        show_brown_forsythe: bool,
+        #[serde(default)]
+        show_means_plot: bool,
+        #[serde(default = "default_missing_analysis")]
+        missing_mode: String,
     },
     TwoWayAnova {
         val_col: String,
@@ -306,6 +347,12 @@ pub enum AnalysisRequest {
         alpha: f64,
         #[serde(default = "default_true")]
         show_expected: bool,
+    },
+    FisherExact {
+        row_col: String,
+        col_col: String,
+        #[serde(default = "default_alpha")]
+        alpha: f64,
     },
     GofChiSquare {
         column: String,
@@ -716,17 +763,44 @@ pub fn execute_analysis_request(
             show_games_howell,
             show_holm,
             show_fdr,
-        } => one_way_anova_with_opts(
-            ds,
-            val_col,
-            grp_col,
-            *alpha,
-            *show_tukey,
-            *show_bonferroni,
-            *show_games_howell,
-            *show_holm,
-            *show_fdr,
-        ),
+            show_lsd,
+            show_scheffe,
+            show_tamhane_t2,
+            show_dunnett,
+            dunnett_control,
+            dunnett_side,
+            show_duncan,
+            levene_method,
+            show_descriptives,
+            show_homogeneity,
+            show_welch,
+            show_brown_forsythe,
+            show_means_plot,
+            missing_mode,
+        } => {
+            let opts = OneWayAnovaOptions {
+                show_tukey: *show_tukey,
+                show_bonferroni: *show_bonferroni,
+                show_games_howell: *show_games_howell,
+                show_holm: *show_holm,
+                show_fdr: *show_fdr,
+                show_lsd: *show_lsd,
+                show_scheffe: *show_scheffe,
+                show_tamhane_t2: *show_tamhane_t2,
+                show_dunnett: *show_dunnett,
+                dunnett_control: dunnett_control.clone(),
+                dunnett_side: dunnett_side.clone(),
+                show_duncan: *show_duncan,
+                levene_method: levene_method.clone(),
+                show_descriptives: *show_descriptives,
+                show_homogeneity: *show_homogeneity,
+                show_welch: *show_welch,
+                show_brown_forsythe: *show_brown_forsythe,
+                show_means_plot: *show_means_plot,
+                missing_mode: missing_mode.clone(),
+            };
+            one_way_anova_configured(ds, val_col, grp_col, *alpha, &opts)
+        }
         AnalysisRequest::TwoWayAnova {
             val_col,
             factor1,
@@ -828,6 +902,11 @@ pub fn execute_analysis_request(
             alpha,
             show_expected,
         } => chi_square_crosstab(ds, row_col, col_col, *alpha, *show_expected),
+        AnalysisRequest::FisherExact {
+            row_col,
+            col_col,
+            alpha,
+        } => fisher_exact_2x2(ds, row_col, col_col, *alpha),
         AnalysisRequest::GofChiSquare {
             column,
             expected_probs,
@@ -1394,6 +1473,7 @@ fn compute_sample_note(ds: &Dataset, request: &AnalysisRequest) -> Option<String
         }
 
         AnalysisRequest::ChiSquare { row_col, col_col, .. }
+        | AnalysisRequest::FisherExact { row_col, col_col, .. }
         | AnalysisRequest::McNemar { col1: row_col, col2: col_col, .. } => {
             listwise_note(vec![(row_col.as_str(), false), (col_col.as_str(), false)])
         }
@@ -1496,7 +1576,12 @@ fn compute_sample_note(ds: &Dataset, request: &AnalysisRequest) -> Option<String
             listwise_note(checks)
         }
 
-        AnalysisRequest::LogisticRegression { y_col, x_cols, .. } => {
+        AnalysisRequest::LogisticRegression {
+            y_col,
+            x_cols,
+            reference_levels,
+            ..
+        } => {
             let mut checks = vec![(y_col.as_str(), false)];
             for c in x_cols {
                 let is_num = ds
@@ -1505,6 +1590,7 @@ fn compute_sample_note(ds: &Dataset, request: &AnalysisRequest) -> Option<String
                         let m = &ds.variables[ci];
                         m.var_type != crate::dataset::VarType::Text
                             && !matches!(m.measure, crate::dataset::Measure::Nominal | crate::dataset::Measure::Ordinal)
+                            && !reference_levels.contains_key(c)
                     })
                     .unwrap_or(true);
                 checks.push((c.as_str(), is_num));
@@ -1958,6 +2044,9 @@ impl AnalysisRequest {
             }
             Self::ChiSquare {
                 row_col, col_col, ..
+            }
+            | Self::FisherExact {
+                row_col, col_col, ..
             } => {
                 out.push(row_col.clone());
                 out.push(col_col.clone());
@@ -2213,6 +2302,9 @@ impl AnalysisRequest {
                 }
             }
             Self::ChiSquare {
+                row_col, col_col, ..
+            }
+            | Self::FisherExact {
                 row_col, col_col, ..
             } => {
                 remap_str(row_col, map);
