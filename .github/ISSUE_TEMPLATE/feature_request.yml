@@ -13,7 +13,7 @@ body:
   - type: textarea
     id: reference
     attributes:
-      label: Reference Formula / Equivalent in R, SPSS, or Minitab
+      label: Reference Formula / Equivalent in R or other statistics software
       description: Optional link to textbook formula, R function, or NIST reference.
     validations:
       required: false

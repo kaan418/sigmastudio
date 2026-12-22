@@ -84,11 +84,11 @@ pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
 /// long variable names (subtype 13), value labels (records 3/4), and display measure (subtype 11).
 pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
     if bytes.len() < 176 {
-        return Err("File is too small to be a valid SPSS .sav file.".into());
+        return Err("File is too small to be a valid .sav file.".into());
     }
     let magic = &bytes[0..4];
     if magic != b"$FL2" && magic != b"$FL3" {
-        return Err("Not a valid SPSS .sav file (missing $FL2 header).".into());
+        return Err("Not a valid .sav file (missing $FL2 header).".into());
     }
 
     let mut cur = Cursor::new(bytes);

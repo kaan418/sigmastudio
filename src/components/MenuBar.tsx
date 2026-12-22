@@ -101,7 +101,7 @@ export function MenuBar({
               <button className="drop-btn" role="menuitem" onClick={() => onLoadSample("qc", "Manufacturing QC (60 batches)")}><span>Manufacturing Quality (SPC)</span>{hint("60 rows · I-MR/Pareto")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => onLoadSample("clinical", "Clinical Trial (60 patients)")}><span>Clinical Trial (Pre/Post)</span>{hint("60 rows · Paired/Friedman")}</button>
               <div className="drop-sep" />
-              <button className="drop-btn" role="menuitem" onClick={() => { setOpenMenu(null); onExportData("sav"); }}><span>Export SPSS (.sav)...</span>{hint("With labels")}</button>
+              <button className="drop-btn" role="menuitem" onClick={() => { setOpenMenu(null); onExportData("sav"); }}><span>Export .sav...</span>{hint("With labels")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => { setOpenMenu(null); onExportData("xlsx"); }}><span>Export Excel (.xlsx)...</span>{hint("Workbook")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => { setOpenMenu(null); onExportData("csv"); }}><span>Export CSV (.csv)...</span>{hint("Plain text")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => { setOpenMenu(null); onSaveProject(); }}><span>Save Project (.sigma)...</span>{hint("Data + Analyses")}</button>

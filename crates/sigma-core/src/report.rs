@@ -227,7 +227,7 @@ pub fn export_report_html_string(items: &[ReportItem]) -> String {
         }
         if !item.spss_syntax.is_empty() {
             html.push_str(&format!(
-                "<h4>Equivalent SPSS Syntax</h4><pre>{}</pre>",
+                "<h4>Equivalent Command Syntax</h4><pre>{}</pre>",
                 xml_escape(&item.spss_syntax)
             ));
         }
@@ -407,7 +407,7 @@ pub fn export_report_docx_bytes(items: &[ReportItem]) -> Result<Vec<u8>, String>
             }
         }
         if !item.spss_syntax.is_empty() {
-            body.push_str(&docx_paragraph("Equivalent SPSS Syntax:", true, false, 20, Some("475569")));
+            body.push_str(&docx_paragraph("Equivalent Command Syntax:", true, false, 20, Some("475569")));
             for line in item.spss_syntax.lines() {
                 body.push_str(&docx_paragraph(line, false, false, 18, Some("334155")));
             }

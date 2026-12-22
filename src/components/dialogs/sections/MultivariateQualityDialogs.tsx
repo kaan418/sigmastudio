@@ -658,7 +658,7 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
 
       {dialog === "xbar_r_chart" && (
         <>
-          <div className="modal-hint">Builds Minitab-style X-bar (Subgroup Means) and R (Subgroup Ranges) SPC Control Charts using ASTM E2587 constants (A₂, D₃, D₄, d₂).</div>
+          <div className="modal-hint">Builds X-bar (Subgroup Means) and R (Subgroup Ranges) SPC Control Charts using ASTM E2587 constants (A₂, D₃, D₄, d₂).</div>
           <div className="field-row">
             <div className="field"><label>Measurement Column</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
             <div className="field"><label>Subgroup Size (2–10)</label><input type="number" min={2} max={10} value={spcSubgroup} onChange={(e) => setSpcSubgroup(e.target.value)} /></div>

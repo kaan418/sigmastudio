@@ -231,13 +231,14 @@ jobs:
             fi
           done
 
-          # Remove any arch-unqualified SigmaStudio.app.tar.gz(.sig) uploaded by tauri-action
+          # Remove duplicate macOS tarballs(.sig) without a version that tauri-action uploaded
+          # (SigmaStudio.app.tar.gz, SigmaStudio_aarch64.app.tar.gz, SigmaStudio_x64.app.tar.gz)
           DUP_IDS=$(gh api --paginate "repos/${REPO}/releases/${RELEASE_ID}/assets" \
-            --jq '.[] | select(.name == "SigmaStudio.app.tar.gz" or .name == "SigmaStudio.app.tar.gz.sig") | .id')
+            --jq '.[] | select(.name | test("^SigmaStudio(_(aarch64|x64))?\\.app\\.tar\\.gz(\\.sig)?$")) | .id')
           while IFS= read -r DUP_ID; do
             if [[ "${DUP_ID}" =~ ^[0-9]+$ ]]; then
               gh api -X DELETE "repos/${REPO}/releases/assets/${DUP_ID}" || echo "Warning: failed to remove duplicate asset ${DUP_ID}"
-              echo "Removed duplicate arch-unqualified macOS asset (${DUP_ID})"
+              echo "Removed duplicate unversioned macOS asset (${DUP_ID})"
             fi
           done <<< "${DUP_IDS}"
 

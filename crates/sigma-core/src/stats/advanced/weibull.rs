@@ -398,7 +398,7 @@ pub fn weibull_reliability(
         ],
         r_code,
         spss_syntax: format!(
-            "* Minitab / Reliability equivalent:\n* Distribution ID / Parametric Distribution Analysis (Weibull MLE) on {time_col}"
+            "* Command equivalent (reliability):\n* Distribution ID / Parametric Distribution Analysis (Weibull MLE) on {time_col}"
         ),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

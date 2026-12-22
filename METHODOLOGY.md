@@ -1,6 +1,6 @@
 # Statistical Methodology & Numerical Conventions
 
-SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust (`f64` IEEE-754 double precision) with zero Python or C runtime dependencies. Because SPSS, Minitab, R, and SciPy occasionally differ in statistical definitions (e.g., quantile interpolation, ANOVA sums of squares, or SPC within-group sigma estimators), this document states the exact formulas and conventions implemented in SigmaStudio.
+SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust (`f64` IEEE-754 double precision) with zero Python or C runtime dependencies. Because statistics packages (including R and SciPy) occasionally differ in statistical definitions (e.g., quantile interpolation, ANOVA sums of squares, or SPC within-group sigma estimators), this document states the exact formulas and conventions implemented in SigmaStudio.
 
 ---
 
@@ -19,21 +19,21 @@ SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust
 
 | Statistic | Convention / Formula | Reference Parity |
 |---|---|---|
-| **Sample SD / Variance** | $ddof = 1$ (denominator $n - 1$) | SPSS, R (`sd`), Minitab, SciPy (`ddof=1`) |
+| **Sample SD / Variance** | $ddof = 1$ (denominator $n - 1$) | R (`sd`), SciPy (`ddof=1`), common desktop statistics packages |
 | **Quantiles ($Q_1$, Median, $Q_3$)** | **Hyndman–Fan Type 7** linear interpolation at $p(n - 1)$ | R default (`type = 7`), NumPy/SciPy default |
-| **Skewness ($G_1$)** | Unbiased Fisher–Pearson: $\frac{\sqrt{n(n-1)}}{n-2}\cdot \frac{m_3}{m_2^{3/2}}$ ($n \ge 3$) | SPSS, Minitab, SciPy (`bias=False`) |
-| **Excess Kurtosis ($G_2$)** | Unbiased Fisher excess: $\frac{n-1}{(n-2)(n-3)}\left[(n+1)\left(\frac{m_4}{m_2^2}-3\right)+6\right]$ ($n \ge 4$) | SPSS, Minitab, SciPy (`bias=False`) |
+| **Skewness ($G_1$)** | Unbiased Fisher–Pearson: $\frac{\sqrt{n(n-1)}}{n-2}\cdot \frac{m_3}{m_2^{3/2}}$ ($n \ge 3$) | SciPy (`bias=False`), common desktop statistics packages |
+| **Excess Kurtosis ($G_2$)** | Unbiased Fisher excess: $\frac{n-1}{(n-2)(n-3)}\left[(n+1)\left(\frac{m_4}{m_2^2}-3\right)+6\right]$ ($n \ge 4$) | SciPy (`bias=False`), common desktop statistics packages |
 | **Shapiro–Wilk ($W$)** | Royston's Algorithm **AS R94** ($3 \le n \le 5000$) | R (`shapiro.test`), SciPy (`shapiro`) |
-| **Anderson–Darling ($A^2$)** | Step-function $A^2$ with Stephens finite-sample adjustment $A^{*2} = A^2(1 + \frac{0.75}{n} + \frac{2.25}{n^2})$ | Minitab Graphical Summary, `nortest::ad.test` |
+| **Anderson–Darling ($A^2$)** | Step-function $A^2$ with Stephens finite-sample adjustment $A^{*2} = A^2(1 + \frac{0.75}{n} + \frac{2.25}{n^2})$ | `nortest::ad.test`, quality-engineering graphical summaries |
 | **Kolmogorov–Smirnov** | Two-sided K–S distance $D$ against fitted $\mathcal{N}(\bar{x}, s)$ with the **Lilliefors** correction (Dallal–Wilkinson / Stephens $p$) | `nortest::lillie.test` |
-| **Ratio Statistics** | Median ratio, Price-Related Differential ($\text{PRD} = \bar{r} / (\sum y / \sum x)$), Coefficient of Dispersion ($\text{COD}$) | SPSS `RATIO STATISTICS` |
+| **Ratio Statistics** | Median ratio, Price-Related Differential ($\text{PRD} = \bar{r} / (\sum y / \sum x)$), Coefficient of Dispersion ($\text{COD}$) | `RATIO STATISTICS` command convention |
 
 ---
 
 ## 3. Comparing Means, Proportions & Variances
 
 - **One-Sample / Paired / Independent t-Tests:** Student's $t$ distribution via `statrs`. Effect sizes report Cohen's $d$ (pooled $s_p$ for independent samples; $d_z = \bar{d}/s_d$ for paired samples). Zero-variance samples return an explicit error rather than `NaN`.
-- **Levene's Test of Homogeneity of Variances:** **Brown–Forsythe (median-centered)** formulation $z_{ij} = |x_{ij} - \tilde{x}_i|$, matching `scipy.stats.levene(center='median')` and Minitab's robust default.
+- **Levene's Test of Homogeneity of Variances:** **Brown–Forsythe (median-centered)** formulation $z_{ij} = |x_{ij} - \tilde{x}_i|$, matching `scipy.stats.levene(center='median')` and the robust default common in quality-engineering software.
 - **Welch's t-Test & Welch ANOVA:** Welch–Satterthwaite effective degrees of freedom; Welch ANOVA uses inverse-variance weights $w_i = n_i / s_i^2$.
 - **One-Way ANOVA Post-Hoc Comparisons:** All three post-hoc tables report differences consistently as **$\text{Group 1} - \text{Group 2}$**:
   - **Tukey HSD:** Studentized range survival function $P(Q_{k,\nu} > q)$ via numerical quadrature.
@@ -59,22 +59,22 @@ SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust
 ## 5. Nonparametric Tests, Quality Control (SPC) & Time Series
 
 - **Mann–Whitney $U$ / Wilcoxon Signed-Rank / Kruskal–Wallis $H$ / Friedman:** Average ranks for ties with standard tie-correction factors; Kruskal–Wallis includes Dunn Bonferroni-adjusted post-hoc; Friedman reports Kendall's $W$; McNemar reports both exact Binomial and Yates continuity-corrected $\chi^2$.
-- **I-MR Control Chart (Minitab SPC Convention):**
+- **I-MR Control Chart (Standard SPC Convention):**
   - Moving range $MR_i = |x_i - x_{i-1}|$, average $\overline{MR}$.
   - Within-process standard deviation estimate: $\hat{\sigma}_{\text{within}} = \overline{MR} / d_2$ with **$d_2 = 1.128$** (subgroup size $n = 2$).
   - Individuals chart: $\text{CL} = \bar{x}$, $\text{UCL}/\text{LCL} = \bar{x} \pm 3\hat{\sigma}_{\text{within}}$.
   - Moving Range chart: $\text{CL} = \overline{MR}$, $\text{UCL} = D_4 \cdot \overline{MR}$ with **$D_4 = 3.267$**, $\text{LCL} = 0$.
 - **Xbar-R Subgroup Control Charts (ASTM E2587):**
-  - Consecutive subgroups of size $n \in \{2,\dots,10\}$ using exact ASTM/Minitab factors $(A_2, D_3, D_4, d_2)$: $\text{UCL}_{\bar{X}} = \overline{\bar{X}} + A_2 \bar{R}$, $\text{LCL}_{\bar{X}} = \overline{\bar{X}} - A_2 \bar{R}$, $\text{UCL}_R = D_4 \bar{R}$, $\text{LCL}_R = D_3 \bar{R}$, $\hat{\sigma}_{\text{within}} = \bar{R} / d_2$. Any trailing remainder $n_{\text{obs}} \bmod n$ is noted in the output caption.
-- **Process Capability Analysis (Normal, AIAG / Minitab Convention):**
+  - Consecutive subgroups of size $n \in \{2,\dots,10\}$ using exact ASTM factors $(A_2, D_3, D_4, d_2)$: $\text{UCL}_{\bar{X}} = \overline{\bar{X}} + A_2 \bar{R}$, $\text{LCL}_{\bar{X}} = \overline{\bar{X}} - A_2 \bar{R}$, $\text{UCL}_R = D_4 \bar{R}$, $\text{LCL}_R = D_3 \bar{R}$, $\hat{\sigma}_{\text{within}} = \bar{R} / d_2$. Any trailing remainder $n_{\text{obs}} \bmod n$ is noted in the output caption.
+- **Process Capability Analysis (Normal, AIAG Convention):**
   - Potential (within): $C_p = (\text{USL} - \text{LSL})/(6\hat{\sigma}_w)$, $C_{pk} = \min\!\big((\bar{x}-\text{LSL})/(3\hat{\sigma}_w),\ (\text{USL}-\bar{x})/(3\hat{\sigma}_w)\big)$ using $\overline{MR}/d_2$ ($n=1$) or $\bar{R}/d_2$ ($n=2\dots10$).
   - Performance (overall): $P_p, P_{pk}$ using sample SD $s$ ($ddof = 1$).
   - Target index $C_{pm}$ uses the plug-in denominator $6\sqrt{s^2 + (\bar{x} - T)^2}$.
-  - Benchmark Z-score follows AIAG/Minitab $Z_{\text{bench}} = \Phi^{-1}(1 - P_{\text{total}})$ for both within and overall tail probabilities.
+  - Benchmark Z-score follows the AIAG $Z_{\text{bench}} = \Phi^{-1}(1 - P_{\text{total}})$ for both within and overall tail probabilities.
 - **Repeated Measures ANOVA (One-Way Within-Subjects):**
   - Cancellation-free residual sum of squares $SS_{\text{err}} = \sum_{i,j}\big((x_{ij} - \bar{x}_{i\cdot}) - (\bar{x}_{\cdot j} - \bar{x}_{\cdot\cdot})\big)^2$, Partial $\eta^2 = SS_{\text{cond}}/(SS_{\text{cond}} + SS_{\text{err}})$, Greenhouse–Geisser $\hat{\varepsilon} = (\operatorname{tr}(C))^2 / \big((k-1)\sum_{a,b} C_{ab}^2\big)$ from the double-centered sample covariance matrix $C$, and Bonferroni-adjusted pairwise paired $t$-tests.
 - **Kaplan–Meier Survival Analysis & Log-Rank Test:**
-  - Single-pass $O(N \log N)$ product-limit estimator $\hat{S}(t) = \prod_{t_j \le t}(1 - d_j / n_j)$, Greenwood standard error $\text{SE}(\hat{S}(t)) = \hat{S}(t)\sqrt{\sum d_j / (n_j(n_j - d_j))}$, **Median Survival** defined as the earliest event time $t_j$ where $\hat{S}(t_j) \le 0.50$ (SPSS `KM` convention; note that R's `survfit` averages $t_j$ with the next event time when $\hat{S}(t)$ lands identically on $0.50$), Restricted Mean Survival Time (RMST) integrated up to each group's maximum observed time $\tau_g$ (SPSS convention), and multi-group Mantel–Cox Log-Rank $\chi^2 = (O - E)^T V^+ (O - E)$ via SVD pseudoinverse with effective rank degrees of freedom.
+  - Single-pass $O(N \log N)$ product-limit estimator $\hat{S}(t) = \prod_{t_j \le t}(1 - d_j / n_j)$, Greenwood standard error $\text{SE}(\hat{S}(t)) = \hat{S}(t)\sqrt{\sum d_j / (n_j(n_j - d_j))}$, **Median Survival** defined as the earliest event time $t_j$ where $\hat{S}(t_j) \le 0.50$ (`KM` command convention; note that R's `survfit` averages $t_j$ with the next event time when $\hat{S}(t)$ lands identically on $0.50$), Restricted Mean Survival Time (RMST) integrated up to each group's maximum observed time $\tau_g$ (the common desktop-package convention), and multi-group Mantel–Cox Log-Rank $\chi^2 = (O - E)^T V^+ (O - E)$ via SVD pseudoinverse with effective rank degrees of freedom.
 - **Time Series:** Linear OLS trend, centered/trailing moving average, lag-$k$ autocorrelation function (ACF), and multi-step trend forecast.
 
 ---
@@ -93,7 +93,7 @@ SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust
 ## 7. Missing Values & File Format Interoperability
 
 - **User-Defined Missing Codes:** Values configured in Variable View (`missing_codes`, e.g., `-99`, `999`) are excluded consistently across all descriptive, parametric, nonparametric, regression, and transform operations.
-- **SPSS `.sav` Engine (`sav.rs`):** 100% pure-Rust reader and writer following the open PSPP/SPSS System File specification. Supports uncompressed (`mode 0`), bytecode-compressed (`mode 1`), and **ZLIB-compressed `.zsav` (`mode 2`)** files, UTF-8 safe truncation, long variable names (record 7 subtype 13), variable labels, value labels (records 3/4), measurement levels (subtype 11), and numeric missing value codes.
+- **`.sav` Engine (`sav.rs`):** 100% pure-Rust reader and writer following the open PSPP System File specification. Supports uncompressed (`mode 0`), bytecode-compressed (`mode 1`), and **ZLIB-compressed `.zsav` (`mode 2`)** files, UTF-8 safe truncation, long variable names (record 7 subtype 13), variable labels, value labels (records 3/4), measurement levels (subtype 11), and numeric missing value codes.
 
 ---
 
@@ -103,7 +103,7 @@ SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust
   - **Cohen's $d$, $d_z$ and Hedges' $g$, $g_z$:** Exact small-sample bias correction $J(\nu) = \exp(\ln\Gamma(\nu/2) - \frac{1}{2}\ln(\nu/2) - \ln\Gamma((\nu-1)/2))$ and two-sided $95\%$ confidence intervals via inversion of the **noncentral $t$-distribution** CDF (composite numerical integration over $\sqrt{\chi^2_\nu / \nu}$).
   - **ANOVA $\eta^2$ and $\omega^2$:** Exact $95\%$ confidence intervals via inversion of the **noncentral $F$-distribution** CDF (Poisson-weighted regularized incomplete beta series), mapped via $\text{CI} = \lambda / (\lambda + N)$.
   - **Pearson $r$:** Two-sided $95\%$ CI via Fisher's $z$-transformation ($z = \operatorname{atanh}(r)$, $\text{SE} = 1/\sqrt{N - 3}$).
-- **One-Way ANOVA Levene Parity (`stats/compare_means.rs`):** Reports both **Based on Mean (Classic SPSS)** and **Based on Median (Brown–Forsythe)** in the *Test of Homogeneity of Variances (Levene)* table; Assumption Guard continues to use median-centered Levene for robustness on skewed data.
+- **One-Way ANOVA Levene Parity (`stats/compare_means.rs`):** Reports both **Based on Mean (classic)** and **Based on Median (Brown–Forsythe)** in the *Test of Homogeneity of Variances (Levene)* table; Assumption Guard continues to use median-centered Levene for robustness on skewed data.
 - **Native Categorical Predictor Dummy Coding (`stats/relationships.rs`, `stats/advanced/regression.rs`):** Text, Nominal, and Ordinal predictors in OLS Linear Regression and Binary Logistic Regression are automatically expanded into $0/1$ dummy indicators with user-selectable reference categories (`reference_levels`).
 
 ---
