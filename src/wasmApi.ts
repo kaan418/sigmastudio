@@ -329,7 +329,7 @@ export const wasmApi = {
     parseJson<AnalysisResult>((await getWorkspace()).run_analysis(JSON.stringify(request))),
 
   pickExternalFileForMerge: async (): Promise<ExternalFileInfo | null> => {
-    const file = await pickBrowserFile(".csv,.txt,.tsv,.sav,.sigma,.sigmastudio,.json");
+    const file = await pickBrowserFile(".csv,.txt,.tsv,.tab,.sav,.sigma,.sigmastudio,.json");
     if (!file) return null;
     const ws = await getWorkspace();
     const bytes = await readFileBytesChecked(file);
@@ -352,7 +352,7 @@ export const wasmApi = {
   openFileDialog: async (): Promise<
     { kind: "project"; project: OpenedProjectDto } | { kind: "data"; meta: DatasetMetaDto } | null
   > => {
-    const file = await pickBrowserFile(".sigma,.sigmastudio,.sav,.csv,.txt,.tsv,.json,.xlsx,.xls");
+    const file = await pickBrowserFile(".sigma,.sigmastudio,.sav,.csv,.txt,.tsv,.tab,.json,.xlsx,.xls");
     if (!file) return null;
     const opened = await openFileObject(file);
     if (opened.kind === "recipe") {
@@ -447,7 +447,7 @@ export const wasmApi = {
   },
 
   pickDataFileForRecipe: async (): Promise<ExternalFileInfo | null> => {
-    const file = await pickBrowserFile(".csv,.txt,.tsv,.sav,.sigma,.sigmastudio,.json");
+    const file = await pickBrowserFile(".csv,.txt,.tsv,.tab,.sav,.sigma,.sigmastudio,.json");
     if (!file) return null;
     const ws = await getWorkspace();
     const bytes = await readFileBytesChecked(file);

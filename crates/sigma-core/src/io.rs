@@ -1,20 +1,117 @@
 use crate::dataset::{ColumnData, Dataset, Measure, VariableMeta};
 #[cfg(feature = "excel")]
 use calamine::{open_workbook_auto, Data, Reader};
+use encoding_rs::{Encoding, WINDOWS_1254};
 #[cfg(feature = "excel")]
 use rust_xlsxwriter::Workbook;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-pub fn read_csv_str(raw: &str) -> Result<Dataset, String> {
-    let cleaned = raw.trim_start_matches('\u{feff}');
-    let first_line = cleaned.lines().next().unwrap_or("");
-    let delimiter = if first_line.matches(';').count() > first_line.matches(',').count() {
-        b';'
-    } else {
-        b','
+/// Decodes the bytes of an external text file: UTF-16 LE/BE when a BOM says so
+/// (Excel "Unicode Text"), then UTF-8 (BOM optional), otherwise Windows-1254
+/// (legacy Turkish Excel "CSV").
+pub fn decode_text_bytes(bytes: &[u8]) -> String {
+    if let Some((encoding, bom_len)) = Encoding::for_bom(bytes) {
+        return encoding.decode_without_bom_handling(&bytes[bom_len..]).0.into_owned();
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => WINDOWS_1254.decode_without_bom_handling(bytes).0.into_owned(),
+    }
+}
+
+pub fn read_csv_bytes(bytes: &[u8]) -> Result<Dataset, String> {
+    read_csv_str(&decode_text_bytes(bytes))
+}
+
+/// Never present in real data, so a single-column file is not split at all.
+const NO_DELIMITER: u8 = 0x1f;
+
+/// Splits off an Excel `sep=X` first line, returning the announced delimiter.
+fn split_sep_line(text: &str) -> (Option<u8>, &str) {
+    let end = text.find(['\r', '\n']).unwrap_or(text.len());
+    let line = text[..end].trim_matches('"');
+    let delimiter = match line.as_bytes() {
+        [s, e, p, b'=', d @ (b',' | b';' | b'\t' | b'|')]
+            if [*s, *e, *p].eq_ignore_ascii_case(b"sep") =>
+        {
+            *d
+        }
+        _ => return (None, text),
     };
+    (Some(delimiter), text[end..].trim_start_matches(['\r', '\n']))
+}
+
+/// Picks tab, `;` or `,` by comparing how often each occurs outside quotes in the
+/// header and in the following records. A delimiter must occur in the header; the
+/// one whose count matches the header in the most records wins, ties going to
+/// tab, then `;` (decimal commas), then `,`.
+fn detect_delimiter(text: &str) -> u8 {
+    const CANDIDATES: [u8; 3] = *b"\t;,";
+    const SAMPLE_RECORDS: usize = 100;
+
+    let mut records: Vec<[usize; 3]> = Vec::new();
+    let mut counts = [0usize; 3];
+    let mut has_content = false;
+    let mut quoted = false;
+    let mut field_start = true;
+    let mut bytes = text.bytes().peekable();
+    while let Some(b) = bytes.next() {
+        if quoted {
+            if b == b'"' && bytes.next_if_eq(&b'"').is_none() {
+                quoted = false;
+            }
+            continue;
+        }
+        if b == b'\n' || b == b'\r' {
+            if has_content {
+                records.push(counts);
+                if records.len() == SAMPLE_RECORDS {
+                    break;
+                }
+            }
+            counts = [0; 3];
+            has_content = false;
+            field_start = true;
+            continue;
+        }
+        has_content = true;
+        if let Some(i) = CANDIDATES.iter().position(|&d| d == b) {
+            counts[i] += 1;
+            field_start = true;
+        } else if b == b'"' && field_start {
+            quoted = true;
+            field_start = false;
+        } else {
+            field_start = false;
+        }
+    }
+    if has_content && records.len() < SAMPLE_RECORDS {
+        records.push(counts);
+    }
+
+    let Some((header, rows)) = records.split_first() else {
+        return NO_DELIMITER;
+    };
+    let mut best = NO_DELIMITER;
+    let mut best_score = None;
+    for (i, &delimiter) in CANDIDATES.iter().enumerate() {
+        if header[i] == 0 || (!rows.is_empty() && rows.iter().all(|r| r[i] == 0)) {
+            continue;
+        }
+        let score = rows.iter().filter(|r| r[i] == header[i]).count();
+        if best_score.is_none_or(|s| score > s) {
+            best = delimiter;
+            best_score = Some(score);
+        }
+    }
+    best
+}
+
+pub fn read_csv_str(raw: &str) -> Result<Dataset, String> {
+    let (announced, cleaned) = split_sep_line(raw.trim_start_matches('\u{feff}'));
+    let delimiter = announced.unwrap_or_else(|| detect_delimiter(cleaned));
 
     let mut rdr = csv::ReaderBuilder::new()
         .delimiter(delimiter)
@@ -50,8 +147,8 @@ pub fn read_csv_str(raw: &str) -> Result<Dataset, String> {
 }
 
 pub fn read_csv_file(path: &Path) -> Result<Dataset, String> {
-    let raw = fs::read_to_string(path).map_err(|e| format!("Failed to read CSV: {e}"))?;
-    read_csv_str(&raw)
+    let bytes = fs::read(path).map_err(|e| format!("Failed to read CSV: {e}"))?;
+    read_csv_bytes(&bytes)
 }
 
 pub fn write_csv_string(ds: &Dataset) -> Result<String, String> {

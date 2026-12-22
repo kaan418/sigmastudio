@@ -563,7 +563,7 @@ fn open_sigma_project(state: State<AppState>, path: String) -> Result<OpenedProj
 fn load_dataset_from_path(p: &Path) -> Result<Dataset, String> {
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     match ext.as_str() {
-        "csv" | "txt" => read_csv_file(p),
+        "csv" | "txt" | "tsv" | "tab" => read_csv_file(p),
         "xlsx" | "xls" => read_xlsx_file(p),
         "sav" => read_sav_file(p),
         "sigma" | "sigmastudio" | "json" => {
@@ -574,7 +574,7 @@ fn load_dataset_from_path(p: &Path) -> Result<Dataset, String> {
             }
             read_project_file(p)
         }
-        _ => Err("Supported formats: .sigma, .sav, .csv, .xlsx, .xls, .sigmastudio".into()),
+        _ => Err("Supported formats: .sigma, .sav, .csv, .tsv, .tab, .txt, .xlsx, .xls, .sigmastudio".into()),
     }
 }
 

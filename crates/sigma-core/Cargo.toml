@@ -13,6 +13,7 @@ excel = ["dep:calamine", "dep:rust_xlsxwriter"]
 [dependencies]
 calamine = { version = "0.39", optional = true }
 csv = "1.3"
+encoding_rs = "0.8"
 flate2 = "1"
 nalgebra = "0.33"
 rust_xlsxwriter = { version = "0.105", optional = true }
