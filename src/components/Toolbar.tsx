@@ -60,7 +60,7 @@ export function Toolbar({
         <button className="tb-btn" onClick={onOpenFile}>
           <FolderOpen size={13} /> Open
         </button>
-        <button className="tb-btn" onClick={() => onExportData("sav")} title="Export SPSS .sav">
+        <button className="tb-btn" onClick={() => onExportData("sav")} title="Export .sav">
           <FileSpreadsheet size={13} /> .sav
         </button>
         <button className="tb-btn" onClick={() => onExportData("xlsx")} title="Export Excel .xlsx">
@@ -116,7 +116,7 @@ export function Toolbar({
         <button className="tb-btn" onClick={onOpenRecipes} title="Build, Save, or Apply Analysis Recipe">
           <ListChecks size={13} /> Recipes
         </button>
-        <button className="tb-btn" onClick={onOpenSyntax} title="Run SPSS/Minitab-style Syntax Script">
+        <button className="tb-btn" onClick={onOpenSyntax} title="Run Command Syntax Script">
           <Terminal size={13} /> Syntax
         </button>
         <button className={`tb-btn ${view === "split" ? "active" : ""}`} aria-pressed={view === "split"} onClick={onToggleSplitView} title="Side-by-side Data & Output">

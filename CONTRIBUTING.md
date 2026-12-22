@@ -33,4 +33,4 @@ To keep SigmaStudio fast, safe, and trustworthy for academic and engineering use
 
 ## Reporting a Statistical Discrepancy
 
-If you find a numerical difference between SigmaStudio and R, SPSS, Minitab, SciPy, or NIST StRD, please use the **Statistical Discrepancy** issue template and include a minimal reproducible dataset along with the reference software output.
+If you find a numerical difference between SigmaStudio and R, SciPy, NIST StRD, or other statistics software, please use the **Statistical Discrepancy** issue template and include a minimal reproducible dataset along with the reference software output.

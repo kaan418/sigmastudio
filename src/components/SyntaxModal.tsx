@@ -91,7 +91,7 @@ export function SyntaxModal({ open, onClose, onExecuted, notify }: SyntaxModalPr
 
         <div className="modal-body">
           <div className="modal-hint" style={{ marginBottom: 8 }}>
-            Run reproducible SPSS/Minitab-style command scripts offline. Transform errors roll back the dataset atomically when rollback is enabled.
+            Run reproducible command scripts offline. Transform errors roll back the dataset atomically when rollback is enabled.
           </div>
 
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>

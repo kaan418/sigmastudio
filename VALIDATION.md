@@ -48,8 +48,8 @@ Verbatim public-domain `.dat` files from the **NIST/ITL Statistical Reference Da
 
 Every statistical procedure in SigmaStudio is cross-checked against frozen reference outputs generated with **Python `scipy.stats` and `statsmodels`**:
 
-- **Descriptive & Exploration:** Descriptives (including custom metric selection & grouped output), Frequencies (counts, valid %, cumulative %, optional stats), Normality (Shapiro–Wilk, Anderson–Darling, K–S), Minitab Graphical Summary, Ratio Statistics (PRD/COD), Means & Eta ($\eta^2$).
-- **Parametric Hypothesis Tests:** One-Sample $t$, Independent Samples $t$ (SPSS Based-on-Mean Levene + Student + Welch), Paired-Samples $t$, One-Way ANOVA (Levene + Welch + Brown–Forsythe $F^*$ + 10 Post-Hoc tests), Two-Way ANOVA (Type III SS), 1/2-Proportions, 1/2-Variances, and 6 Minitab Summarized Hypothesis Tests.
+- **Descriptive & Exploration:** Descriptives (including custom metric selection & grouped output), Frequencies (counts, valid %, cumulative %, optional stats), Normality (Shapiro–Wilk, Anderson–Darling, K–S), Graphical Summary, Ratio Statistics (PRD/COD), Means & Eta ($\eta^2$).
+- **Parametric Hypothesis Tests:** One-Sample $t$, Independent Samples $t$ (Based-on-Mean Levene + Student + Welch), Paired-Samples $t$, One-Way ANOVA (Levene + Welch + Brown–Forsythe $F^*$ + 10 Post-Hoc tests), Two-Way ANOVA (Type III SS), 1/2-Proportions, 1/2-Variances, and 6 Summarized Hypothesis Tests.
 - **Relationships & Multivariate:** Pearson / Spearman / Kendall Correlation Matrix, Partial Correlation, Multiple Linear Regression (OLS + VIF + Durbin–Watson + `PRE_`/`RES_`), Binary Logistic Regression (IRLS + Odds Ratios), Crosstabs Chi-Square & Cramér's $V$, Goodness-of-Fit, Cronbach's $\alpha$, Factor Analysis / PCA (KMO, Bartlett, Varimax), K-Means + Silhouette.
 - **Nonparametric, Quality & Time Series:** Mann–Whitney $U$, Wilcoxon Signed-Rank, Kruskal–Wallis $H$ (+ Dunn), Friedman (+ Kendall's $W$), McNemar, Probability Calculator (6 distributions), Power & Sample Size, I-MR Control Chart ($d_2=1.128, D_4=3.267$), Time Series Trend/MA/ACF/Forecast.
 
@@ -67,7 +67,7 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
   - Compute parser handles scientific notation (`1e-5`), standard unary-power precedence (`-2^2 = -4`, `(-2)^2 = 4`, `2^-3 = 0.125`), and errors on unknown functions.
   - Filter `!=` excludes missing and `missing_codes` cells.
   - CSV parser handles `"1,234.56"` thousands separators and preserves mixed text columns without data loss.
-- **SPSS `.sav` Bidirectional Interoperability:** Verified bidirectionally with `pyreadstat` (ReadStat / R `haven` C engine) including ZLIB-compressed `.zsav` (`compression = 2`), UTF-8 labels, missing value codes, value labels, and 120-column unique short-name generation.
+- **`.sav` Bidirectional Interoperability:** Verified bidirectionally with `pyreadstat` (ReadStat / R `haven` C engine) including ZLIB-compressed `.zsav` (`compression = 2`), UTF-8 labels, missing value codes, value labels, and 120-column unique short-name generation.
 
 ---
 
@@ -83,7 +83,7 @@ Every statistical procedure in SigmaStudio is cross-checked against frozen refer
 - **v0.3.1 Academic & Guard Polish (`tests/v031_polish.rs` — 3 Tests):** APA 7 $p$-value formatting (`p < .001`, no leading zero), Welch's $t$-test default with Student opt-in & legacy JSON compatibility, and Nominal/Ordinal predictor coding checks in linear/logistic regression.
 - **v0.3.3 Effect Size CIs, Levene Mean/Median, Dummy Coding & Grid Primitives (`tests/v033_stats.rs` — 5 Tests):** Cross-validated against R 4.6.1 for Cohen's $d$/Hedges' $g$ 95% CIs, Pearson $r$ Fisher-$z$ 95% CI, ANOVA $\eta^2$/$\omega^2$ 95% CIs + both Levene rows, categorical dummy coding with custom reference levels in Linear & Logistic regression, and range copy/clear/sparse-paste/edge-jump grid primitives.
 - **v0.3.4 Exact Power, Hierarchical Regression & Diagnostics, McDonald's $\omega$, Holm/FDR & Sample Transparency (`tests/v034_stats.rs` — 11 Tests):** Cross-validated against R (`pwr`, `sandwich::vcovHC(type="HC3")`, `psych::omega`, `p.adjust`) for exact power & sensitivity, Cook's Distance / Leverage / stiff-$X$ HC3 SE / leverage-1 guards, constant-$Y$ & perfect-fit regression, orthogonal/constant-item $\omega$, Holm/BH adjustments, and singleton-group ANOVA sample transparency.
-- **v0.3.5 SPSS Parity, Active/Passive Grid, 5 Post-Hocs & Fisher's Exact (`tests/v035_stats.rs` — 6 Tests):** Verified active/passive `0×0` grid auto-activation & OOM bounds, `update_or_create_variable` auto-naming collision safety, SPSS `Based on Mean` Levene + Brown–Forsythe $F^*$, LSD/Scheffé/Tamhane's T2/Dunnett/Duncan step-down subsets, Games-Howell constant-group guards, and R-matched 2×2 Fisher's Exact Test with Assumption Guard fallback.
+- **v0.3.5 Desktop Parity, Active/Passive Grid, 5 Post-Hocs & Fisher's Exact (`tests/v035_stats.rs` — 6 Tests):** Verified active/passive `0×0` grid auto-activation & OOM bounds, `update_or_create_variable` auto-naming collision safety, `Based on Mean` Levene + Brown–Forsythe $F^*$, LSD/Scheffé/Tamhane's T2/Dunnett/Duncan step-down subsets, Games-Howell constant-group guards, and R-matched 2×2 Fisher's Exact Test with Assumption Guard fallback.
 
 ---
 

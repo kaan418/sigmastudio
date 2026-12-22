@@ -184,7 +184,7 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
                     <div className="field">
                       <label>Dunnett Control Category</label>
                       <select value={anovaDunnettCtrl} onChange={(e) => setAnovaDunnettCtrl(e.target.value)}>
-                        <option value="">Last category (SPSS Default)</option>
+                        <option value="">Last category (Default)</option>
                         {groups.map(([k, lbl]) => (
                           <option key={k} value={lbl}>{lbl}</option>
                         ))}
@@ -214,19 +214,19 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
 
               <div className="field-group-box" style={{ border: "1px solid var(--border)", borderRadius: 6, padding: "8px 10px", marginTop: 8 }}>
                 <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6 }}>
-                  Options (SPSS Standard)
+                  Options
                 </div>
                 <div className="field-row">
                   <div className="field">
                     <label>Levene Variance Test</label>
                     <select value={anovaLeveneMethod} onChange={(e) => setAnovaLeveneMethod(e.target.value as "mean" | "median" | "both")}>
-                      <option value="mean">Based on Mean (SPSS Default)</option>
+                      <option value="mean">Based on Mean (Default)</option>
                       <option value="median">Based on Median (Brown–Forsythe)</option>
                       <option value="both">Both (Mean &amp; Median)</option>
                     </select>
                   </div>
                   <div className="field">
-                    <label>Missing Values <span style={{ fontSize: 10.5, fontWeight: 400, color: "var(--text-muted)" }}>(SPSS syntax parity)</span></label>
+                    <label>Missing Values <span style={{ fontSize: 10.5, fontWeight: 400, color: "var(--text-muted)" }}>(command syntax parity)</span></label>
                     <select value={anovaMissingMode} onChange={(e) => setAnovaMissingMode(e.target.value as "analysis" | "listwise")}>
                       <option value="analysis">Exclude cases analysis by analysis</option>
                       <option value="listwise">Exclude cases listwise</option>

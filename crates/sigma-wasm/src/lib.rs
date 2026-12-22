@@ -605,7 +605,7 @@ impl WasmWorkspace {
                 .map(String::into_bytes)
                 .map_err(|e| format!("Serialize error: {e}")),
             "xlsx" | "xls" => Err(
-                "Excel (.xlsx) export is available in the native Desktop app (~4 MB). Use CSV or SPSS .sav in the browser demo."
+                "Excel (.xlsx) export is available in the native Desktop app (~4 MB). Use CSV or .sav in the browser demo."
                     .into(),
             ),
             _ => Err("Supported browser export formats: .sav, .csv, .sigmastudio".into()),

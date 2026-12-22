@@ -758,7 +758,7 @@ export default function App() {
       lines.push("");
     }
     if (r.r_code) lines.push("## Equivalent R Code", "", "```r", r.r_code, "```", "");
-    if (r.spss_syntax) lines.push("## Equivalent SPSS Syntax", "", "```spss", r.spss_syntax, "```", "");
+    if (r.spss_syntax) lines.push("## Equivalent Command Syntax", "", "```", r.spss_syntax, "```", "");
     const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1186,8 +1186,8 @@ export default function App() {
             <h3 style={{ margin: "10px 0 4px" }}>Drop Dataset or Recipe to Open</h3>
             <p style={{ margin: 0, color: "var(--text-muted)" }}>
               {isWebDemo
-                ? "Supports .sigma, .sigmarecipe, .sav (SPSS), .csv, and .sigmastudio (client-side WASM)"
-                : "Supports .sigma, .sigmarecipe, .sav (SPSS), .xlsx, .csv, and .sigmastudio"}
+                ? "Supports .sigma, .sigmarecipe, .sav, .csv, and .sigmastudio (client-side WASM)"
+                : "Supports .sigma, .sigmarecipe, .sav, .xlsx, .csv, and .sigmastudio"}
             </p>
           </div>
         </div>

@@ -79,7 +79,7 @@ export function AboutModal({ open, isWebDemo, version, onClose, onOpenUpdater }:
             </div>
           </div>
           <p style={{ margin: 0 }}>
-            Open-source desktop statistical analysis software inspired by classic academic and quality-engineering workflows. Runs completely offline with native SPSS <code>.sav</code>, Excel <code>.xlsx</code>, CSV, and Word <code>.docx</code> support.
+            Open-source desktop statistical analysis software inspired by classic academic and quality-engineering workflows. Runs completely offline with native <code>.sav</code>, Excel <code>.xlsx</code>, CSV, and Word <code>.docx</code> support.
           </p>
           <div className="modal-hint" style={{ margin: 0 }}>
             <strong>License &amp; Warranty Disclaimer (MIT):</strong> This software is provided{" "}
@@ -88,7 +88,7 @@ export function AboutModal({ open, isWebDemo, version, onClose, onOpenUpdater }:
           </div>
           <p style={{ margin: 0, fontSize: 11.5, color: "var(--text-muted)" }}>
             <strong>Trademarks:</strong> SigmaStudio is an independent open-source project and is not affiliated with,
-            sponsored by, or endorsed by IBM (SPSS) or Minitab, LLC. All third-party trademarks belong to their
+            sponsored by, or endorsed by any other statistics software vendor. All third-party trademarks belong to their
             respective owners.
           </p>
           <div className="modal-foot">

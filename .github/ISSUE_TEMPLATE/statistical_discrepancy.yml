@@ -1,5 +1,5 @@
 name: Statistical Discrepancy
-description: Report a numerical difference between SigmaStudio and R, SPSS, Minitab, SciPy, or NIST StRD.
+description: Report a numerical difference between SigmaStudio and R, SciPy, NIST StRD, or other statistics software.
 title: "[Stats Discrepancy]: "
 labels: ["statistics", "needs-verification"]
 body:
@@ -18,7 +18,7 @@ body:
     id: reference
     attributes:
       label: Reference Software & Version
-      placeholder: e.g. R 4.4.1, SciPy 1.14, SPSS 29, Minitab 21, NIST StRD
+      placeholder: e.g. R 4.4.1, SciPy 1.14, NIST StRD
     validations:
       required: true
   - type: textarea

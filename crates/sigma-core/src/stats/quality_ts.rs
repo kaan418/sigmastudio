@@ -935,7 +935,7 @@ pub fn process_capability(
             "q <- qcc::qcc(na.omit(data[[\"{col}\"]]), type = \"xbar.one\", plot = FALSE)\nqcc::process.capability(q, spec.limits = c({lsl_r}, {usl_r}){r_target})"
         )
     };
-    let mut minitab_parts = vec![format!("* Minitab equivalent: CAPA '{col}' {}", subgroup_size.max(1))];
+    let mut minitab_parts = vec![format!("* Command equivalent: CAPA '{col}' {}", subgroup_size.max(1))];
     if let Some(lo) = lsl { minitab_parts.push(format!("LSPEC {lo}")); }
     if let Some(hi) = usl { minitab_parts.push(format!("USPEC {hi}")); }
     if let Some(t) = target { minitab_parts.push(format!("TARGET {t}")); }
@@ -1124,7 +1124,7 @@ pub fn xbar_r_control_chart(
             },
         ],
         r_code: format!("x <- na.omit(data[[\"{col}\"]]); m <- matrix(x[1:(floor(length(x)/{subgroup_size})*{subgroup_size})], ncol = {subgroup_size}, byrow = TRUE)\nqcc::qcc(m, type = \"xbar\"); qcc::qcc(m, type = \"R\")"),
-        spss_syntax: format!("* Minitab equivalent: XBARCHART '{col}' {subgroup_size}; RCHART '{col}' {subgroup_size}.\n* SPSS (requires subgroup index variable): SPCHART /XR={col} BY Subgroup."),
+        spss_syntax: format!("* Command equivalent: XBARCHART '{col}' {subgroup_size}; RCHART '{col}' {subgroup_size}.\n* Alternative (requires subgroup index variable): SPCHART /XR={col} BY Subgroup."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
 }
@@ -1344,7 +1344,7 @@ pub fn p_chart(
             }),
         }],
         r_code,
-        spss_syntax: format!("* Minitab equivalent: PCHART '{defectives_col}' {minitab_size}."),
+        spss_syntax: format!("* Command equivalent: PCHART '{defectives_col}' {minitab_size}."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
 }
@@ -1484,7 +1484,7 @@ pub fn u_chart(
             }),
         }],
         r_code,
-        spss_syntax: format!("* Minitab equivalent: UCHART '{defects_col}' {minitab_size}."),
+        spss_syntax: format!("* Command equivalent: UCHART '{defects_col}' {minitab_size}."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
 }
@@ -1940,7 +1940,7 @@ pub fn gage_rr_crossed(
             "SixSigma::ss.rr(var = `{meas_col}`, part = `{part_col}`, appr = `{operator_col}`, data = data{r_tol})"
         ),
         spss_syntax: format!(
-            "* Minitab equivalent: GAGE '{meas_col}' '{part_col}' '{operator_col}'; ANOVA."
+            "* Command equivalent: GAGE '{meas_col}' '{part_col}' '{operator_col}'; ANOVA."
         ),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

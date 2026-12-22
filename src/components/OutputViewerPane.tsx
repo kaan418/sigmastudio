@@ -1,4 +1,5 @@
-import { Compass, Copy, Download, FileText, Palette, Printer, RotateCw, Trash2, X } from "lucide-react";
+import { Compass, Copy, Download, FileText, PanelLeftClose, PanelLeftOpen, Palette, Printer, RotateCw, Trash2, X } from "lucide-react";
+import { useState } from "react";
 import type { AnalysisResult, ChartSpec, DialogKind, OutputItem } from "../types";
 import { EChartBox, PLOT_THEMES } from "./EChartBox";
 import { SigmaLogo } from "./SigmaLogo";
@@ -49,15 +50,46 @@ export function OutputViewerPane({
   onSaveChartSvg,
   onRunGuardRequest,
 }: OutputViewerPaneProps) {
+  // Split view starts collapsed to leave room for results; each view remembers its own choice.
+  const treeKey = compact ? "sigma.outputTree.collapsed.split" : "sigma.outputTree.collapsed";
+  const [treeCollapsed, setTreeCollapsed] = useState(() => {
+    try {
+      const saved = localStorage.getItem(treeKey);
+      return saved === null ? compact : saved === "1";
+    } catch {
+      return compact;
+    }
+  });
+  const toggleTree = () => {
+    const next = !treeCollapsed;
+    setTreeCollapsed(next);
+    try {
+      localStorage.setItem(treeKey, next ? "1" : "0");
+    } catch {
+      /* storage unavailable: keep the choice for this session only */
+    }
+  };
+
   return (
     <div className="output-layout">
-      {!compact && (
-        <aside className="output-sidebar" aria-label="Output Tree">
+      {treeCollapsed ? (
+        <aside className="output-sidebar collapsed" aria-label="Output Tree">
+          <button className="tb-btn ghost" onClick={toggleTree} title="Show Output Tree" aria-label="Show Output Tree" aria-expanded={false}>
+            <PanelLeftOpen size={14} />
+          </button>
+        </aside>
+      ) : (
+        <aside className={`output-sidebar ${compact ? "compact" : ""}`} aria-label="Output Tree">
           <div className="output-side-head">
             <span>Output Tree</span>
-            <button className="tb-btn ghost" onClick={onClearOutputs} title="Clear all outputs" aria-label="Clear all outputs">
-              <Trash2 size={13} />
-            </button>
+            <div style={{ display: "flex", gap: 2 }}>
+              <button className="tb-btn ghost" onClick={onClearOutputs} title="Clear all outputs" aria-label="Clear all outputs">
+                <Trash2 size={13} />
+              </button>
+              <button className="tb-btn ghost" onClick={toggleTree} title="Hide Output Tree" aria-label="Hide Output Tree" aria-expanded={true}>
+                <PanelLeftClose size={14} />
+              </button>
+            </div>
           </div>
           {outputs.length > 0 && (
             <div style={{ padding: "8px 8px 6px", display: "flex", flexDirection: "column", gap: 6, borderBottom: "1px solid var(--border)" }}>
@@ -185,13 +217,14 @@ export function OutputViewerPane({
               )}
 
               {item.result.tables.map((t, ti) => (
-                <div key={ti} style={{ overflowX: "auto" }}>
+                <div key={ti}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                     <strong style={{ fontSize: 12.5 }}>{t.caption}</strong>
                     <button className="tb-btn ghost" onClick={() => onCopyTableTsv(t.headers, t.rows)}>
                       <Copy size={12} /> Copy Table
                     </button>
                   </div>
+                  <div className="table-scroll" tabIndex={0} aria-label={t.caption}>
                   <table className="spss-table">
                     <thead>
                       <tr>{t.headers.map((h, hi) => <th key={hi}>{h}</th>)}</tr>
@@ -202,6 +235,7 @@ export function OutputViewerPane({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               ))}
 
@@ -249,7 +283,7 @@ export function OutputViewerPane({
               {(item.result.r_code || item.result.spss_syntax) && (
                 <details>
                   <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 12, color: "var(--text-muted)" }}>
-                    Equivalent R Code &amp; SPSS Syntax
+                    Equivalent R Code &amp; Command Syntax
                   </summary>
                   <div className="field-row" style={{ marginTop: 8 }}>
                     <div className="code-block-wrap">
@@ -265,9 +299,9 @@ export function OutputViewerPane({
                     </div>
                     <div className="code-block-wrap">
                       <div className="code-block-head">
-                        <span>SPSS Syntax</span>
+                        <span>Command Syntax</span>
                         {item.result.spss_syntax && (
-                          <button className="tb-btn ghost" onClick={() => onCopyText(item.result.spss_syntax, "SPSS syntax")}>
+                          <button className="tb-btn ghost" onClick={() => onCopyText(item.result.spss_syntax, "Command syntax")}>
                             <Copy size={11} /> Copy
                           </button>
                         )}
