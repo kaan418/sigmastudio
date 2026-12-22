@@ -1823,12 +1823,22 @@ pub fn fisher_exact_2x2(
             },
         ],
         charts: vec![],
-        r_code: format!("t <- table(data[[\"{row_col}\"]], data[[\"{col_col}\"]])\nfisher.test(t)  # R prints the conditional MLE odds ratio\nor <- t[1, 1] * t[2, 2] / (t[1, 2] * t[2, 1])  # sample OR and Woolf CI, as shown by the app\nc(OR = or, or * exp(c(-1, 1) * qnorm({}) * sqrt(sum(1 / t))))", round4(1.0 - alpha / 2.0)),
+        r_code: format!("t <- table(data[[\"{row_col}\"]], data[[\"{col_col}\"]])\nfisher.test(t)  # R prints the conditional MLE odds ratio\nor <- (t[1, 1] / t[1, 2]) * (t[2, 2] / t[2, 1])  # sample OR and Woolf CI, as shown by the app\nc(OR = or, or * exp(c(-1, 1) * qnorm(1 - {alpha} / 2) * sqrt(sum(1 / t))))"),
         spss_syntax: format!("CROSSTABS /TABLES={row_col} BY {col_col}\n  /STATISTICS=CHISQ\n  /METHOD=EXACT."),
         save_columns: None,
         guards: vec![],
         sample_note: None,
     })
+}
+
+/// Alphabetical key that ignores case and places ç, ğ, ı, ö, ş, ü as in the Turkish alphabet.
+fn alpha_key(s: &str) -> Vec<u32> {
+    const ORDER: &str = "abcçdefgğhıijklmnoöpqrsştuüvwxyz";
+    s.trim()
+        .chars()
+        .map(|c| if c == 'I' { 'ı' } else if c == 'İ' { 'i' } else { c.to_lowercase().next().unwrap_or(c) })
+        .map(|c| ORDER.chars().position(|o| o == c).map_or(c as u32, |i| 1000 + i as u32))
+        .collect()
 }
 
 fn code_value(s: &str) -> Option<f64> {
@@ -1837,9 +1847,10 @@ fn code_value(s: &str) -> Option<f64> {
 
 /// Accepts `0.2, 0.3, 0.5`, `0,2; 0,3; 0,5` (decimal comma) and whitespace-separated weights.
 fn parse_expected_weights(s: &str) -> Result<Vec<f64>, String> {
+    // "1 ,2 ,3": a comma after a space separates values
     let tokens: Vec<&str> = if s.contains(';') {
         s.split(';').map(str::trim).filter(|t| !t.is_empty()).collect()
-    } else if s.contains('.') || s.contains(", ") || !s.trim().contains(char::is_whitespace) {
+    } else if s.contains('.') || s.contains(", ") || s.contains(" ,") || !s.trim().contains(char::is_whitespace) {
         s.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).collect()
     } else {
         s.split_whitespace().collect()
@@ -1875,7 +1886,11 @@ pub fn gof_chisquare(
         entries.sort_by(|a, b| {
             code_value(&a.0).unwrap_or(0.0).total_cmp(&code_value(&b.0).unwrap_or(0.0))
         });
+    } else {
+        entries.sort_by_cached_key(|(c, _)| alpha_key(c));
     }
+    // Explicit levels: R's own sort order depends on the locale and on text vs numeric codes.
+    let r_levels = entries.iter().map(|(c, _)| format!("\"{}\"", c.replace('"', "\\\""))).collect::<Vec<_>>().join(", ");
     let order = entries.iter().map(|(c, _)| meta.format_label(c).unwrap_or(c)).collect::<Vec<_>>().join(", ");
     let k = entries.len();
     if k < 2 {
@@ -1937,7 +1952,7 @@ pub fn gof_chisquare(
             payload: serde_json::json!({ "labels": cats, "series": [{ "name": "Observed", "data": obs_v }, { "name": "Expected", "data": exp_v }] }),
         }],
         r_code: match custom {
-            Some(w) => format!("# Expected proportions in category order: {order}\nchisq.test(table(data[[\"{col}\"]]), p = c({w}), rescale.p = TRUE)"),
+            Some(w) => format!("# Expected proportions in category order: {order}\nchisq.test(table(factor(data[[\"{col}\"]], levels = c({r_levels}))), p = c({w}), rescale.p = TRUE)"),
             None => format!("chisq.test(table(data[[\"{col}\"]]))"),
         },
         spss_syntax: match spss_weights {

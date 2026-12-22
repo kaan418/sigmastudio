@@ -209,7 +209,7 @@ pub fn two_way_anova(
             chart_type: "line_multi".into(),
             payload: serde_json::json!({ "labels": a_levels, "series": series, "x_name": factor1, "y_name": val_col }),
         }],
-        r_code: format!("d <- na.omit(data.frame(y = data[[\"{val_col}\"]], A = factor(data[[\"{factor1}\"]]), B = factor(data[[\"{factor2}\"]])))\nfit <- lm(y ~ A * B, data = d, contrasts = list(A = contr.sum, B = contr.sum))\ndrop1(fit, ~ ., test = \"F\")  # Type III SS; A = {factor1}, B = {factor2}"),
+        r_code: format!("d <- droplevels(na.omit(data.frame(y = data[[\"{val_col}\"]], A = factor(data[[\"{factor1}\"]]), B = factor(data[[\"{factor2}\"]]))))\nfit <- lm(y ~ A * B, data = d, contrasts = list(A = contr.sum, B = contr.sum))\ndrop1(fit, ~ ., test = \"F\")  # Type III SS; A = {factor1}, B = {factor2}"),
         spss_syntax: format!("UNIANOVA {val_col} BY {factor1} {factor2}\n  /METHOD=SSTYPE(3)\n  /PLOT=PROFILE({factor1}*{factor2})."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

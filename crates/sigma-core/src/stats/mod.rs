@@ -111,7 +111,7 @@ pub(crate) fn fmt_num4(x: f64) -> String {
     if r != 0.0 && r.abs() < 0.01 {
         format!("{r}")
     } else {
-        format!("{x:.4}")
+        format!("{r:.4}")
     }
 }
 
@@ -187,7 +187,7 @@ fn display_p_cell(v: &mut serde_json::Value) {
     if v.is_i64() || v.is_u64() {
         return;
     }
-    if let Some(p) = v.as_f64() {
+    if let Some(p) = v.as_f64().filter(|p| (0.0..=1.0).contains(p)) {
         *v = if p < 0.001 {
             serde_json::json!("< .001")
         } else {
@@ -228,13 +228,33 @@ fn display_p_text(s: &str) -> String {
 
 /// Final display pass shared by every analysis: a p-value is never shown as `0` / `0.0000`.
 pub fn finalize_p_display(res: &mut AnalysisResult) {
+    // p in [0.00095, 0.001) is printed as "0.0010" by `{:.4}`; the tables and APA text say "< .001".
+    let borderline = res.tables.iter().any(|t| {
+        t.rows.iter().any(|r| {
+            r.iter().enumerate().any(|(i, c)| {
+                t.headers.get(i).is_some_and(|h| is_p_label(h))
+                    && c.as_f64().is_some_and(|p| (0.00095..0.001).contains(&p))
+            })
+        })
+    });
+    if borderline {
+        let fix = |s: &str| s.replace("p = 0.0010", "p < .001");
+        res.decision = fix(&res.decision);
+        for t in &mut res.tables {
+            t.caption = fix(&t.caption);
+        }
+        for g in &mut res.guards {
+            g.message = fix(&g.message);
+        }
+    }
     res.decision = display_p_text(&res.decision);
     for g in &mut res.guards {
         g.message = display_p_text(&g.message);
     }
     for t in &mut res.tables {
         t.caption = display_p_text(&t.caption);
-        let has_p_cols = !t.caption.contains("Expected Counts");
+        // These tables have user variables or categories as headers.
+        let has_p_cols = !["Expected Counts", "Loadings", "Cluster Centers"].iter().any(|k| t.caption.contains(k));
         let p_cols: Vec<bool> = t.headers.iter().map(|h| has_p_cols && is_p_label(h)).collect();
         for row in &mut t.rows {
             let row_is_p = row.len() == 2

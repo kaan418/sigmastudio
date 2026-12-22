@@ -1416,7 +1416,7 @@ pub fn one_way_anova_configured(
         format!("\n  /POSTHOC={} ALPHA({alpha})", ph_kw.join(" "))
     };
     let mut r_lines = vec![
-        format!("d <- na.omit(data.frame(y = data[[\"{val_col}\"]], g = factor(data[[\"{grp_col}\"]])))"),
+        format!("d <- droplevels(na.omit(data.frame(y = data[[\"{val_col}\"]], g = factor(data[[\"{grp_col}\"]]))))"),
         "model <- aov(y ~ g, data = d)\nsummary(model)".to_string(),
     ];
     if opts.show_homogeneity {
@@ -1650,7 +1650,7 @@ pub fn summarized_test(
                     headers: vec!["X".into(), "N".into(), "p̂".into(), format!("{pct}% Wilson CI"), "z".into(), "Exact p-value".into()],
                     rows: vec![vec![serde_json::json!(x), serde_json::json!(n), serde_json::json!(round4(ph)), serde_json::json!(format!("[{:.4}, {:.4}]", center - half, center + half)), serde_json::json!(round4(z)), serde_json::json!(round4(exact_p))]],
                 }],
-                charts: vec![], r_code: format!("binom.test({x}, {n}, p = {p0}, {}, conf.level = {})  # app shows the Wilson CI: prop.test({x}, {n}, correct = FALSE)$conf.int", r_alternative(alt), round4(1.0 - alpha)), spss_syntax: String::new(), save_columns: None,
+                charts: vec![], r_code: format!("binom.test({x}, {n}, p = {p0}, {}, conf.level = {})  # app shows the Wilson CI: prop.test({x}, {n}, conf.level = {}, correct = FALSE)$conf.int", r_alternative(alt), round4(1.0 - alpha), round4(1.0 - alpha)), spss_syntax: String::new(), save_columns: None,
                 guards: Vec::new(), sample_note: None })
         }
         "two_proportions" => {

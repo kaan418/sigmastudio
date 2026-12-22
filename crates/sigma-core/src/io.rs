@@ -48,6 +48,11 @@ fn split_sep_line(text: &str) -> (Option<u8>, &str) {
 /// one whose count matches the header in the most records wins, ties going to
 /// tab, then `;` (decimal commas), then `,`.
 fn detect_delimiter(text: &str) -> u8 {
+    // A stray opening quote would swallow the rest of the file; count again without quoting then.
+    detect_delimiter_with(text, true).or_else(|| detect_delimiter_with(text, false)).unwrap_or(NO_DELIMITER)
+}
+
+fn detect_delimiter_with(text: &str, honor_quotes: bool) -> Option<u8> {
     const CANDIDATES: [u8; 3] = *b"\t;,";
     const SAMPLE_RECORDS: usize = 100;
 
@@ -80,19 +85,22 @@ fn detect_delimiter(text: &str) -> u8 {
         if let Some(i) = CANDIDATES.iter().position(|&d| d == b) {
             counts[i] += 1;
             field_start = true;
-        } else if b == b'"' && field_start {
+        } else if honor_quotes && b == b'"' && field_start {
             quoted = true;
             field_start = false;
         } else {
             field_start = false;
         }
     }
+    if quoted {
+        return None;
+    }
     if has_content && records.len() < SAMPLE_RECORDS {
         records.push(counts);
     }
 
     let Some((header, rows)) = records.split_first() else {
-        return NO_DELIMITER;
+        return Some(NO_DELIMITER);
     };
     let mut best = NO_DELIMITER;
     let mut best_score = None;
@@ -106,7 +114,7 @@ fn detect_delimiter(text: &str) -> u8 {
             best_score = Some(score);
         }
     }
-    best
+    Some(best)
 }
 
 pub fn read_csv_str(raw: &str) -> Result<Dataset, String> {

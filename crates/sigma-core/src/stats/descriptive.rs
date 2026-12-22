@@ -453,7 +453,7 @@ pub fn graphical_summary(ds: &Dataset, col: &str, alpha: f64) -> Result<Analysis
                 payload: serde_json::json!({ "groups": [{ "name": col, "values": xs }] }),
             },
         ],
-        r_code: format!("x <- sort(na.omit(data[[\"{col}\"]])); n <- length(x); a <- {alpha}\nsummary(x); sd(x); t.test(x, conf.level = 1 - a)$conf.int\nsqrt((n - 1) * var(x) / qchisq(c(1 - a / 2, a / 2), n - 1))  # CI for SD\nj <- max(1, qbinom(a / 2, n, 0.5)); x[c(j, n + 1 - j)]       # CI for median\nnortest::ad.test(x)"),
+        r_code: format!("x <- sort(na.omit(data[[\"{col}\"]])); n <- length(x); a <- {alpha}\nsummary(x); sd(x); t.test(x, conf.level = 1 - a)$conf.int\nsqrt((n - 1) * var(x) / qchisq(c(1 - a / 2, a / 2), n - 1))  # CI for SD\nj <- max(1, sum(pbinom(0:n, n, 0.5) <= a / 2)); x[c(j, n + 1 - j)]       # CI for median\nnortest::ad.test(x)"),
         spss_syntax: format!("EXAMINE VARIABLES={col} /STATISTICS DESCRIPTIVES /PLOT HISTOGRAM BOXPLOT."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

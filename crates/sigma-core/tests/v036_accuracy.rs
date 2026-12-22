@@ -140,3 +140,27 @@ fn turkish_thousands_grouping_in_decimal_comma_columns() {
     assert_eq!(d.numeric_values("w").unwrap(), vec![1.5, 1.25]);
     assert_eq!(d.numeric_values("k").unwrap(), vec![1_234_567.0, 2_000_000.0]);
 }
+
+#[test]
+fn gof_text_categories_follow_the_turkish_alphabet() {
+    let csv = String::from("k\n") + &"Kahve\n".repeat(30) + &"Çay\n".repeat(10) + &"ayran\n".repeat(20);
+    let r = run(&ds(&csv), json!({"kind":"GofChiSquare","column":"k","expected_probs":"0.3, 0.2, 0.5"}));
+    let order: Vec<Value> = (0..3).map(|i| cell(&r, "Observed", i, 0)).collect();
+    assert_eq!(order, vec![json!("ayran"), json!("Çay"), json!("Kahve")]);
+    assert!(r.r_code.contains("levels = c(\"ayran\", \"Çay\", \"Kahve\")"), "{}", r.r_code);
+}
+
+#[test]
+fn borderline_p_reads_the_same_in_text_and_table() {
+    // z = 3.3, two-sided p = 0.00096685
+    let r = run(&ds("x\n1\n"), json!({"kind":"SummarizedTest","test_type":"one_sample_z",
+        "params":{"n":100,"mean":10.33,"mu0":10,"sigma":1.0,"alternative":"two-sided"}}));
+    assert!(serde_json::to_string(&r.tables).unwrap().contains("< .001"), "{:?}", r.tables);
+    assert!(r.decision.contains("p < .001") && !r.decision.contains("0.0010"), "{}", r.decision);
+}
+
+#[test]
+fn stray_quote_does_not_hide_the_tab_delimiter() {
+    let d = ds("note\tscore\nsee,\"foo\t10\nbar\t20\n");
+    assert_eq!(d.numeric_values("score").unwrap(), vec![10.0, 20.0]);
+}

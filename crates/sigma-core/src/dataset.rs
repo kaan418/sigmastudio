@@ -470,7 +470,7 @@ impl Dataset {
         if (comma_is_thousands == Some(false) || s.matches('.').count() > 1)
             && Self::is_dot_thousands_shape(s)
         {
-            return s.replace('.', "").parse::<f64>().ok();
+            return s.replace('.', "").parse::<f64>().ok().filter(|v| v.is_finite());
         }
         if let Ok(v) = s.parse::<f64>() {
             return if v.is_finite() { Some(v) } else { None };

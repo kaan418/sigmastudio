@@ -245,7 +245,7 @@ pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result
             },
         ],
         charts: vec![],
-        r_code: format!("diff <- round(na.omit(data[[\"{col1}\"]] - data[[\"{col2}\"]]), 10); diff <- diff[diff != 0]\nwilcox.test(diff, exact = {}, correct = FALSE)\nr <- rank(abs(diff)); min(sum(r[diff > 0]), sum(r[diff < 0]))  # W as reported by the app", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
+        r_code: format!("diff <- signif(na.omit(data[[\"{col1}\"]] - data[[\"{col2}\"]]), 8); diff <- diff[diff != 0]\nwilcox.test(diff, exact = {}, correct = FALSE)\nr <- rank(abs(diff)); min(sum(r[diff > 0]), sum(r[diff < 0]))  # W as reported by the app", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
         spss_syntax: format!("NPAR TESTS /WILCOXON={col1} WITH {col2} (PAIRED)."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
@@ -495,7 +495,7 @@ pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<
             },
         ],
         charts: vec![],
-        r_code: format!("t <- table(data[[\"{col1}\"]], data[[\"{col2}\"]])\nmcnemar.test(t)\nbinom.test(t[1, 2], t[1, 2] + t[2, 1])  # exact p"),
+        r_code: format!("t <- table(data[[\"{col1}\"]], data[[\"{col2}\"]])\nmcnemar.test(t)\nif (t[1, 2] + t[2, 1] > 0) binom.test(t[1, 2], t[1, 2] + t[2, 1])  # exact p"),
         spss_syntax: format!("NPAR TESTS /MCNEMAR={col1} WITH {col2} (PAIRED)."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
