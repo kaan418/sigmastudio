@@ -370,10 +370,10 @@ pub fn mixed_linear_model(
         .map_err(|e| format!("Chi-square distribution error: {e}"))?;
     let lrt_p = (1.0 - chi2_dist.cdf(lrt_chi2)).clamp(0.0, 1.0);
 
-    // AIC / BIC computed from ML log-likelihood with p + 2 parameters (fixed + tau2 + sigma2)
+    // AIC / BIC from the reported (REML or ML) log-likelihood, as R's lme4 does, with p + 2 parameters (fixed + tau2 + sigma2)
     let k_params = (p_dim + 2) as f64;
-    let aic = -2.0 * fit.ll_ml + 2.0 * k_params;
-    let bic = -2.0 * fit.ll_ml + k_params * (n_total as f64).ln();
+    let aic = -2.0 * chosen_ll + 2.0 * k_params;
+    let bic = -2.0 * chosen_ll + k_params * (n_total as f64).ln();
 
     // Cluster BLUP random intercepts u_j
     let mut blups: Vec<(String, usize, f64, f64, f64, f64)> = Vec::with_capacity(n_groups);
@@ -450,8 +450,8 @@ pub fn mixed_linear_model(
                 vec![serde_json::json!("Residual Var (σ²)"), serde_json::json!(round4(fit.sigma2))],
                 vec![serde_json::json!("Intraclass Correlation (ICC)"), serde_json::json!(round4(icc))],
                 vec![serde_json::json!("Log-Likelihood"), serde_json::json!(round4(chosen_ll))],
-                vec![serde_json::json!("AIC (ML)"), serde_json::json!(round4(aic))],
-                vec![serde_json::json!("BIC (ML)"), serde_json::json!(round4(bic))],
+                vec![serde_json::json!(format!("AIC ({})", if reml { "REML" } else { "ML" })), serde_json::json!(round4(aic))],
+                vec![serde_json::json!(format!("BIC ({})", if reml { "REML" } else { "ML" })), serde_json::json!(round4(bic))],
                 vec![serde_json::json!("LRT vs OLS (χ², df=1)"), serde_json::json!(round4(lrt_chi2))],
                 vec![serde_json::json!("LRT vs OLS p-value"), serde_json::json!(round4(lrt_p))],
             ],

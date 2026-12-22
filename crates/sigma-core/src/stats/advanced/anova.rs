@@ -39,8 +39,8 @@ pub fn two_way_anova(
         }
     }
 
-    let a_levels: Vec<String> = obs.iter().map(|o| o.1.clone()).collect::<BTreeSet<_>>().into_iter().collect();
-    let b_levels: Vec<String> = obs.iter().map(|o| o.2.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+    let a_levels: Vec<String> = crate::dataset::sorted_levels(obs.iter().map(|o| o.1.clone()));
+    let b_levels: Vec<String> = crate::dataset::sorted_levels(obs.iter().map(|o| o.2.clone()));
     if a_levels.len() < 2 || b_levels.len() < 2 {
         return Err("Both factors must have at least 2 distinct levels.".into());
     }

@@ -178,8 +178,8 @@ pub fn standalone_graph(
             for v in vals.into_iter().flatten() {
                 *counts.entry(v).or_insert(0) += 1;
             }
-            let labels: Vec<String> = counts.keys().cloned().collect();
-            let cv: Vec<usize> = counts.values().copied().collect();
+            let labels = crate::dataset::sorted_levels(counts.keys().cloned());
+            let cv: Vec<usize> = labels.iter().map(|l| counts[l]).collect();
             Ok(AnalysisResult {
                 title: format!("Bar Chart — {x_col}"),
                 decision: format!("Plotted frequency counts across {} categories of {x_col}.", labels.len()),

@@ -6,6 +6,7 @@ import type {
   AnalysisResult,
   ApplyRecipeDto,
   ChartSpec,
+  ClearScope,
   ColumnPeek,
   DatasetMetaDto,
   GridSlice,
@@ -102,6 +103,10 @@ export const api = {
     isTauriRuntime()
       ? invoke<DatasetMetaDto>("clear_range", { r1, c1, r2, c2 })
       : (await getWasmApi()).clearRange(r1, c1, r2, c2),
+  clearSelection: async (r1: number, c1: number, r2: number, c2: number, scope: ClearScope) =>
+    isTauriRuntime()
+      ? invoke<DatasetMetaDto>("clear_selection", { r1, c1, r2, c2, scope })
+      : (await getWasmApi()).clearSelection(r1, c1, r2, c2, scope),
   copyRangeTsv: async (r1: number, c1: number, r2: number, c2: number, showLabels: boolean) =>
     isTauriRuntime()
       ? invoke<string>("copy_range_tsv", { r1, c1, r2, c2, showLabels })
@@ -196,9 +201,10 @@ export const api = {
         })
       : (await getWasmApi()).mergeExternalFile(path, mode, leftKey, rightKey),
 
-  openFileDialog: async (): Promise<{ kind: "project"; project: OpenedProjectDto } | { kind: "data"; meta: DatasetMetaDto } | null> => {
+  /** Lets the user choose a file without loading it: a path on the desktop, a File in the browser. */
+  pickOpenFile: async (): Promise<string | File | null> => {
     if (!isTauriRuntime()) {
-      return (await getWasmApi()).openFileDialog();
+      return (await getWasmApi()).pickOpenFile();
     }
     const selected = await open({
       multiple: false,
@@ -206,17 +212,20 @@ export const api = {
         { name: "Data & Sigma Projects", extensions: ["sigma", "sav", "csv", "tsv", "tab", "txt", "xlsx", "xls", "sigmastudio", "json"] },
       ],
     });
-    if (typeof selected === "string") {
-      const lower = selected.toLowerCase();
-      if (lower.endsWith(".sigma") || lower.endsWith(".sigmastudio")) {
-        const project = await invoke<OpenedProjectDto>("open_sigma_project", { path: selected });
-        return { kind: "project", project };
-      }
-      const meta = await invoke<DatasetMetaDto>("open_data_file", { path: selected });
-      return { kind: "data", meta };
-    }
-    return null;
+    return typeof selected === "string" ? selected : null;
   },
+
+  /** Opens a separate window with its own data; the browser version opens another tab. */
+  openInNewWindow: async (path: string | null = null) => {
+    if (isTauriRuntime()) {
+      await invoke<void>("open_in_new_window", { path });
+    } else {
+      window.open(window.location.href, "_blank", "noopener");
+    }
+  },
+
+  /** File passed on the command line of this window, available once. */
+  takeStartupFile: async () => (isTauriRuntime() ? invoke<string | null>("take_startup_file") : null),
 
   saveProjectDialog: async (outputs: OutputItem[]) => {
     if (!isTauriRuntime()) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import type { Measure, VarType, VariableMeta } from "../types";
 
@@ -35,6 +35,72 @@ export function VariableViewPane({
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; idx: number } | null>(null);
   const [copiedVar, setCopiedVar] = useState<VariableMeta | null>(null);
 
+  const justFocusedRef = useRef<EventTarget | null>(null);
+
+  const copyVar = (idx: number) => {
+    const target = allVars[idx];
+    if (!target) return null;
+    setCopiedVar({ ...target, value_labels: { ...target.value_labels }, missing_codes: [...target.missing_codes] });
+    navigator.clipboard.writeText(target.name).catch(() => {});
+    return target;
+  };
+  const pasteVar = (idx: number) => {
+    if (!copiedVar) return;
+    const targetName = allVars[idx]?.name ?? `${copiedVar.name}_copy`;
+    onUpdateVariable(idx, {
+      ...copiedVar,
+      name: allVars.some((item, i) => i !== idx && item.name === targetName)
+        ? `${copiedVar.name}_${idx + 1}`
+        : targetName,
+    });
+    onNotify(`Pasted variable properties at row ${idx + 1}`);
+  };
+
+  /** The row number works like a row header: click it, then Ctrl+C / Ctrl+X / Ctrl+V / Delete. */
+  const onRowKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    const key = e.key.toLowerCase();
+    const mod = e.ctrlKey || e.metaKey;
+    if (!(mod && ["c", "x", "v"].includes(key)) && key !== "delete") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (key === "v" && mod) {
+      if (copiedVar) pasteVar(idx);
+      else onNotify("Copy a variable first (click its row number, then Ctrl+C)", true);
+      return;
+    }
+    const target = key === "delete" ? allVars[idx] : copyVar(idx);
+    if (!target) return;
+    if (key === "c") onNotify(`Copied variable '${target.name}'`);
+    else onDeleteColumn(idx, target.name);
+  };
+
+  const rowHeader = (idx: number) => (
+    <td
+      className="status-mono var-rownum"
+      tabIndex={0}
+      aria-label={`Variable row ${idx + 1}`}
+      title="Click, then Ctrl+C / Ctrl+V copies the variable's properties · Delete clears it"
+      onKeyDown={(e) => onRowKeyDown(e, idx)}
+    >
+      {idx + 1}
+    </td>
+  );
+
+  const isTextInput = (t: EventTarget): t is HTMLInputElement => t instanceof HTMLInputElement && t.type === "text";
+
+  /** With nothing marked in a text field, Ctrl+C / Ctrl+X take the whole field. */
+  const onCopyField = (e: React.ClipboardEvent, cut: boolean) => {
+    const el = e.target;
+    if (!isTextInput(el) || !el.value || el.selectionStart !== el.selectionEnd) return;
+    if (!cut) {
+      e.preventDefault();
+      e.clipboardData.setData("text/plain", el.value);
+    } else {
+      el.select();
+    }
+  };
+
   const displayCount = Math.max(varFloor, allVars.length + 20);
 
   useEffect(() => {
@@ -62,7 +128,20 @@ export function VariableViewPane({
     setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), idx });
   };
   return (
-    <div className="var-wrap">
+    <div
+      className="var-wrap"
+      onFocus={(e) => {
+        justFocusedRef.current = e.target;
+      }}
+      onClick={(e) => {
+        // First click marks the whole field, so Ctrl+C / Ctrl+V act on it; a second click places the caret.
+        const el = e.target;
+        if (justFocusedRef.current === el && isTextInput(el) && el.selectionStart === el.selectionEnd) el.select();
+        justFocusedRef.current = null;
+      }}
+      onCopy={(e) => onCopyField(e, false)}
+      onCut={(e) => onCopyField(e, true)}
+    >
       <table className="var-table" aria-label="Variable Metadata">
         <thead>
           <tr>
@@ -87,7 +166,7 @@ export function VariableViewPane({
                   className="passive"
                   onContextMenu={(e) => openCtxMenu(e, idx)}
                 >
-                  <td className="status-mono">{idx + 1}</td>
+                  {rowHeader(idx)}
                   <td>
                     <input
                       aria-label={`Name for new variable ${idx + 1}`}
@@ -124,7 +203,7 @@ export function VariableViewPane({
                 key={`${v.name}-${idx}-${dataRev}`}
                 onContextMenu={(e) => openCtxMenu(e, idx)}
               >
-                <td className="status-mono">{idx + 1}</td>
+                {rowHeader(idx)}
                 <td>
                   <input
                     aria-label={`Name for variable ${idx + 1}`}
@@ -231,12 +310,9 @@ export function VariableViewPane({
             className="context-menu-item"
             disabled={!allVars[ctxMenu.idx]}
             onClick={() => {
-              const target = allVars[ctxMenu.idx];
+              const target = copyVar(ctxMenu.idx);
               setCtxMenu(null);
-              if (!target) return;
-              setCopiedVar({ ...target, value_labels: { ...target.value_labels }, missing_codes: [...target.missing_codes] });
-              navigator.clipboard.writeText(target.name).catch(() => {});
-              onDeleteColumn(ctxMenu.idx, target.name);
+              if (target) onDeleteColumn(ctxMenu.idx, target.name);
             }}
           >
             <span>Cut</span>
@@ -246,12 +322,9 @@ export function VariableViewPane({
             className="context-menu-item"
             disabled={!allVars[ctxMenu.idx]}
             onClick={() => {
-              const target = allVars[ctxMenu.idx];
+              const target = copyVar(ctxMenu.idx);
               setCtxMenu(null);
-              if (!target) return;
-              setCopiedVar({ ...target, value_labels: { ...target.value_labels }, missing_codes: [...target.missing_codes] });
-              navigator.clipboard.writeText(target.name).catch(() => {});
-              onNotify(`Copied variable '${target.name}'`);
+              if (target) onNotify(`Copied variable '${target.name}'`);
             }}
           >
             <span>Copy</span>
@@ -261,19 +334,8 @@ export function VariableViewPane({
             className="context-menu-item"
             disabled={!copiedVar}
             onClick={() => {
-              const idx = ctxMenu.idx;
-              const src = copiedVar;
               setCtxMenu(null);
-              if (!src) return;
-              const existing = allVars[idx];
-              const targetName = existing?.name ?? `${src.name}_copy`;
-              onUpdateVariable(idx, {
-                ...src,
-                name: allVars.some((item, i) => i !== idx && item.name === targetName)
-                  ? `${src.name}_${idx + 1}`
-                  : targetName,
-              });
-              onNotify(`Pasted variable properties at row ${idx + 1}`);
+              pasteVar(ctxMenu.idx);
             }}
           >
             <span>Paste</span>

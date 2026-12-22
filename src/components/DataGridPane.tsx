@@ -1,7 +1,7 @@
 import { useEffect, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import type { WasmLoadState } from "../api";
-import type { ColumnPeek, DatasetMetaDto, DialogKind, GridCellDto, VariableMeta } from "../types";
+import type { ClearScope, ColumnPeek, DatasetMetaDto, DialogKind, GridCellDto, VariableMeta } from "../types";
 import { ColumnPeekBar } from "./StudyTools";
 
 export interface CellCoord {
@@ -12,6 +12,16 @@ export interface CellCoord {
 export interface GridSelection {
   anchor: CellCoord;
   focus: CellCoord;
+  /** Set when whole rows/columns were picked from their headers (or everything with Ctrl+A). */
+  kind?: Exclude<ClearScope, "cells">;
+}
+
+/** Cell being edited; `selectAll` marks its current value so that Ctrl+C / Ctrl+V act on all of it. */
+export interface CellEditing {
+  r: number;
+  c: number;
+  val: string;
+  selectAll?: boolean;
 }
 
 export function selectionBounds(sel: GridSelection) {
@@ -35,8 +45,8 @@ interface DataGridPaneProps {
   displayCols: number;
   selection: GridSelection;
   setSelection: Dispatch<SetStateAction<GridSelection>>;
-  editing: { r: number; c: number; val: string } | null;
-  setEditing: Dispatch<SetStateAction<{ r: number; c: number; val: string } | null>>;
+  editing: CellEditing | null;
+  setEditing: Dispatch<SetStateAction<CellEditing | null>>;
   commitEdit: (moveDr?: number, moveDc?: number) => Promise<void>;
   totalSize: number;
   virtualItems: VirtualItem[];
@@ -47,6 +57,7 @@ interface DataGridPaneProps {
   onCutRange: (r1: number, c1: number, r2: number, c2: number) => void;
   onCopyRange: (r1: number, c1: number, r2: number, c2: number) => void;
   onPasteAt: (r: number, c: number) => void;
+  onPasteText: (r: number, c: number, text: string) => void;
   onClearRange: (r1: number, c1: number, r2: number, c2: number) => void;
   onInsertRowAt: (r: number) => void;
   onInsertColumnAt: (c: number) => void;
@@ -77,6 +88,7 @@ export function DataGridPane({
   onCutRange,
   onCopyRange,
   onPasteAt,
+  onPasteText,
   onClearRange,
   onInsertRowAt,
   onInsertColumnAt,
@@ -102,11 +114,20 @@ export function DataGridPane({
     };
   }, [ctxMenu]);
 
-  const openContextMenu = (e: React.MouseEvent, r: number, c: number) => {
+  const lastRow = Math.max(0, (activeRows > 0 ? activeRows : displayRows) - 1);
+  const lastCol = Math.max(0, (activeCols > 0 ? activeCols : displayCols) - 1);
+
+  const openContextMenu = (e: React.MouseEvent, r: number, c: number, header?: "rows" | "cols") => {
     e.preventDefault();
     const insideSel =
       r >= selBounds.r1 && r <= selBounds.r2 && c >= selBounds.c1 && c <= selBounds.c2;
-    if (!insideSel) {
+    if (header && !(insideSel && (selection.kind === header || selection.kind === "all"))) {
+      setSelection(
+        header === "rows"
+          ? { anchor: { r, c: 0 }, focus: { r, c: lastCol }, kind: "rows" }
+          : { anchor: { r: 0, c }, focus: { r: lastRow, c }, kind: "cols" }
+      );
+    } else if (!insideSel) {
       setSelection({ anchor: { r, c }, focus: { r, c } });
     }
     const menuW = 190;
@@ -146,12 +167,7 @@ export function DataGridPane({
             role="columnheader"
             title="Select all cells (Ctrl+A)"
             onClick={() => {
-              const maxR = Math.max(0, (activeRows > 0 ? activeRows : displayRows) - 1);
-              const maxC = Math.max(0, (activeCols > 0 ? activeCols : displayCols) - 1);
-              setSelection({
-                anchor: { r: 0, c: 0 },
-                focus: { r: maxR, c: maxC },
-              });
+              setSelection({ anchor: { r: 0, c: 0 }, focus: { r: lastRow, c: lastCol }, kind: "all" });
             }}
           >
             #
@@ -170,18 +186,16 @@ export function DataGridPane({
                   if (e.button !== 0) return;
                   dragModeRef.current = "col";
                   headerDraggedRef.current = false;
-                  const maxR = Math.max(0, (activeRows > 0 ? activeRows : displayRows) - 1);
                   if (e.shiftKey) {
-                    setSelection((prev) => ({ anchor: { r: 0, c: prev.anchor.c }, focus: { r: maxR, c: ci } }));
+                    setSelection((prev) => ({ anchor: { r: 0, c: prev.anchor.c }, focus: { r: lastRow, c: ci }, kind: "cols" }));
                   } else {
-                    setSelection({ anchor: { r: 0, c: ci }, focus: { r: maxR, c: ci } });
+                    setSelection({ anchor: { r: 0, c: ci }, focus: { r: lastRow, c: ci }, kind: "cols" });
                   }
                 }}
                 onMouseEnter={() => {
                   if (dragModeRef.current === "col") {
                     headerDraggedRef.current = true;
-                    const maxR = Math.max(0, (activeRows > 0 ? activeRows : displayRows) - 1);
-                    setSelection((prev) => ({ anchor: prev.anchor, focus: { r: maxR, c: ci } }));
+                    setSelection((prev) => ({ anchor: prev.anchor, focus: { r: lastRow, c: ci }, kind: "cols" }));
                   }
                 }}
                 onClick={() => {
@@ -189,7 +203,7 @@ export function DataGridPane({
                     onPeekColumn(v.name);
                   }
                 }}
-                onContextMenu={(e) => openContextMenu(e, selection.anchor.r, ci)}
+                onContextMenu={(e) => openContextMenu(e, 0, ci, "cols")}
               >
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{v ? v.name : "var"}</span>
               </div>
@@ -209,20 +223,18 @@ export function DataGridPane({
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
                     dragModeRef.current = "row";
-                    const maxC = Math.max(0, (activeCols > 0 ? activeCols : displayCols) - 1);
                     if (e.shiftKey) {
-                      setSelection((prev) => ({ anchor: { r: prev.anchor.r, c: 0 }, focus: { r: vr.index, c: maxC } }));
+                      setSelection((prev) => ({ anchor: { r: prev.anchor.r, c: 0 }, focus: { r: vr.index, c: lastCol }, kind: "rows" }));
                     } else {
-                      setSelection({ anchor: { r: vr.index, c: 0 }, focus: { r: vr.index, c: maxC } });
+                      setSelection({ anchor: { r: vr.index, c: 0 }, focus: { r: vr.index, c: lastCol }, kind: "rows" });
                     }
                   }}
                   onMouseEnter={() => {
                     if (dragModeRef.current === "row") {
-                      const maxC = Math.max(0, (activeCols > 0 ? activeCols : displayCols) - 1);
-                      setSelection((prev) => ({ anchor: prev.anchor, focus: { r: vr.index, c: maxC } }));
+                      setSelection((prev) => ({ anchor: prev.anchor, focus: { r: vr.index, c: lastCol }, kind: "rows" }));
                     }
                   }}
-                  onContextMenu={(e) => openContextMenu(e, vr.index, 0)}
+                  onContextMenu={(e) => openContextMenu(e, vr.index, 0, "rows")}
                 >
                   {vr.index + 1}
                 </div>
@@ -266,7 +278,7 @@ export function DataGridPane({
                           setSelection((prev) => ({ anchor: prev.anchor, focus: { r: vr.index, c: ci } }));
                         }
                       }}
-                      onDoubleClick={() => setEditing({ r: vr.index, c: ci, val: cell?.raw ?? "" })}
+                      onDoubleClick={() => setEditing({ r: vr.index, c: ci, val: cell?.raw ?? "", selectAll: true })}
                       onContextMenu={(e) => openContextMenu(e, vr.index, ci)}
                     >
                       {isEdit ? (
@@ -276,6 +288,30 @@ export function DataGridPane({
                           aria-label={`Edit cell R${vr.index + 1}C${ci + 1}`}
                           value={editing.val}
                           onChange={(e) => setEditing({ ...editing, val: e.target.value })}
+                          onFocus={(e) => {
+                            if (editing.selectAll) e.currentTarget.select();
+                          }}
+                          onCopy={(e) => {
+                            // Nothing marked: copy the whole cell, as the grid does.
+                            if (e.currentTarget.selectionStart !== e.currentTarget.selectionEnd) return;
+                            e.preventDefault();
+                            e.clipboardData.setData("text/plain", editing.val);
+                          }}
+                          onCut={(e) => {
+                            if (e.currentTarget.selectionStart !== e.currentTarget.selectionEnd) return;
+                            e.preventDefault();
+                            e.clipboardData.setData("text/plain", editing.val);
+                            setEditing({ ...editing, val: "" });
+                          }}
+                          onPaste={(e) => {
+                            // A copied block belongs to the grid, not inside one cell.
+                            const text = e.clipboardData.getData("text/plain");
+                            if (!/[\t\n]/.test(text.replace(/\r?\n$/, ""))) return;
+                            e.preventDefault();
+                            const { r, c } = editing;
+                            setEditing(null);
+                            onPasteText(r, c, text);
+                          }}
                           onBlur={() => commitEdit()}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") { e.preventDefault(); commitEdit(1, 0); }

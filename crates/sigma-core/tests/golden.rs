@@ -170,6 +170,17 @@ fn golden_paired_t_matches_scipy() {
     assert_close(row[8].as_f64().unwrap(), e["Cohen's dz"].as_f64().unwrap(), 1e-3, "paired_dz");
 }
 
+/// Pairwise row by its two groups; the row order follows the Turkish alphabet, not the reference file.
+fn pair_row<'a>(t: &'a sigma_core::stats::StatTable, a: &str, b: &str) -> &'a Vec<serde_json::Value> {
+    t.rows
+        .iter()
+        .find(|r| {
+            let names = r[..2].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ");
+            names.contains(a) && names.contains(b)
+        })
+        .expect("pair present")
+}
+
 #[test]
 fn golden_one_way_anova_matches_scipy() {
     let ds = load_sample();
@@ -188,15 +199,15 @@ fn golden_one_way_anova_matches_scipy() {
     assert_close(welch[3].as_f64().unwrap(), e_w["df2"].as_f64().unwrap(), 0.05, "welch_df2");
     assert_close(welch[4].as_f64().unwrap(), e_w["p-Değeri"].as_f64().unwrap(), 1e-3, "welch_p");
     // Tukey HSD p-adj (Ege vs Marmara)
-    let tukey = &res.tables[3].rows[0];
+    let tukey = pair_row(&res.tables[3], "Ege", "Marmara");
     let e_tuk = &exp["result"]["tukey_table"][0];
     assert_close(tukey[3].as_f64().unwrap(), e_tuk["p-adj"].as_f64().unwrap(), 5e-3, "tukey_p");
     // Bonferroni p-adj
-    let bonf = &res.tables[4].rows[0];
+    let bonf = pair_row(&res.tables[4], "Ege", "Marmara");
     let e_bonf = &exp["result"]["bonferroni_table"][0];
     assert_close(bonf[4].as_f64().unwrap(), e_bonf["p-adj"].as_f64().unwrap(), 1e-3, "bonf_p");
     // Games-Howell df & p-adj
-    let gh = &res.tables[5].rows[0];
+    let gh = pair_row(&res.tables[5], "Ege", "Marmara");
     let e_gh = &exp["result"]["games_howell_table"][0];
     assert_close(gh[4].as_f64().unwrap(), e_gh["df"].as_f64().unwrap(), 0.1, "gh_df");
     assert_close(gh[5].as_f64().unwrap(), e_gh["p-adj"].as_f64().unwrap(), 5e-3, "gh_p");
@@ -420,7 +431,7 @@ fn golden_nonparametric_and_prob_match_scipy() {
         "kw_p",
     );
     assert_close(
-        res_kw.tables[2].rows[0][4].as_f64().unwrap(),
+        pair_row(&res_kw.tables[2], "Ege", "Marmara")[4].as_f64().unwrap(),
         exp_kw["result"]["dunn_table"][0]["p-adj (Bonf.)"].as_f64().unwrap(),
         1e-3,
         "dunn_p",

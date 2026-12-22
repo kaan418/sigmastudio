@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use sigma_core::dataset::{Dataset, VarType, VariableMeta};
+use sigma_core::dataset::{ClearScope, Dataset, VarType, VariableMeta};
 use sigma_core::io::{load_golden_grid_json, read_csv_bytes, write_csv_string};
 use sigma_core::pipeline::{
     apply_saved_columns, apply_transform_request, execute_analysis_with_views, ActiveFilter,
@@ -386,6 +386,26 @@ impl WasmWorkspace {
         if cleared > 0 {
             let old = std::mem::replace(&mut self.dataset, ds);
             self.push_undo(old);
+        }
+        to_json(&self.meta_dto())
+    }
+
+    pub fn inner_clear_selection(
+        &mut self,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+        scope: &str,
+    ) -> Result<String, String> {
+        let scope: ClearScope = serde_json::from_value(serde_json::json!(scope))
+            .map_err(|e| format!("Invalid clear scope: {e}"))?;
+        let prev_views = self.capture_views();
+        let mut ds = self.dataset.clone();
+        if ds.clear_selection(r1, c1, r2, c2, scope)? {
+            self.sync_views_after_schema_change_for(&ds);
+            let old = std::mem::replace(&mut self.dataset, ds);
+            self.push_undo_with_views(old, prev_views);
         }
         to_json(&self.meta_dto())
     }
@@ -1082,6 +1102,17 @@ impl WasmWorkspace {
         c2: usize,
     ) -> Result<String, JsValue> {
         self.inner_clear_range(r1, c1, r2, c2).map_err(to_js_err)
+    }
+
+    pub fn clear_selection(
+        &mut self,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+        scope: &str,
+    ) -> Result<String, JsValue> {
+        self.inner_clear_selection(r1, c1, r2, c2, scope).map_err(to_js_err)
     }
 
     pub fn copy_range_tsv(

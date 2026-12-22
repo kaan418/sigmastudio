@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use sigma_core::dataset::{Dataset, GridSlice, VarType, VariableMeta};
+use sigma_core::dataset::{ClearScope, Dataset, GridSlice, VarType, VariableMeta};
 use sigma_core::io::{
     load_golden_grid_json, read_csv_file, read_project_file, read_xlsx_file, write_csv_file,
     write_project_file, write_xlsx_file,
@@ -22,8 +22,8 @@ use sigma_core::syntax::parse_syntax_script;
 use sigma_core::transform::{append_rows, filter_indices, merge_join};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
-use tauri::State;
+use std::sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use tauri::{Manager, State};
 
 const EMBEDDED_SAMPLE_JSON: &str = include_str!("../assets/sample_en_80.json");
 const EMBEDDED_QC_JSON: &str = include_str!("../assets/sample_qc_60.json");
@@ -333,6 +333,25 @@ fn clear_range(
     if cleared > 0 {
         let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
         state.push_undo(old);
+    }
+    Ok(meta_dto(&state))
+}
+
+#[tauri::command]
+fn clear_selection(
+    state: State<AppState>,
+    r1: usize,
+    c1: usize,
+    r2: usize,
+    c2: usize,
+    scope: ClearScope,
+) -> Result<DatasetMetaDto, String> {
+    let prev_views = state.capture_views();
+    let mut ds = read_lock(&state.dataset).clone();
+    if ds.clear_selection(r1, c1, r2, c2, scope)? {
+        state.sync_views_after_schema_change(&ds);
+        let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
+        state.push_undo_with_views(old, prev_views);
     }
     Ok(meta_dto(&state))
 }
@@ -1052,13 +1071,79 @@ fn run_syntax_script_cmd(
     })
 }
 
+/// File this window was started with; read once by the UI when it is ready.
+struct StartupFile(Mutex<Option<String>>);
+
+const POSITION_ARG: &str = "--window-at=";
+
+/// Splits the command line into the file to open and the position of the window.
+fn parse_launch_args<I: IntoIterator<Item = String>>(args: I) -> (Option<String>, Option<(i32, i32)>) {
+    let mut file = None;
+    let mut position = None;
+    for arg in args {
+        if let Some(at) = arg.strip_prefix(POSITION_ARG) {
+            position = at
+                .split_once(',')
+                .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+        } else if file.is_none() && !arg.starts_with('-') {
+            file = Some(arg);
+        }
+    }
+    (file, position)
+}
+
+#[tauri::command]
+fn take_startup_file(startup: State<StartupFile>) -> Option<String> {
+    startup.0.lock().unwrap_or_else(|p| p.into_inner()).take()
+}
+
+/// Each window is its own process, so every dataset keeps its own data, undo history and outputs.
+#[tauri::command]
+fn open_in_new_window(window: tauri::Window, path: Option<String>) -> Result<(), String> {
+    // Inside an AppImage the running binary lives in a temporary mount; start the image itself.
+    let exe = match std::env::var_os("APPIMAGE") {
+        Some(image) => std::path::PathBuf::from(image),
+        None => std::env::current_exe().map_err(|e| format!("Could not open a new window: {e}"))?,
+    };
+    let mut cmd = std::process::Command::new(exe);
+    if !window.is_maximized().unwrap_or(false) {
+        if let (Ok(pos), Ok(Some(mon))) = (window.outer_position(), window.current_monitor()) {
+            // Cascade; start again from the corner once the window would leave the screen.
+            let (mx, my) = (mon.position().x, mon.position().y);
+            let (mut x, mut y) = (pos.x + 36, pos.y + 36);
+            if x > mx + mon.size().width as i32 / 2 || y > my + mon.size().height as i32 / 2 {
+                (x, y) = (mx + 24, my + 24);
+            }
+            cmd.arg(format!("{POSITION_ARG}{x},{y}"));
+        }
+    }
+    if let Some(p) = path {
+        cmd.arg(p);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Could not open a new window: {e}"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let (file, position) = parse_launch_args(std::env::args().skip(1));
+    let startup_file = StartupFile(Mutex::new(file));
     if let Err(err) = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::new())
+        .manage(startup_file)
+        .setup(move |app| {
+            if let (Some((x, y)), Some(win)) = (position, app.get_webview_window("main")) {
+                // A window that cannot be moved still works; keep the default position then.
+                let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_dataset_meta,
             get_grid_slice,
@@ -1067,6 +1152,9 @@ pub fn run() {
             set_cell,
             paste_tsv,
             clear_range,
+            clear_selection,
+            take_startup_file,
+            open_in_new_window,
             copy_range_tsv,
             find_edge_cell,
             add_rows,
@@ -1102,5 +1190,21 @@ pub fn run() {
         .run(tauri::generate_context!())
     {
         eprintln!("Fatal error while running SigmaStudio: {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_args_give_file_and_position() {
+        let args = |v: &[&str]| parse_launch_args(v.iter().map(|s| s.to_string()));
+        assert_eq!(args(&[]), (None, None));
+        assert_eq!(
+            args(&["--window-at=-20,36", r"C:\Veri\anket sonuç.csv"]),
+            (Some(r"C:\Veri\anket sonuç.csv".into()), Some((-20, 36)))
+        );
+        assert_eq!(args(&["--window-at=x", "--flag"]), (None, None));
     }
 }

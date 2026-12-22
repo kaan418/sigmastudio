@@ -1200,6 +1200,9 @@ pub fn execute_analysis_with_views(
         res
     };
 
+    if let Some(g) = crate::stats::guards::check_nominal_outcome(&active_ds, &numeric_outcomes(request)) {
+        result.guards.insert(0, g);
+    }
     if let Some(fl) = filt_lbl {
         result.title = format!("{} [Filter: {}]", result.title, fl);
     }
@@ -1217,6 +1220,30 @@ pub fn execute_analysis_with_views(
 
 fn fmt_excl_word(excl: usize) -> &'static str {
     if excl == 1 { "row" } else { "rows" }
+}
+
+/// Dependent variables that the test treats as quantities.
+fn numeric_outcomes(request: &AnalysisRequest) -> Vec<&str> {
+    use AnalysisRequest as A;
+    match request {
+        A::OneSampleT { column, .. } | A::OneVarianceCol { column, .. } => vec![column],
+        A::PairedT { col1, col2, .. } | A::Wilcoxon { col1, col2, .. } => vec![col1, col2],
+        A::TwoSampleT { val_col, .. }
+        | A::OneWayAnova { val_col, .. }
+        | A::TwoWayAnova { val_col, .. }
+        | A::TwoVariances { val_col, .. }
+        | A::MannWhitney { val_col, .. }
+        | A::KruskalWallis { val_col, .. }
+        | A::Ancova { val_col, .. } => vec![val_col],
+        A::LinearRegression { y_col, .. }
+        | A::HierarchicalRegression { y_col, .. }
+        | A::MixedModel { y_col, .. } => vec![y_col],
+        A::RepeatedAnova { columns, .. } | A::Friedman { columns, .. } => {
+            columns.iter().map(String::as_str).collect()
+        }
+        A::Manova { dv_cols, .. } => dv_cols.iter().map(String::as_str).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn compute_sample_note(ds: &Dataset, request: &AnalysisRequest) -> Option<String> {

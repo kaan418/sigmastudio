@@ -81,7 +81,7 @@ pub fn kaplan_meier_survival(
     for (t, ev, g) in &records {
         group_map.entry(g.clone()).or_default().push((*t, *ev));
     }
-    let group_names: Vec<String> = group_map.keys().cloned().collect();
+    let group_names = crate::dataset::sorted_levels(group_map.keys().cloned());
     let n_groups = group_names.len();
     let per_group_cap = (120 / n_groups.max(1)).max(15);
 

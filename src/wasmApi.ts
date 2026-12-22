@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { renderChartToPngBase64, renderChartToSvgString } from "./components/EChartBox";
 import type {
+  ClearScope,
   AnalysisResult,
   ApplyRecipeDto,
   ChartSpec,
@@ -27,6 +28,7 @@ interface RawWasmWorkspace {
   set_cell(row: number, col: number, value: string): string;
   paste_tsv(startRow: number, startCol: number, tsv: string): string;
   clear_range(r1: number, c1: number, r2: number, c2: number): string;
+  clear_selection(r1: number, c1: number, r2: number, c2: number, scope: string): string;
   copy_range_tsv(r1: number, c1: number, r2: number, c2: number, showLabels: boolean): string;
   find_edge_cell(row: number, col: number, dr: number, dc: number): string;
   add_rows(count: number): string;
@@ -294,6 +296,8 @@ export const wasmApi = {
     parseJson<DatasetMetaDto>((await getWorkspace()).paste_tsv(startRow, startCol, tsv)),
   clearRange: async (r1: number, c1: number, r2: number, c2: number) =>
     parseJson<DatasetMetaDto>((await getWorkspace()).clear_range(r1, c1, r2, c2)),
+  clearSelection: async (r1: number, c1: number, r2: number, c2: number, scope: ClearScope) =>
+    parseJson<DatasetMetaDto>((await getWorkspace()).clear_selection(r1, c1, r2, c2, scope)),
   copyRangeTsv: async (r1: number, c1: number, r2: number, c2: number, showLabels: boolean) =>
     (await getWorkspace()).copy_range_tsv(r1, c1, r2, c2, showLabels),
   findEdgeCell: async (row: number, col: number, dr: number, dc: number) =>
@@ -349,17 +353,7 @@ export const wasmApi = {
     );
   },
 
-  openFileDialog: async (): Promise<
-    { kind: "project"; project: OpenedProjectDto } | { kind: "data"; meta: DatasetMetaDto } | null
-  > => {
-    const file = await pickBrowserFile(".sigma,.sigmastudio,.sav,.csv,.txt,.tsv,.tab,.json,.xlsx,.xls");
-    if (!file) return null;
-    const opened = await openFileObject(file);
-    if (opened.kind === "recipe") {
-      throw new Error("Open .sigmarecipe files via Recipes or drag & drop.");
-    }
-    return opened;
-  },
+  pickOpenFile: () => pickBrowserFile(".sigma,.sigmastudio,.sav,.csv,.txt,.tsv,.tab,.json,.xlsx,.xls"),
 
   saveProjectDialog: async (outputs: OutputItem[]) => {
     const ws = await getWorkspace();

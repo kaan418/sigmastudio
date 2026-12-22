@@ -283,7 +283,8 @@ pub fn kruskal_wallis_with_opts(
             map.entry(gl).or_default().push(v);
         }
     }
-    let groups: Vec<(String, Vec<f64>)> = map.into_iter().filter(|(_, v)| v.len() >= 2).collect();
+    let mut groups: Vec<(String, Vec<f64>)> = map.into_iter().filter(|(_, v)| v.len() >= 2).collect();
+    groups.sort_by(|a, b| crate::dataset::compare_levels(&a.0, &b.0));
     if groups.len() < 2 {
         return Err("Kruskal-Wallis requires at least 2 groups.".into());
     }
@@ -452,8 +453,8 @@ pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<
             *counts.entry((x, y)).or_insert(0) += 1;
         }
     }
-    let rl: Vec<String> = r_cats.into_iter().collect();
-    let cl: Vec<String> = c_cats.into_iter().collect();
+    let rl = crate::dataset::sorted_levels(r_cats);
+    let cl = crate::dataset::sorted_levels(c_cats);
     if rl.len() != 2 || cl.len() != 2 {
         return Err("McNemar test requires exactly 2 categories in both variables.".into());
     }

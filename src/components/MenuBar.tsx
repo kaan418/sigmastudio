@@ -9,6 +9,7 @@ interface MenuBarProps {
   showHints: boolean;
   isWebDemo: boolean;
   onNewBlank: () => void;
+  onNewWindow: () => void;
   onOpenFile: () => void;
   onLoadSample: (preset: "insurance" | "qc" | "clinical", label: string) => void;
   onExportData: (ext: "sav" | "xlsx" | "csv") => void;
@@ -30,6 +31,7 @@ export function MenuBar({
   showHints,
   isWebDemo,
   onNewBlank,
+  onNewWindow,
   onOpenFile,
   onLoadSample,
   onExportData,
@@ -91,6 +93,7 @@ export function MenuBar({
           {openMenu === "file" && (
             <div className="dropdown" role="menu" aria-label="File Menu">
               <button className="drop-btn" role="menuitem" onClick={() => { setOpenMenu(null); onNewBlank(); }}><span>New Blank Dataset</span>{hint("Empty grid")}</button>
+              <button className="drop-btn" role="menuitem" onClick={() => { setOpenMenu(null); onNewWindow(); }}><span>New Window</span>{hint("Another dataset")}</button>
               <button className="drop-btn" role="menuitem" onClick={() => { setOpenMenu(null); onOpenFile(); }}><span>Open File / Project...</span>{hint(".sigma .sav .xlsx .csv")}</button>
               <div className="drop-sep" />
               <div className="drop-sec">Sample Datasets</div>

@@ -38,6 +38,13 @@ fn r_t_p(alt: &str, df: &str) -> String {
     }
 }
 
+/// One-tailed tests must say which direction was tested; empty for two-sided tests.
+fn direction_clause(alt: &str, reject: bool, subject: &str, reference: &str) -> String {
+    direction_word(alt).map_or_else(String::new, |w| {
+        format!(" {subject} was {}significantly {w} than {reference} (one-tailed).", if reject { "" } else { "not " })
+    })
+}
+
 fn tail_note(alt: &str) -> &'static str {
     if direction_word(alt).is_some() { " (one-tailed)" } else { "" }
 }
@@ -801,7 +808,8 @@ pub fn one_way_anova_configured(
             map.entry(gl).or_default().push(v);
         }
     }
-    let groups: Vec<(String, Vec<f64>)> = map.into_iter().filter(|(_, v)| v.len() >= 2).collect();
+    let mut groups: Vec<(String, Vec<f64>)> = map.into_iter().filter(|(_, v)| v.len() >= 2).collect();
+    groups.sort_by(|a, b| crate::dataset::compare_levels(&a.0, &b.0));
     if groups.len() < 2 {
         return Err("One-Way ANOVA requires at least 2 groups with ≥ 2 observations each.".into());
     }
@@ -1535,6 +1543,7 @@ pub fn summarized_test(
                 }
             };
             let reject = pv < alpha;
+            let dir = direction_clause(alt, reject, "The mean", &format!("μ₀ = {mu0}"));
             let r_p = match alt {
                 "greater" => "pnorm(z, lower.tail = FALSE)",
                 "less" => "pnorm(z)",
@@ -1542,8 +1551,8 @@ pub fn summarized_test(
             };
             Ok(AnalysisResult {
                 title: "Summarized 1-Sample Z-Test".into(),
-                decision: format!("z = {z:.4}, p = {pv:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("z = {z:.2}, {}{}, {pct}% CI {}.", fmt_p_apa(pv), tail_note(alt), fmt_ci(ci))),
+                decision: format!("z = {z:.4}, p = {pv:.4} → {}.{dir}", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
+                apa: Some(format!("z = {z:.2}, {}, {pct}% CI {}.{dir}", fmt_p_apa(pv), fmt_ci(ci))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -1567,10 +1576,11 @@ pub fn summarized_test(
             let ci = t_ci(m - mu0, se, df, alpha, alt)?;
             let d = (m - mu0) / sd;
             let reject = pv < alpha;
+            let dir = direction_clause(alt, reject, "The mean", &format!("μ₀ = {mu0}"));
             Ok(AnalysisResult {
                 title: "Summarized 1-Sample t-Test".into(),
-                decision: format!("t({}) = {t:.4}, p = {pv:.4} → {}.", n - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("t({}) = {t:.2}, {}{}, d = {d:.2}, {pct}% Diff CI {}.", n - 1, fmt_p_apa(pv), tail_note(alt), fmt_ci(ci))),
+                decision: format!("t({}) = {t:.4}, p = {pv:.4} → {}.{dir}", n - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
+                apa: Some(format!("t({}) = {t:.2}, {}, d = {d:.2}, {pct}% Diff CI {}.{dir}", n - 1, fmt_p_apa(pv), fmt_ci(ci))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -1598,10 +1608,11 @@ pub fn summarized_test(
             let p_w = t_p_value(t_w, df_w, alt)?;
             let d = diff / sp2.sqrt();
             let reject = p_w < alpha;
+            let dir = direction_clause(alt, reject, "The mean of group 1", "the mean of group 2");
             Ok(AnalysisResult {
                 title: "Summarized 2-Sample t-Test".into(),
-                decision: format!("Welch t({df_w:.1}) = {t_w:.4}, p = {p_w:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("Welch t({df_w:.1}) = {t_w:.2}, {}{}, d = {d:.2}.", fmt_p_apa(p_w), tail_note(alt))),
+                decision: format!("Welch t({df_w:.1}) = {t_w:.4}, p = {p_w:.4} → {}.{dir}", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
+                apa: Some(format!("Welch t({df_w:.1}) = {t_w:.2}, {}, d = {d:.2}.{dir}", fmt_p_apa(p_w))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -1639,10 +1650,11 @@ pub fn summarized_test(
             let center = (ph + zc * zc / (2.0 * n as f64)) / denom;
             let half = zc * ((ph * (1.0 - ph) / n as f64 + zc * zc / (4.0 * (n as f64).powi(2))).sqrt()) / denom;
             let reject = exact_p < alpha;
+            let dir = direction_clause(alt, reject, "The proportion", &format!("p₀ = {p0}"));
             Ok(AnalysisResult {
                 title: "Summarized 1-Proportion Test".into(),
-                decision: format!("p̂ = {ph:.4} ({x}/{n}), Exact p = {exact_p:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("p̂ = {ph:.3} ({x}/{n}), exact binomial {}, {pct}% Wilson CI [{:.3}, {:.3}].", fmt_p_apa(exact_p), center - half, center + half)),
+                decision: format!("p̂ = {ph:.4} ({x}/{n}), Exact p = {exact_p:.4} → {}.{dir}", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
+                apa: Some(format!("p̂ = {ph:.3} ({x}/{n}), exact binomial {}, {pct}% Wilson CI [{:.3}, {:.3}].{dir}", fmt_p_apa(exact_p), center - half, center + half)),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -1663,10 +1675,11 @@ pub fn summarized_test(
             let z = diff / se;
             let pv = norm_p_value(z, alt);
             let reject = pv < alpha;
+            let dir = direction_clause(alt, reject, "The proportion in group 1", "the proportion in group 2");
             Ok(AnalysisResult {
                 title: "Summarized 2-Proportions Test".into(),
-                decision: format!("p₁ − p₂ = {diff:.4}, z = {z:.4}, p = {pv:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("Two-proportion z-test: z = {z:.2}, {}, Δp = {diff:.3}.", fmt_p_apa(pv))),
+                decision: format!("p₁ − p₂ = {diff:.4}, z = {z:.4}, p = {pv:.4} → {}.{dir}", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
+                apa: Some(format!("Two-proportion z-test: z = {z:.2}, {}, Δp = {diff:.3}.{dir}", fmt_p_apa(pv))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -1691,10 +1704,11 @@ pub fn summarized_test(
                 _ => 2.0 * dist.cdf(chi2).min(1.0 - dist.cdf(chi2)),
             };
             let reject = pv < alpha;
+            let dir = direction_clause(alt, reject, "The variance", &format!("σ₀² = {}", round4(s0 * s0)));
             Ok(AnalysisResult {
                 title: "Summarized 1-Variance Test".into(),
-                decision: format!("χ²({}) = {chi2:.4}, p = {pv:.4} → {}.", n - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("χ²({}) = {chi2:.2}, {}.", n - 1, fmt_p_apa(pv))),
+                decision: format!("χ²({}) = {chi2:.4}, p = {pv:.4} → {}.{dir}", n - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
+                apa: Some(format!("χ²({}) = {chi2:.2}, {}.{dir}", n - 1, fmt_p_apa(pv))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -1797,6 +1811,9 @@ pub fn two_proportions_col(
         alpha,
     )?;
     res.title = format!("2-Proportions Test — {col} (= {slbl}) by {grp_col}");
+    let name_groups = |s: &str| s.replace("in group 1", &format!("in {l1}")).replace("in group 2", &format!("in {l2}"));
+    res.decision = name_groups(&res.decision);
+    res.apa = res.apa.map(|a| name_groups(&a));
     res.tables.insert(
         0,
         StatTable {

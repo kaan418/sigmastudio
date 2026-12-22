@@ -18,7 +18,7 @@ import { api, isWebDemo, openBrowserFileObject, subscribeWasmLoad, type WasmLoad
 import { isTauriRuntime } from "./runtime";
 import { AnalysisDialogModal, CommandPalette } from "./components/AnalysisDialogs";
 import { AboutModal, AddVariableModal, CloseConfirmModal } from "./components/AppModals";
-import { DataGridPane, selectionBounds, type CellCoord, type GridSelection } from "./components/DataGridPane";
+import { DataGridPane, selectionBounds, type CellCoord, type CellEditing, type GridSelection } from "./components/DataGridPane";
 import { MenuBar } from "./components/MenuBar";
 import { OutputViewerPane } from "./components/OutputViewerPane";
 import { PlotStudioModal } from "./components/PlotStudioModal";
@@ -85,7 +85,8 @@ export default function App() {
     anchor: { r: 0, c: 0 },
     focus: { r: 0, c: 0 },
   });
-  const [editing, setEditing] = useState<{ r: number; c: number; val: string } | null>(null);
+  const [editing, setEditing] = useState<CellEditing | null>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
   const [outputs, setOutputs] = useState<OutputItem[]>([]);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [dialog, setDialog] = useState<DialogKind>(null);
@@ -103,6 +104,7 @@ export default function App() {
   const pendingWindowStartRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const isDirtyRef = useRef(false);
+  const hasOutputsRef = useRef(false);
   const allowCloseRef = useRef(false);
   const loadGenRef = useRef(0);
   const dragModeRef = useRef<null | "cell" | "row" | "col">(null);
@@ -111,6 +113,20 @@ export default function App() {
   useEffect(() => {
     isDirtyRef.current = isDirty;
   }, [isDirty]);
+
+  useEffect(() => {
+    hasOutputsRef.current = outputs.length > 0;
+  }, [outputs]);
+
+  // Several windows can be open: show which file each one holds in the title bar and taskbar.
+  useEffect(() => {
+    const title = fileName ? `${fileName} — SigmaStudio` : "SigmaStudio — Statistical Workbench";
+    if (isTauriRuntime()) {
+      getCurrentWindow().setTitle(title).catch(() => {});
+    } else {
+      document.title = title;
+    }
+  }, [fileName]);
 
   useEffect(() => {
     const endDrag = () => {
@@ -194,6 +210,7 @@ export default function App() {
           return {
             anchor: { r: Math.min(prev.anchor.r, maxR), c: Math.min(prev.anchor.c, maxC) },
             focus: { r: Math.min(prev.focus.r, maxR), c: Math.min(prev.focus.c, maxC) },
+            kind: prev.kind,
           };
         });
         const maxStart = Math.max(0, m.total_rows - GRID_WINDOW_SIZE);
@@ -219,6 +236,81 @@ export default function App() {
     document.body.classList.toggle("dark", dark);
   }, [dark]);
 
+  const showOpened = useCallback(
+    async (name: string, projectOutputs: OutputItem[] | null) => {
+      if (projectOutputs) setOutputs(projectOutputs);
+      setPeek(null);
+      await refreshData(showLabels, false);
+      setIsDirty(false);
+      setFileName(name);
+      notify(projectOutputs ? `Loaded project ${name} (${projectOutputs.length} analyses)` : `Loaded ${name}`);
+    },
+    [refreshData, showLabels, notify]
+  );
+
+  /** Desktop: load `path` here if this window is empty, otherwise in a window of its own. */
+  const openPath = useCallback(
+    async (path: string) => {
+      const lower = path.toLowerCase();
+      const name = path.split(/[\\/]/).pop() ?? path;
+      if (lower.endsWith(".sigmarecipe")) {
+        const recipe = await api.loadRecipePath(path);
+        setDroppedRecipe(recipe);
+        setRecipeOpen(true);
+        notify(`Loaded recipe "${recipe.name}" (${recipe.steps.length} steps)`);
+        return;
+      }
+      const isProject = lower.endsWith(".sigma") || lower.endsWith(".sigmastudio");
+      const cur = await api.getDatasetMeta();
+      if (cur.total_rows > 0 || cur.total_cols > 0 || (isProject && hasOutputsRef.current)) {
+        await api.openInNewWindow(path);
+        notify(`Opening ${name} in a new window`);
+        return;
+      }
+      if (isProject) {
+        const proj = await api.openSigmaProjectPath(path);
+        await showOpened(name, proj.outputs ?? []);
+      } else {
+        await api.openDataFilePath(path);
+        await showOpened(name, null);
+      }
+    },
+    [showOpened, notify]
+  );
+
+  /** Browser version: one dataset per tab, so ask before replacing unsaved work. */
+  const openBrowserFile = useCallback(
+    async (file: File) => {
+      const isRecipe = file.name.toLowerCase().endsWith(".sigmarecipe");
+      if (
+        !isRecipe &&
+        isDirtyRef.current &&
+        !window.confirm(`Open "${file.name}" and replace the unsaved data in this tab?`)
+      ) {
+        return;
+      }
+      const opened = await openBrowserFileObject(file);
+      if (opened.kind === "recipe") {
+        setDroppedRecipe(opened.recipe);
+        setRecipeOpen(true);
+        notify(`Loaded recipe "${opened.recipe.name}" (${opened.recipe.steps.length} steps)`);
+      } else {
+        await showOpened(file.name, opened.kind === "project" ? opened.project.outputs ?? [] : null);
+      }
+    },
+    [showOpened, notify]
+  );
+
+  // File this window was started with (Open in new window, or "Open with" in the file manager)
+  useEffect(() => {
+    safeRun(async () => {
+      const path = await api.takeStartupFile();
+      if (path) await openPath(path);
+    });
+    // Only once, when the window starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Native Tauri window file Drag & Drop or Browser HTML5 Drag & Drop
   useEffect(() => {
     if (isTauriRuntime()) {
@@ -234,26 +326,7 @@ export default function App() {
             const first = event.payload.paths?.[0];
             if (first) {
               try {
-                const lower = first.toLowerCase();
-                if (lower.endsWith(".sigmarecipe")) {
-                  const loadedRecipe = await api.loadRecipePath(first);
-                  setDroppedRecipe(loadedRecipe);
-                  setRecipeOpen(true);
-                  notify(`Loaded recipe "${loadedRecipe.name}" (${loadedRecipe.steps.length} steps)`);
-                } else if (lower.endsWith(".sigma") || lower.endsWith(".sigmastudio")) {
-                  const proj = await api.openSigmaProjectPath(first);
-                  setOutputs(proj.outputs ?? []);
-                  setPeek(null);
-                  await refreshData(showLabels, false);
-                  setIsDirty(false);
-                  notify(`Loaded project ${first.split(/[\\/]/).pop()} (${proj.outputs?.length ?? 0} analyses)`);
-                } else {
-                  await api.openDataFilePath(first);
-                  setPeek(null);
-                  await refreshData(showLabels, false);
-                  setIsDirty(false);
-                  notify(`Loaded ${first.split(/[\\/]/).pop()}`);
-                }
+                await openPath(first);
               } catch (err) {
                 notify(String(err), true);
               }
@@ -284,23 +357,7 @@ export default function App() {
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
       try {
-        const opened = await openBrowserFileObject(file);
-        if (opened.kind === "recipe") {
-          setDroppedRecipe(opened.recipe);
-          setRecipeOpen(true);
-          notify(`Loaded recipe "${opened.recipe.name}" (${opened.recipe.steps.length} steps)`);
-        } else if (opened.kind === "project") {
-          setOutputs(opened.project.outputs ?? []);
-          setPeek(null);
-          await refreshData(showLabels, false);
-          setIsDirty(false);
-          notify(`Loaded project ${file.name} (${opened.project.outputs?.length ?? 0} analyses)`);
-        } else {
-          setPeek(null);
-          await refreshData(showLabels, false);
-          setIsDirty(false);
-          notify(`Loaded ${file.name}`);
-        }
+        await openBrowserFile(file);
       } catch (err) {
         notify(String(err), true);
       }
@@ -313,7 +370,7 @@ export default function App() {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [refreshData, showLabels, notify]);
+  }, [openPath, openBrowserFile, notify]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const activeRows = meta?.total_rows ?? 0;
@@ -376,6 +433,26 @@ export default function App() {
       return slice.rows[local];
     },
     [slice]
+  );
+
+  /** Clear by what is selected: whole rows/columns are removed, loose cells are emptied. */
+  const clearSelected = useCallback(
+    async (r1: number, c1: number, r2: number, c2: number) => {
+      const before = await api.getDatasetMeta();
+      const after = await api.clearSelection(r1, c1, r2, c2, selection.kind ?? "cells");
+      await refreshData();
+      setIsDirty(true);
+      const rows = before.total_rows - after.total_rows;
+      const cols = before.total_cols - after.total_cols;
+      if (selection.kind === "all") {
+        notify("Cleared the whole sheet · Ctrl+Z to undo");
+      } else if (cols > 0) {
+        notify(`Cleared ${cols} variable${cols === 1 ? "" : "s"} · Ctrl+Z to undo`);
+      } else if (rows > 0) {
+        notify(`Cleared ${rows} row${rows === 1 ? "" : "s"} · Ctrl+Z to undo`);
+      }
+    },
+    [selection.kind, refreshData, notify]
   );
 
   // Global keyboard shortcuts: Ctrl+K, Ctrl+H, Ctrl+Z/Y, and Excel/SPSS Data View navigation
@@ -480,7 +557,7 @@ export default function App() {
         e.preventDefault();
         const selMaxR = activeRows > 0 ? activeRows - 1 : maxR;
         const selMaxC = activeCols > 0 ? activeCols - 1 : maxC;
-        setSelection({ anchor: { r: 0, c: 0 }, focus: { r: selMaxR, c: selMaxC } });
+        setSelection({ anchor: { r: 0, c: 0 }, focus: { r: selMaxR, c: selMaxC }, kind: "all" });
         return;
       }
 
@@ -492,9 +569,7 @@ export default function App() {
           const tsv = await api.copyRangeTsv(b.r1, b.c1, b.r2, b.c2, showLabels);
           await navigator.clipboard.writeText(tsv);
           if (b.r1 < activeRows && b.c1 < activeCols) {
-            await api.clearRange(b.r1, b.c1, b.r2, b.c2);
-            await refreshData();
-            setIsDirty(true);
+            await clearSelected(b.r1, b.c1, b.r2, b.c2);
           }
           notify(b.isSingle ? `Cut R${b.r1 + 1}C${b.c1 + 1}` : `Cut ${b.rows}×${b.cols} cells`);
         });
@@ -537,18 +612,16 @@ export default function App() {
         e.preventDefault();
         const loadedRow = getRowAt(selection.anchor.r);
         const curRaw = loadedRow?.[selection.anchor.c]?.raw ?? "";
-        setEditing({ r: selection.anchor.r, c: selection.anchor.c, val: curRaw });
+        setEditing({ r: selection.anchor.r, c: selection.anchor.c, val: curRaw, selectAll: true });
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
+        // Holding the key down must not keep removing the rows that move up.
+        if (e.repeat) return;
         const b = selectionBounds(selection);
         if (b.r1 >= activeRows || b.c1 >= activeCols) return;
-        await safeRun(async () => {
-          await api.clearRange(b.r1, b.c1, b.r2, b.c2);
-          await refreshData();
-          setIsDirty(true);
-        });
+        await safeRun(() => clearSelected(b.r1, b.c1, b.r2, b.c2));
         return;
       }
       if (!mod && !e.altKey && e.key.length === 1) {
@@ -558,7 +631,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, addVarModal, editing, selection, showLabels, getRowAt, meta, activeRows, activeCols, displayRows, displayCols, refreshData, notify, safeRun, rowVirtualizer]);
+  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, addVarModal, editing, selection, showLabels, getRowAt, meta, activeRows, activeCols, displayRows, displayCols, refreshData, clearSelected, notify, safeRun, rowVirtualizer]);
 
   // Multi-cell Ctrl+V paste in Data View / Split View
   useEffect(() => {
@@ -677,6 +750,7 @@ export default function App() {
         setPeek(null);
         await refreshData(showLabels, false);
         setIsDirty(false);
+        setFileName(label);
         notify(`Loaded ${label}`);
       } finally {
         setQueuedSampleLabel(null);
@@ -686,19 +760,9 @@ export default function App() {
 
   const handleOpenAnyFile = () =>
     safeRun(async () => {
-      const res = await api.openFileDialog();
-      if (!res) return;
-      setPeek(null);
-      if (res.kind === "project") {
-        setOutputs(res.project.outputs ?? []);
-        await refreshData(showLabels, false);
-        setIsDirty(false);
-        notify(`Project loaded (${res.project.outputs?.length ?? 0} saved analyses)`);
-      } else {
-        await refreshData(showLabels, false);
-        setIsDirty(false);
-        notify("File loaded");
-      }
+      const picked = await api.pickOpenFile();
+      if (!picked) return;
+      await (typeof picked === "string" ? openPath(picked) : openBrowserFile(picked));
     });
 
   const commitEdit = async (moveDr = 0, moveDc = 0) => {
@@ -784,9 +848,7 @@ export default function App() {
       const tsv = await api.copyRangeTsv(r1, c1, r2, c2, showLabels);
       await navigator.clipboard.writeText(tsv);
       if (r1 < activeRows && c1 < activeCols) {
-        await api.clearRange(r1, c1, r2, c2);
-        await refreshData();
-        setIsDirty(true);
+        await clearSelected(r1, c1, r2, c2);
       }
       notify("Cut selection to clipboard");
     });
@@ -801,7 +863,11 @@ export default function App() {
   const handlePasteAt = (r: number, c: number) =>
     safeRun(async () => {
       const text = await navigator.clipboard.readText();
-      if (!text) return;
+      if (text) await handlePasteText(r, c, text);
+    });
+
+  const handlePasteText = (r: number, c: number, text: string) =>
+    safeRun(async () => {
       await api.pasteTsv(r, c, text);
       await refreshData();
       setIsDirty(true);
@@ -810,11 +876,7 @@ export default function App() {
 
   const handleClearRange = (r1: number, c1: number, r2: number, c2: number) => {
     if (r1 >= activeRows || c1 >= activeCols) return;
-    return safeRun(async () => {
-      await api.clearRange(r1, c1, r2, c2);
-      await refreshData();
-      setIsDirty(true);
-    });
+    return safeRun(() => clearSelected(r1, c1, r2, c2));
   };
 
   const handleInsertRowAt = (r: number) => {
@@ -861,6 +923,7 @@ export default function App() {
       onCutRange={handleCutRange}
       onCopyRange={handleCopyRange}
       onPasteAt={handlePasteAt}
+      onPasteText={handlePasteText}
       onClearRange={handleClearRange}
       onInsertRowAt={handleInsertRowAt}
       onInsertColumnAt={handleInsertColumnAt}
@@ -992,12 +1055,14 @@ export default function App() {
           setOpenMenu={setOpenMenu}
           showHints={showHints}
           isWebDemo={isWebDemo}
+          onNewWindow={() => safeRun(() => api.openInNewWindow())}
           onNewBlank={() =>
             safeRun(async () => {
               await api.newBlank();
               setPeek(null);
               await refreshData(showLabels, false);
               setIsDirty(false);
+              setFileName(null);
               notify("Created blank dataset");
             })
           }

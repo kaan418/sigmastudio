@@ -590,6 +590,103 @@ impl Dataset {
         Ok(cleared)
     }
 
+    /// Clear as the user means it: whole cases/variables are removed so their slots go back to
+    /// unused, loose cells are only emptied. Unused trailing slots left behind by emptied cells
+    /// (blank last rows, auto-named blank last variables) are released as well.
+    /// Returns whether anything changed.
+    pub fn clear_selection(
+        &mut self,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+        scope: ClearScope,
+    ) -> Result<bool, String> {
+        let (n_rows, n_cols) = (self.n_rows, self.columns.len());
+        let (r_lo, r_hi) = (r1.min(r2), r1.max(r2));
+        let (c_lo, c_hi) = (c1.min(c2), c1.max(c2));
+        match scope {
+            ClearScope::All => {
+                if n_rows == 0 && n_cols == 0 {
+                    return Ok(false);
+                }
+                *self = Dataset::new_empty();
+                Ok(true)
+            }
+            ClearScope::Rows => {
+                if r_lo >= n_rows {
+                    return Ok(false);
+                }
+                let end = (r_hi + 1).min(n_rows);
+                for col in &mut self.columns {
+                    match col {
+                        ColumnData::Numeric(v) => drop(v.drain(r_lo..end)),
+                        ColumnData::Text(v) => drop(v.drain(r_lo..end)),
+                    }
+                }
+                self.n_rows -= end - r_lo;
+                Ok(true)
+            }
+            ClearScope::Cols => {
+                if c_lo >= n_cols {
+                    return Ok(false);
+                }
+                let end = (c_hi + 1).min(n_cols);
+                self.columns.drain(c_lo..end);
+                self.variables.drain(c_lo..end);
+                if self.columns.is_empty() {
+                    self.n_rows = 0;
+                }
+                Ok(true)
+            }
+            ClearScope::Cells => {
+                if r_lo >= n_rows || c_lo >= n_cols {
+                    return Ok(false);
+                }
+                // A selection spanning every variable is a selection of whole cases.
+                if n_cols > 1 && c_lo == 0 && c_hi + 1 >= n_cols {
+                    return self.clear_selection(r_lo, 0, r_hi, n_cols - 1, ClearScope::Rows);
+                }
+                let cleared = self.clear_range(r_lo, c_lo, r_hi, c_hi)?;
+                let released = self.release_blank_tail(r_hi, c_hi);
+                Ok(cleared > 0 || released)
+            }
+        }
+    }
+
+    fn release_blank_tail(&mut self, touched_row: usize, touched_col: usize) -> bool {
+        let (n_rows, n_cols) = (self.n_rows, self.columns.len());
+        if touched_row + 1 >= n_rows {
+            while self.n_rows > 0 && self.columns.iter().all(|c| c.raw_string(self.n_rows - 1).is_empty()) {
+                for col in &mut self.columns {
+                    match col {
+                        ColumnData::Numeric(v) => drop(v.pop()),
+                        ColumnData::Text(v) => drop(v.pop()),
+                    }
+                }
+                self.n_rows -= 1;
+            }
+        }
+        if touched_col + 1 >= n_cols {
+            while let (Some(var), Some(col)) = (self.variables.last(), self.columns.last()) {
+                let auto_named = var
+                    .name
+                    .strip_prefix("VAR")
+                    .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()));
+                let untouched = var.label.is_empty() && var.value_labels.is_empty() && var.missing_codes.is_empty();
+                if !(auto_named && untouched && (0..col.len()).all(|r| col.raw_string(r).is_empty())) {
+                    break;
+                }
+                self.variables.pop();
+                self.columns.pop();
+            }
+            if self.columns.is_empty() {
+                self.n_rows = 0;
+            }
+        }
+        (n_rows, n_cols) != (self.n_rows, self.columns.len())
+    }
+
     pub fn copy_range_tsv(
         &self,
         r1: usize,
@@ -868,7 +965,9 @@ impl Dataset {
                 .unwrap_or_else(|| raw.clone());
             seen.entry(raw).or_insert(lbl);
         }
-        Ok(seen.into_iter().collect())
+        let mut groups: Vec<(String, String)> = seen.into_iter().collect();
+        groups.sort_by(|a, b| compare_levels(&a.0, &b.0));
+        Ok(groups)
     }
 
     pub fn subset_by_indices(&self, indices: &[usize]) -> Dataset {
@@ -915,11 +1014,51 @@ impl Dataset {
         if groups.is_empty() {
             return Err(format!("No valid groups found in '{col_name}'."));
         }
+        let mut groups: Vec<(String, Vec<usize>)> = groups.into_iter().collect();
+        groups.sort_by(|a, b| compare_levels(&a.0, &b.0));
         Ok(groups
             .into_iter()
             .map(|(lbl, idxs)| (lbl, self.subset_by_indices(&idxs)))
             .collect())
     }
+}
+
+/// What the user selected before Clear: loose cells, whole cases, whole variables or the sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClearScope {
+    Cells,
+    Rows,
+    Cols,
+    All,
+}
+
+/// Alphabetical sort key that follows the Turkish alphabet (I/ı before İ/i, Ç after C, ...).
+pub(crate) fn alpha_key(s: &str) -> Vec<u32> {
+    const ORDER: &str = "abcçdefgğhıijklmnoöpqrsştuüvwxyz";
+    s.trim()
+        .chars()
+        .map(|c| if c == 'I' { 'ı' } else if c == 'İ' { 'i' } else { c.to_lowercase().next().unwrap_or(c) })
+        .map(|c| ORDER.chars().position(|o| o == c).map_or(c as u32, |i| 1000 + i as u32))
+        .collect()
+}
+
+/// Display order of category levels: numbers by value, then text alphabetically.
+pub fn compare_levels(a: &str, b: &str) -> std::cmp::Ordering {
+    let num = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    match (num(a), num(b)) {
+        (Some(x), Some(y)) => x.total_cmp(&y).then_with(|| a.cmp(b)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => alpha_key(a).cmp(&alpha_key(b)).then_with(|| a.cmp(b)),
+    }
+}
+
+/// Distinct levels in display order.
+pub(crate) fn sorted_levels<I: IntoIterator<Item = String>>(levels: I) -> Vec<String> {
+    let mut v: Vec<String> = levels.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    v.sort_by(|a, b| compare_levels(a, b));
+    v
 }
 
 fn format_display(raw: &str, is_numeric: bool, decimals: u8) -> String {

@@ -1592,8 +1592,8 @@ pub fn chi_square_crosstab(
             *counts.entry((r, c)).or_insert(0) += 1;
         }
     }
-    let r_list: Vec<String> = r_cats.into_iter().collect();
-    let c_list: Vec<String> = c_cats.into_iter().collect();
+    let r_list = crate::dataset::sorted_levels(r_cats);
+    let c_list = crate::dataset::sorted_levels(c_cats);
     if r_list.len() < 2 || c_list.len() < 2 {
         return Err("Chi-Square requires at least 2 categories in both variables.".into());
     }
@@ -1737,8 +1737,8 @@ pub fn fisher_exact_2x2(
             *counts.entry((r, c)).or_insert(0) += 1;
         }
     }
-    let r_list: Vec<String> = r_cats.into_iter().collect();
-    let c_list: Vec<String> = c_cats.into_iter().collect();
+    let r_list = crate::dataset::sorted_levels(r_cats);
+    let c_list = crate::dataset::sorted_levels(c_cats);
     if r_list.len() != 2 || c_list.len() != 2 {
         return Err(format!(
             "Fisher's Exact Test requires an exact 2×2 contingency table (found {}×{}).",
@@ -1832,15 +1832,6 @@ pub fn fisher_exact_2x2(
 }
 
 /// Alphabetical key that ignores case and places ç, ğ, ı, ö, ş, ü as in the Turkish alphabet.
-fn alpha_key(s: &str) -> Vec<u32> {
-    const ORDER: &str = "abcçdefgğhıijklmnoöpqrsştuüvwxyz";
-    s.trim()
-        .chars()
-        .map(|c| if c == 'I' { 'ı' } else if c == 'İ' { 'i' } else { c.to_lowercase().next().unwrap_or(c) })
-        .map(|c| ORDER.chars().position(|o| o == c).map_or(c as u32, |i| 1000 + i as u32))
-        .collect()
-}
-
 fn code_value(s: &str) -> Option<f64> {
     s.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
 }
@@ -1887,7 +1878,7 @@ pub fn gof_chisquare(
             code_value(&a.0).unwrap_or(0.0).total_cmp(&code_value(&b.0).unwrap_or(0.0))
         });
     } else {
-        entries.sort_by_cached_key(|(c, _)| alpha_key(c));
+        entries.sort_by_cached_key(|(c, _)| crate::dataset::alpha_key(c));
     }
     // Explicit levels: R's own sort order depends on the locale and on text vs numeric codes.
     let r_levels = entries.iter().map(|(c, _)| format!("\"{}\"", c.replace('"', "\\\""))).collect::<Vec<_>>().join(", ");

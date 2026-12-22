@@ -1,4 +1,7 @@
 export type VarType = "Numeric" | "Text";
+/** What was selected before Clear: loose cells, whole cases, whole variables or the sheet. */
+export type ClearScope = "cells" | "rows" | "cols" | "all";
+
 export type Measure = "Scale" | "Ordinal" | "Nominal";
 
 export interface VariableMeta {

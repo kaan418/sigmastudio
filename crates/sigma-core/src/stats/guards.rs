@@ -455,6 +455,28 @@ pub(crate) fn check_ancova_slopes(slopes_p: Option<f64>, alpha: f64) -> Vec<Assu
     out
 }
 
+/// Mean/rank based tests treat the dependent variable as a quantity; a Nominal one holds codes.
+pub(crate) fn check_nominal_outcome(ds: &Dataset, cols: &[&str]) -> Option<AssumptionGuard> {
+    let flagged: Vec<String> = cols
+        .iter()
+        .filter(|c| ds.col_index(c).is_some_and(|i| ds.variables[i].measure == Measure::Nominal))
+        .map(|c| format!("'{c}'"))
+        .collect();
+    if flagged.is_empty() {
+        return None;
+    }
+    Some(AssumptionGuard {
+        severity: "warning".into(),
+        assumption: "Measurement Level".into(),
+        message: format!(
+            "{} is set to Nominal in Variable View, but this test treats it as a numeric measurement. If the values are category codes, use a Chi-Square test; otherwise set Measure to Scale.",
+            flagged.join(", ")
+        ),
+        action_label: None,
+        action_request: None,
+    })
+}
+
 #[allow(dead_code)]
 pub(crate) fn check_categorical_predictors(
     ds: &Dataset,

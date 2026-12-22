@@ -95,7 +95,7 @@ pub fn frequencies(ds: &Dataset, cols: &[String], chart_type: &str) -> Result<An
             valid_n += 1;
         }
         let mut entries: Vec<(String, usize)> = counts.into_iter().collect();
-        entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| crate::dataset::compare_levels(&a.0, &b.0)));
 
         let mut rows = Vec::new();
         let mut cum = 0.0;
@@ -490,6 +490,8 @@ pub fn ratio_stats(
     if all_pairs.len() < 2 {
         return Err("Ratio statistics require at least 2 valid observations with non-zero denominator.".into());
     }
+    let mut groups: Vec<(String, Vec<(f64, f64)>)> = groups.into_iter().collect();
+    groups.sort_by(|a, b| crate::dataset::compare_levels(&a.0, &b.0));
 
     let calc = |label: &str, pairs: &[(f64, f64)]| -> Vec<serde_json::Value> {
         let ratios: Vec<f64> = pairs.iter().map(|(n, d)| n / d).collect();
@@ -569,6 +571,8 @@ pub fn means_report(ds: &Dataset, val_col: &str, grp_col: &str) -> Result<Analys
     if all_vals.len() < 2 || groups.is_empty() {
         return Err("Not enough valid grouped observations.".into());
     }
+    let mut groups: Vec<(String, Vec<f64>)> = groups.into_iter().collect();
+    groups.sort_by(|a, b| crate::dataset::compare_levels(&a.0, &b.0));
 
     let mut rows = Vec::new();
     let mut labels = Vec::new();
@@ -597,7 +601,7 @@ pub fn means_report(ds: &Dataset, val_col: &str, grp_col: &str) -> Result<Analys
         serde_json::json!(round4(crate::stats::median(&all_vals))),
     ]);
 
-    let ss_b: f64 = groups.values().map(|g| g.len() as f64 * (mean(g) - grand).powi(2)).sum();
+    let ss_b: f64 = groups.iter().map(|(_, g)| g.len() as f64 * (mean(g) - grand).powi(2)).sum();
     let ss_t: f64 = all_vals.iter().map(|x| (x - grand).powi(2)).sum();
     let ss_w = (ss_t - ss_b).max(0.0);
     let eta_sq = if ss_t > 0.0 { ss_b / ss_t } else { 0.0 };

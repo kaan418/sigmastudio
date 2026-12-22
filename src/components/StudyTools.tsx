@@ -328,7 +328,6 @@ export function AssumptionBadges({
         }
       }
     }
-    badges.push({ ok: true, text: "Non-normal data?", actionLabel: "Try Mann-Whitney U", actionKind: "mann_whitney" });
   }
 
   // One-Way ANOVA Levene check (supports Split File multiple tables)
@@ -345,7 +344,6 @@ export function AssumptionBadges({
         );
       }
     }
-    badges.push({ ok: true, text: "Skewed groups?", actionLabel: "Try Kruskal-Wallis H", actionKind: "kruskal_wallis" });
   }
 
   // Normality check
