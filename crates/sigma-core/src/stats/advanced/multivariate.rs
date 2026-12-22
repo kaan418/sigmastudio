@@ -311,14 +311,19 @@ pub fn reliability_cronbach(ds: &Dataset, cols: &[String]) -> Result<AnalysisRes
         guards: rel_guards, sample_note: None })
 }
 
-fn varimax_rotate(loadings: &DMatrix<f64>) -> DMatrix<f64> {
-    let (p, k) = (loadings.nrows(), loadings.ncols());
+fn varimax_rotate(raw_loadings: &DMatrix<f64>) -> DMatrix<f64> {
+    let (p, k) = (raw_loadings.nrows(), raw_loadings.ncols());
     if k < 2 {
-        return loadings.clone();
+        return raw_loadings.clone();
     }
+    // Kaiser normalization (SPSS and R varimax() default): rotate rows scaled to unit communality.
+    let comm: Vec<f64> = (0..p)
+        .map(|i| (0..k).map(|j| raw_loadings[(i, j)].powi(2)).sum::<f64>().sqrt().max(1e-12))
+        .collect();
+    let loadings = &DMatrix::from_fn(p, k, |i, j| raw_loadings[(i, j)] / comm[i]);
     let mut r = DMatrix::<f64>::identity(k, k);
     let mut d_prev = 0.0;
-    for _ in 0..100 {
+    for _ in 0..500 {
         let lam = loadings * &r;
         let mut u = DMatrix::<f64>::zeros(p, k);
         for j in 0..k {
@@ -332,12 +337,12 @@ fn varimax_rotate(loadings: &DMatrix<f64>) -> DMatrix<f64> {
         if let (Some(u_m), Some(vt_m)) = (svd.u, svd.v_t) {
             r = u_m * vt_m;
         }
-        if (d_new - d_prev).abs() < 1e-7 {
+        if (d_new - d_prev).abs() < 1e-10 {
             break;
         }
         d_prev = d_new;
     }
-    loadings * r
+    raw_loadings * r
 }
 
 pub fn factor_pca(
@@ -509,7 +514,11 @@ pub fn factor_pca(
             chart_type: "scree".into(),
             payload: serde_json::json!({ "components": (1..=p).collect::<Vec<_>>(), "eigenvalues": eig_vals }),
         }],
-        r_code: format!("pca <- prcomp(na.omit(data[, c({})]), scale. = TRUE)\nsummary(pca)", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
+        r_code: format!(
+            "X <- na.omit(data[, c({})]); R <- cor(X); e <- eigen(R); e$values\nL <- e$vectors[, 1:{k_keep}, drop = FALSE] %*% diag(sqrt(e$values[1:{k_keep}]), {k_keep}); rownames(L) <- colnames(X)\n{}\nchi2 <- -(nrow(X) - 1 - (2 * ncol(X) + 5) / 6) * log(det(R)); pchisq(chi2, ncol(X) * (ncol(X) - 1) / 2, lower.tail = FALSE)  # Bartlett\niR <- solve(R); P <- -iR / sqrt(outer(diag(iR), diag(iR))); diag(P) <- 0; R0 <- R; diag(R0) <- 0\nsum(R0^2) / (sum(R0^2) + sum(P^2))  # KMO",
+            cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "),
+            if use_varimax && k_keep >= 2 { "varimax(L, eps = 1e-10)" } else { "L" }
+        ),
         spss_syntax: format!("FACTOR /VARIABLES {} /EXTRACTION PC /ROTATION {}.", cols.join(" "), if use_varimax { "VARIMAX" } else { "NOROTATE" }),
         save_columns: None,
         guards: vec![], sample_note: None })
@@ -574,7 +583,7 @@ pub fn kmeans_clustering(
         a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum()
     };
 
-    // Deterministic farthest-first (k-means++ deterministic) initialization
+    // First start: deterministic farthest-first initialization
     let mut centroids: Vec<Vec<f64>> = Vec::with_capacity(k);
     centroids.push(z_pts[0].clone());
     while centroids.len() < k {
@@ -590,7 +599,30 @@ pub fn kmeans_clustering(
         centroids.push(z_pts[best_i].clone());
     }
 
-    let mut labels = vec![0usize; n];
+    // Lloyd's algorithm stops at a local optimum, so further starts use k distinct rows drawn by a
+    // fixed-seed generator (reproducible); the solution with the smallest within-cluster SS is kept.
+    let n_starts = (40_000_000 / (n * k * p).max(1)).clamp(5, 100);
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |bound: usize| -> usize {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    let mut starts = vec![centroids];
+    for _ in 1..n_starts {
+        let mut picks: Vec<usize> = Vec::with_capacity(k);
+        while picks.len() < k {
+            let i = next(n);
+            if !picks.contains(&i) {
+                picks.push(i);
+            }
+        }
+        starts.push(picks.into_iter().map(|i| z_pts[i].clone()).collect());
+    }
+
+    let lloyd = |mut centroids: Vec<Vec<f64>>| -> (f64, Vec<usize>) {
+    let mut labels = vec![usize::MAX; n];
     for _ in 0..100 {
         let mut changed = false;
         for (i, pt) in z_pts.iter().enumerate() {
@@ -619,6 +651,16 @@ pub fn kmeans_clustering(
                 #[allow(clippy::needless_range_loop)]
         for j in 0..p { centroids[c][j] = sums[c][j] / cnts[c] as f64; }
             }
+        }
+    }
+        let wss = z_pts.iter().zip(&labels).map(|(pt, &c)| dist2(pt, &centroids[c])).sum();
+        (wss, labels)
+    };
+    let (mut best_wss, mut labels) = lloyd(starts.swap_remove(0));
+    for start in starts {
+        let (wss, l) = lloyd(start);
+        if wss < best_wss * (1.0 - 1e-9) {
+            (best_wss, labels) = (wss, l);
         }
     }
 
@@ -704,7 +746,7 @@ pub fn kmeans_clustering(
             chart_type: "cluster_scatter".into(),
             payload: serde_json::json!({ "x": x_vals, "y": y_vals, "clusters": c_vals, "x_name": cols[0], "y_name": cols[1] }),
         }],
-        r_code: format!("km <- kmeans(scale(na.omit(data[, c({})])), centers = {k}, nstart = 25)", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
+        r_code: format!("set.seed(1)\nkm <- kmeans(scale(na.omit(data[, c({})])), centers = {k}, nstart = 100, iter.max = 100)\nkm$size; km$tot.withinss", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         spss_syntax: format!("QUICK CLUSTER {} /CRITERIA=CLUSTER({k}) /SAVE=CLUSTER.", cols.join(" ")),
         save_columns,
         guards: Vec::new(), sample_note: None })

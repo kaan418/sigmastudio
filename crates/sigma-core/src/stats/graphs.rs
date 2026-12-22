@@ -98,7 +98,10 @@ pub fn standalone_graph(
                     chart_type: "boxplot".into(),
                     payload: serde_json::json!({ "groups": groups_json }),
                 }],
-                r_code: format!("boxplot(data[[\"{x_col}\"]])"),
+                r_code: match grp_col.filter(|s| !s.is_empty()) {
+                    Some(gc) => format!("boxplot(data[[\"{x_col}\"]] ~ data[[\"{gc}\"]], xlab = \"{gc}\", ylab = \"{x_col}\")"),
+                    None => format!("boxplot(data[[\"{x_col}\"]])"),
+                },
                 spss_syntax: format!("EXAMINE VARIABLES={x_col} /PLOT=BOXPLOT."),
                 save_columns: None,
                 guards: Vec::new(), sample_note: None })
@@ -193,7 +196,7 @@ pub fn standalone_graph(
         }
         "interval_plot" => {
             let gc = grp_col.filter(|s| !s.is_empty()).ok_or_else(|| "Select a Grouping Variable for Interval Plot.".to_string())?;
-            let pct = ((1.0 - alpha) * 100.0).round() as i32;
+            let pct = crate::stats::ci_level(alpha);
             let mut labels = Vec::new();
             let mut means_v = Vec::new();
             let mut lowers = Vec::new();

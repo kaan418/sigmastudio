@@ -205,7 +205,10 @@ pub fn doe_factorial(
     let adj_r2 = if df_err > 0 && tss > 1e-18 {
         1.0 - (1.0 - r2) * ((n - 1) as f64 / df_err as f64)
     } else {
-        r2
+        f64::NAN // saturated model: no error df, adjusted R² is undefined
+    };
+    let adj_r2_txt = |digits: usize| {
+        if adj_r2.is_finite() { format!("{adj_r2:.digits$}") } else { "n/a".into() }
     };
 
     let mut eff_rows: Vec<Vec<serde_json::Value>> = Vec::with_capacity(p_dim);
@@ -408,28 +411,37 @@ pub fn doe_factorial(
 
     let has_sig = !sig_terms.is_empty();
     let factors_joined = clean_factors.join(", ");
+    let r_factors = clean_factors.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>();
     let r_rhs = if order == 1 {
-        clean_factors.join(" + ")
+        r_factors.join(" + ")
     } else {
-        format!("({})^{order}", clean_factors.join(" + "))
+        format!("({})^{order}", r_factors.join(" + "))
+    };
+    let r_lenth = if df_err > 0 {
+        ""
+    } else {
+        "\n# Unreplicated design: Lenth pseudo standard error\ne <- 2 * coef(fit)[-1]; s0 <- 1.5 * median(abs(e)); pse <- 1.5 * median(abs(e)[abs(e) < 2.5 * s0])\n2 * pt(-abs(e / pse), length(e) / 3)"
     };
 
     Ok(AnalysisResult {
         title: format!("DoE 2^{k} Factorial Analysis — {response_col}"),
         decision: if has_sig {
             format!(
-                "R² = {r2:.4} (Adj. R² = {adj_r2:.4}); {} significant term(s) at α = {alpha:.2}: {}.",
+                "R² = {r2:.4} (Adj. R² = {}); {} significant term(s) at α = {alpha:.2}: {}.",
+                adj_r2_txt(4),
                 sig_terms.len(),
                 sig_terms.join(", ")
             )
         } else {
             format!(
-                "R² = {r2:.4} (Adj. R² = {adj_r2:.4}); no factorial effects exceeded the α = {alpha:.2} threshold ({crit_threshold:.2})."
+                "R² = {r2:.4} (Adj. R² = {}); no factorial effects exceeded the α = {alpha:.2} threshold ({crit_threshold:.2}).",
+                adj_r2_txt(4)
             )
         },
         apa: Some(format!(
-            "A 2^{k} factorial DoE (N = {n}, max order = {order}) on {response_col} with factors [{factors_joined}] explained {:.1}% of variance (R² = {r2:.3}, Adj. R² = {adj_r2:.3}).",
-            r2 * 100.0
+            "A 2^{k} factorial DoE (N = {n}, max order = {order}) on {response_col} with factors [{factors_joined}] explained {:.1}% of variance (R² = {r2:.3}, Adj. R² = {}).",
+            r2 * 100.0,
+            adj_r2_txt(3)
         )),
         reject_h0: Some(has_sig),
         decision_tone: None,
@@ -456,7 +468,8 @@ pub fn doe_factorial(
             },
         ],
         r_code: format!(
-            "# Replicated / coded 2^{k} factorial OLS\nfit <- lm({response_col} ~ {r_rhs}, data = data)\nsummary(fit)"
+            "f <- c({})\ndata[f] <- lapply(data[f], function(v) ifelse(v == sort(unique(v))[1], -1, 1))  # low = -1, high = +1\nfit <- lm(`{response_col}` ~ {r_rhs}, data = data)\nsummary(fit)  # effect = 2 * coefficient{r_lenth}",
+            clean_factors.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(", ")
         ),
         spss_syntax: format!(
             "UNIANOVA {response_col} BY {}\n  /DESIGN={}\n  /PRINT=PARAMETER ETASQ.",

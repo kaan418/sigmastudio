@@ -1,16 +1,45 @@
 use crate::dataset::Dataset;
 use crate::stats::{
-    fmt_p_apa, hedges_j, mean, median, noncentral_f_ci, noncentral_t_ci, norm_p_value, round4,
-    sample_var, studentized_range_sf, t_ci, t_p_value, AnalysisResult, ChartSpec, StatTable,
+    ci_level, fmt_df, fmt_num4, fmt_p_apa, hedges_j, mean, median, noncentral_f_ci, noncentral_t_ci,
+    norm_p_value, r_alternative, r_two_groups, round4, sample_var, studentized_range_sf, t_ci, t_p_value, AnalysisResult, ChartSpec, StatTable,
 };
 use statrs::distribution::{Binomial, ChiSquared, ContinuousCDF, Discrete, DiscreteCDF, FisherSnedecor, Normal, StudentsT};
 use statrs::function::gamma::ln_gamma;
 use std::collections::BTreeMap;
 
 fn fmt_ci(ci: (Option<f64>, Option<f64>)) -> String {
-    let lo = ci.0.map(|v| format!("{v:.4}")).unwrap_or_else(|| "-∞".into());
-    let hi = ci.1.map(|v| format!("{v:.4}")).unwrap_or_else(|| "+∞".into());
+    let lo = ci.0.map(fmt_num4).unwrap_or_else(|| "-∞".into());
+    let hi = ci.1.map(fmt_num4).unwrap_or_else(|| "+∞".into());
     format!("[{lo}, {hi}]")
+}
+
+/// CI bounds as two table cells; the open end of a one-sided interval is shown as ±∞.
+fn ci_cells(ci: (Option<f64>, Option<f64>)) -> (serde_json::Value, serde_json::Value) {
+    (
+        ci.0.map_or_else(|| serde_json::json!("-∞"), |v| serde_json::json!(round4(v))),
+        ci.1.map_or_else(|| serde_json::json!("+∞"), |v| serde_json::json!(round4(v))),
+    )
+}
+
+/// APA comparison wording: direction for one-tailed tests, "different" for two-tailed ones.
+fn direction_word(alt: &str) -> Option<&'static str> {
+    match alt {
+        "greater" => Some("greater"),
+        "less" => Some("lower"),
+        _ => None,
+    }
+}
+
+fn r_t_p(alt: &str, df: &str) -> String {
+    match alt {
+        "greater" => format!("pt(t, {df}, lower.tail = FALSE)"),
+        "less" => format!("pt(t, {df})"),
+        _ => format!("2 * pt(-abs(t), {df})"),
+    }
+}
+
+fn tail_note(alt: &str) -> &'static str {
+    if direction_word(alt).is_some() { " (one-tailed)" } else { "" }
 }
 
 pub fn one_sample_t(
@@ -46,21 +75,29 @@ pub fn one_sample_t(
     let (d_lo, d_hi) = (ncp_lo / sqrt_n, ncp_hi / sqrt_n);
     let (g_lo, g_hi) = (d_lo * j, d_hi * j);
     let reject = p_val < alpha;
-    let pct = ((1.0 - alpha) * 100.0).round() as i32;
+    let pct = ci_level(alpha);
 
     let apa = format!(
-        "A one-sample t-test indicated that {col} (M = {m:.2}, SD = {sd:.2}) was {}significantly different from μ₀ = {mu0}, t({}) = {t_stat:.2}, {}, d = {d:.2}.",
+        "A one-sample t-test indicated that {col} (M = {m:.2}, SD = {sd:.2}) was {}significantly {} μ₀ = {mu0}, t({}) = {t_stat:.2}, {}{}, d = {d:.2}.",
         if reject { "" } else { "not " },
+        direction_word(alt).map_or("different from".to_string(), |w| format!("{w} than")),
         n - 1,
-        fmt_p_apa(p_val)
+        fmt_p_apa(p_val),
+        tail_note(alt)
     );
+    let h0 = match alt {
+        "greater" => format!("μ ≤ {mu0}"),
+        "less" => format!("μ ≥ {mu0}"),
+        _ => format!("μ = {mu0}"),
+    };
+    let (ci_lo, ci_hi) = ci_cells(ci);
 
     Ok(AnalysisResult {
         title: format!("One-Sample t-Test — {col}"),
         decision: if reject {
-            format!("p = {p_val:.4} < {alpha:.2} → Reject H₀ (μ = {mu0}). Sample mean ({m:.4}) differs significantly.")
+            format!("p = {p_val:.4} < {alpha:.2} → Reject H₀ ({h0}). Sample mean ({m:.4}) is significantly {}.", direction_word(alt).unwrap_or("different"))
         } else {
-            format!("p = {p_val:.4} ≥ {alpha:.2} → Fail to reject H₀ (μ = {mu0}).")
+            format!("p = {p_val:.4} ≥ {alpha:.2} → Fail to reject H₀ ({h0}).")
         },
         apa: Some(apa),
         reject_h0: Some(reject),
@@ -83,7 +120,7 @@ pub fn one_sample_t(
                 rows: vec![vec![
                     serde_json::json!(col), serde_json::json!(round4(t_stat)), serde_json::json!(n - 1),
                     serde_json::json!(round4(p_val)), serde_json::json!(round4(diff)),
-                    serde_json::json!(ci.0.map(round4)), serde_json::json!(ci.1.map(round4)),
+                    ci_lo, ci_hi,
                     serde_json::json!(round4(d)),
                 ]],
             },
@@ -104,8 +141,8 @@ pub fn one_sample_t(
             chart_type: "histogram".into(),
             payload: serde_json::json!({ "values": xs, "ref_line": mu0, "mean": m }),
         }],
-        r_code: format!("t.test(data[[\"{col}\"]], mu = {mu0}, conf.level = {:.2})", 1.0 - alpha),
-        spss_syntax: format!("T-TEST\n  /TESTVAL={mu0}\n  /VARIABLES={col}\n  /CRITERIA=CI({:.2}).", 1.0 - alpha),
+        r_code: format!("t.test(data[[\"{col}\"]], mu = {mu0}, {}, conf.level = {})", r_alternative(alt), round4(1.0 - alpha)),
+        spss_syntax: format!("T-TEST\n  /TESTVAL={mu0}\n  /VARIABLES={col}\n  /CRITERIA=CI({}).", round4(1.0 - alpha)),
         save_columns: None,
         guards: crate::stats::guards::check_one_sample_t(&xs, col, alpha),
         sample_note: None,
@@ -218,23 +255,41 @@ pub fn two_sample_t_with_opts(
     let reject = used_p < alpha;
     let name1 = g_meta.format_label(g1).unwrap_or(g1).to_string();
     let name2 = g_meta.format_label(g2).unwrap_or(g2).to_string();
-    let pct = ((1.0 - alpha) * 100.0).round() as i32;
+    let pct = ci_level(alpha);
 
+    let test_name = if assume_equal_var { "Student's" } else { "Welch's" };
+    let finding = match direction_word(alt) {
+        Some(w) => format!(
+            "{val_col} was {}significantly {w} in {name1} (M = {m1:.2}, SD = {sd1:.2}) than in {name2} (M = {m2:.2}, SD = {sd2:.2})",
+            if reject { "" } else { "not " }
+        ),
+        None => format!(
+            "{name1} (M = {m1:.2}, SD = {sd1:.2}) and {name2} (M = {m2:.2}, SD = {sd2:.2}) {} differ significantly in {val_col}",
+            if reject { "did" } else { "did not" }
+        ),
+    };
     let apa = format!(
-        "An independent-samples {} t-test showed that {name1} (M = {m1:.2}, SD = {sd1:.2}) and {name2} (M = {m2:.2}, SD = {sd2:.2}) {} differ significantly in {val_col}, t({used_df:.1}) = {used_t:.2}, {}, d = {d:.2}.",
-        if assume_equal_var { "Student's" } else { "Welch's" },
-        if reject { "did" } else { "did not" },
-        fmt_p_apa(used_p)
+        "An independent-samples {test_name} t-test showed that {finding}, t({}) = {used_t:.2}, {}{}, d = {d:.2}.",
+        fmt_df(used_df),
+        fmt_p_apa(used_p),
+        tail_note(alt)
     );
+    let (ci_eq_lo, ci_eq_hi) = ci_cells(ci_eq);
+    let (ci_w_lo, ci_w_hi) = ci_cells(ci_w);
 
     Ok(AnalysisResult {
         title: format!("Independent Samples t-Test — {val_col} by {grp_col}"),
         decision: format!(
-            "{} (default: Welch; Levene p = {lev_p:.4}, {}). p = {used_p:.4} {} {alpha:.2} → {}.",
-            if assume_equal_var { "Student t-test" } else { "Welch t-test" },
-            if lev_equal { "equal variances not rejected" } else { "unequal variances detected" },
+            "{}: p = {used_p:.4} {} {alpha:.2} → {}. Levene p = {lev_p:.4} ({}).",
+            if assume_equal_var { "Student t-test (equal variances assumed)" } else { "Welch t-test (equal variances not assumed)" },
             if reject { "<" } else { "≥" },
-            if reject { "Reject H₀ (significant difference)" } else { "Fail to reject H₀" }
+            match (reject, alt) {
+                (false, _) => "Fail to reject H₀".to_string(),
+                (true, "greater") => format!("Reject H₀ (mean of {name1} is significantly greater than {name2})"),
+                (true, "less") => format!("Reject H₀ (mean of {name1} is significantly lower than {name2})"),
+                (true, _) => "Reject H₀ (significant difference)".to_string(),
+            },
+            if lev_equal { "equal variances not rejected" } else { "unequal variances detected" }
         ),
         apa: Some(apa),
         reject_h0: Some(reject),
@@ -259,18 +314,18 @@ pub fn two_sample_t_with_opts(
                     vec![
                         serde_json::json!("Equal variances assumed (Student)"),
                         serde_json::json!(round4(lev_f)), serde_json::json!(round4(lev_p)),
-                        serde_json::json!(round4(t_eq)), serde_json::json!(round4(df_eq)),
+                        serde_json::json!(round4(t_eq)), serde_json::json!(df_eq as usize),
                         serde_json::json!(round4(p_eq)), serde_json::json!(round4(diff)),
-                        serde_json::json!(round4(se_eq)), serde_json::json!(ci_eq.0.map(round4)),
-                        serde_json::json!(ci_eq.1.map(round4)), serde_json::json!(round4(d)),
+                        serde_json::json!(round4(se_eq)), ci_eq_lo,
+                        ci_eq_hi, serde_json::json!(round4(d)),
                     ],
                     vec![
                         serde_json::json!("Equal variances not assumed (Welch)"),
                         serde_json::json!(""), serde_json::json!(""),
                         serde_json::json!(round4(t_w)), serde_json::json!(round4(df_w)),
                         serde_json::json!(round4(p_w)), serde_json::json!(round4(diff)),
-                        serde_json::json!(round4(se_w)), serde_json::json!(ci_w.0.map(round4)),
-                        serde_json::json!(ci_w.1.map(round4)), serde_json::json!(round4(d)),
+                        serde_json::json!(round4(se_w)), ci_w_lo,
+                        ci_w_hi, serde_json::json!(round4(d)),
                     ],
                 ],
             },
@@ -292,8 +347,11 @@ pub fn two_sample_t_with_opts(
             payload: serde_json::json!({ "groups": [{ "name": name1, "values": s1 }, { "name": name2, "values": s2 }] }),
         }],
         r_code: format!(
-            "sub <- subset(data, `{grp_col}` %in% c(\"{g1}\", \"{g2}\"))\nt.test(`{val_col}` ~ `{grp_col}`, data = sub, var.equal = {})",
-            if assume_equal_var { "TRUE" } else { "FALSE" }
+            "{}\nt.test(y ~ g, data = d, {}, var.equal = {}, conf.level = {})",
+            r_two_groups(val_col, grp_col, g1, g2),
+            r_alternative(alt),
+            if assume_equal_var { "TRUE" } else { "FALSE" },
+            round4(1.0 - alpha)
         ),
         spss_syntax: format!("T-TEST GROUPS={grp_col}('{g1}' '{g2}')\n  /VARIABLES={val_col}."),
         save_columns: None,
@@ -344,7 +402,7 @@ pub fn paired_t(
     let (dz_lo, dz_hi) = (ncp_lo / sqrt_n, ncp_hi / sqrt_n);
     let (gz_lo, gz_hi) = (dz_lo * j, dz_hi * j);
     let reject = p_val < alpha;
-    let pct = ((1.0 - alpha) * 100.0).round() as i32;
+    let pct = ci_level(alpha);
 
     Ok(AnalysisResult {
         title: format!("Paired-Samples t-Test — {col1} vs {col2}"),
@@ -354,10 +412,20 @@ pub fn paired_t(
             format!("t({}) = {t_stat:.4}, p = {p_val:.4} ≥ {alpha:.2} → Fail to reject H₀.", n - 1)
         },
         apa: Some(format!(
-            "A paired-samples t-test showed a {} difference between {col1} (M = {:.2}) and {col2} (M = {:.2}), t({}) = {t_stat:.2}, {}, dz = {dz:.2}.",
-            if reject { "statistically significant" } else { "non-significant" },
-            mean(&s1), mean(&s2), n - 1,
-            fmt_p_apa(p_val)
+            "A paired-samples t-test showed {}, t({}) = {t_stat:.2}, {}{}, dz = {dz:.2}.",
+            match direction_word(alt) {
+                Some(w) => format!(
+                    "that {col1} (M = {:.2}) was {}significantly {w} than {col2} (M = {:.2})",
+                    mean(&s1), if reject { "" } else { "not " }, mean(&s2)
+                ),
+                None => format!(
+                    "a {} difference between {col1} (M = {:.2}) and {col2} (M = {:.2})",
+                    if reject { "statistically significant" } else { "non-significant" }, mean(&s1), mean(&s2)
+                ),
+            },
+            n - 1,
+            fmt_p_apa(p_val),
+            tail_note(alt)
         )),
         reject_h0: Some(reject),
         decision_tone: None,
@@ -397,8 +465,8 @@ pub fn paired_t(
             chart_type: "histogram".into(),
             payload: serde_json::json!({ "values": diffs, "ref_line": 0.0, "mean": md }),
         }],
-        r_code: format!("t.test(data[[\"{col1}\"]], data[[\"{col2}\"]], paired = TRUE, conf.level = {:.2})", 1.0 - alpha),
-        spss_syntax: format!("T-TEST PAIRS={col1} WITH {col2} (PAIRED)\n  /CRITERIA=CI({:.2}).", 1.0 - alpha),
+        r_code: format!("t.test(data[[\"{col1}\"]], data[[\"{col2}\"]], paired = TRUE, {}, conf.level = {})", r_alternative(alt), round4(1.0 - alpha)),
+        spss_syntax: format!("T-TEST PAIRS={col1} WITH {col2} (PAIRED)\n  /CRITERIA=CI({}).", round4(1.0 - alpha)),
         save_columns: None,
         guards: crate::stats::guards::check_paired_t(&diffs, col1, col2, alpha),
         sample_note: None,
@@ -585,6 +653,14 @@ fn dunnett_p_value(t_obs: f64, side: &str, lambdas: &[f64], df_w: f64) -> f64 {
         return 1.0;
     };
     let nodes = gl24_nodes_weights();
+    // Composite rule: 6 panels of 24-point Gauss-Legendre over [-1, 1]
+    let panels = |base: &'static [(f64, f64)]| {
+        const N: usize = 6;
+        (0..N).flat_map(move |i| {
+            let mid = -1.0 + (2 * i + 1) as f64 / N as f64;
+            base.iter().map(move |&(u, w)| (mid + u / N as f64, w / N as f64))
+        })
+    };
     let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
     let z_lo = -7.5_f64;
     let z_hi = 7.5_f64;
@@ -601,7 +677,7 @@ fn dunnett_p_value(t_obs: f64, side: &str, lambdas: &[f64], df_w: f64) -> f64 {
 
     let eval_given_s = |s: f64| -> f64 {
         let mut z_sum = 0.0;
-        for &(uz, wz) in nodes {
+        for (uz, wz) in panels(nodes) {
             let z = z_mid + z_half * uz;
             let phi_z = inv_sqrt_2pi * (-0.5 * z * z).exp();
             let mut prod = 1.0;
@@ -749,7 +825,7 @@ pub fn one_way_anova_configured(
     let (lam_lo, lam_hi) = noncentral_f_ci(f_stat, df_b, df_w, alpha);
     let eta_lo = lam_lo / (lam_lo + n_total as f64);
     let eta_hi = lam_hi / (lam_hi + n_total as f64);
-    let pct = ((1.0 - alpha) * 100.0).round() as i32;
+    let pct = ci_level(alpha);
 
     let (lev_mean_f, lev_mean_p) = levene_anova(&raw_groups, false)?;
     let (lev_med_f, lev_med_p) = levene_anova(&raw_groups, true)?;
@@ -1340,18 +1416,63 @@ pub fn one_way_anova_configured(
         format!("\n  /POSTHOC={} ALPHA({alpha})", ph_kw.join(" "))
     };
     let mut r_lines = vec![
-        format!("model <- aov(`{val_col}` ~ as.factor(`{grp_col}`), data = data)"),
-        "summary(model)".to_string(),
+        format!("d <- na.omit(data.frame(y = data[[\"{val_col}\"]], g = factor(data[[\"{grp_col}\"]])))"),
+        "model <- aov(y ~ g, data = d)\nsummary(model)".to_string(),
     ];
+    if opts.show_homogeneity {
+        if opts.levene_method != "median" {
+            r_lines.push("anova(lm(abs(y - ave(y, g)) ~ g, data = d))  # Levene, based on mean".into());
+        }
+        if opts.levene_method != "mean" {
+            r_lines.push("anova(lm(abs(y - ave(y, g, FUN = median)) ~ g, data = d))  # Levene, based on median".into());
+        }
+    }
     if opts.show_welch {
-        r_lines.push(format!("oneway.test(`{val_col}` ~ as.factor(`{grp_col}`), data = data, var.equal = FALSE)"));
+        r_lines.push("oneway.test(y ~ g, data = d, var.equal = FALSE)  # Welch".into());
     }
     if opts.show_tukey {
-        r_lines.push("TukeyHSD(model)".to_string());
+        r_lines.push(format!("TukeyHSD(model, conf.level = {})", round4(1.0 - alpha)));
     }
-    if opts.show_bonferroni || opts.show_holm || opts.show_fdr || opts.show_lsd {
-        let m_adj = if opts.show_holm { "holm" } else if opts.show_fdr { "BH" } else if opts.show_bonferroni { "bonferroni" } else { "none" };
-        r_lines.push(format!("pairwise.t.test(data$`{val_col}`, data$`{grp_col}`, p.adjust.method = \"{m_adj}\")"));
+    for (on, adj) in [
+        (opts.show_bonferroni, "bonferroni"),
+        (opts.show_holm, "holm"),
+        (opts.show_fdr, "BH"),
+        (opts.show_lsd, "none"),
+    ] {
+        if on {
+            r_lines.push(format!("pairwise.t.test(d$y, d$g, p.adjust.method = \"{adj}\")"));
+        }
+    }
+    if opts.show_brown_forsythe || opts.show_games_howell || opts.show_scheffe || opts.show_tamhane_t2 {
+        r_lines.push("n <- tapply(d$y, d$g, length); m <- tapply(d$y, d$g, mean); v <- tapply(d$y, d$g, var)\nk <- length(n); N <- sum(n)".into());
+    }
+    if opts.show_brown_forsythe {
+        r_lines.push("w <- (1 - n / N) * v; Fbf <- sum(n * (m - mean(d$y))^2) / sum(w); df2 <- sum(w)^2 / sum(w^2 / (n - 1))\nc(F = Fbf, df1 = k - 1, df2 = df2, p = pf(Fbf, k - 1, df2, lower.tail = FALSE))  # Brown-Forsythe".into());
+    }
+    if opts.show_games_howell || opts.show_scheffe || opts.show_tamhane_t2 {
+        r_lines.push("ij <- combn(k, 2); a <- ij[1, ]; b <- ij[2, ]; diff <- m[a] - m[b]\nse <- sqrt(v[a] / n[a] + v[b] / n[b]); df <- se^4 / ((v[a] / n[a])^2 / (n[a] - 1) + (v[b] / n[b])^2 / (n[b] - 1))".into());
+        let mut cols = vec!["pair = paste(names(m)[a], names(m)[b], sep = \" - \")".to_string(), "diff = diff".into()];
+        if opts.show_games_howell {
+            cols.push("games_howell = ptukey(abs(diff / se) * sqrt(2), k, df, lower.tail = FALSE)".into());
+        }
+        if opts.show_scheffe {
+            cols.push("scheffe = pf(diff^2 / (deviance(model) / (N - k) * (1 / n[a] + 1 / n[b])) / (k - 1), k - 1, N - k, lower.tail = FALSE)".into());
+        }
+        if opts.show_tamhane_t2 {
+            cols.push("tamhane = 1 - (1 - 2 * pt(-abs(diff / se), df))^choose(k, 2)".into());
+        }
+        r_lines.push(format!("data.frame({}, row.names = NULL)", cols.join(",\n  ")));
+    }
+    if opts.show_dunnett {
+        let ctrl = opts.dunnett_control.as_deref().map(str::trim).filter(|c| !c.is_empty());
+        let relevel = ctrl.map(|c| format!("d$g <- relevel(d$g, ref = \"{c}\"); ")).unwrap_or_default();
+        r_lines.push(format!(
+            "{relevel}summary(multcomp::glht(aov(y ~ g, data = d), linfct = multcomp::mcp(g = \"Dunnett\"), {}))",
+            r_alternative(&opts.dunnett_side)
+        ));
+    }
+    if opts.show_duncan {
+        r_lines.push(format!("agricolae::duncan.test(model, \"g\", alpha = {alpha}, console = TRUE)"));
     }
     Ok(AnalysisResult {
         title: format!("One-Way ANOVA — {val_col} by {grp_col}"),
@@ -1386,7 +1507,7 @@ pub fn summarized_test(
     alpha: f64,
 ) -> Result<AnalysisResult, String> {
     let alt = p.get("alternative").and_then(|v| v.as_str()).unwrap_or("two-sided");
-    let pct = ((1.0 - alpha) * 100.0).round() as i32;
+    let pct = ci_level(alpha);
     let getf = |k: &str| -> Result<f64, String> {
         p.get(k).and_then(|v| v.as_f64()).ok_or_else(|| format!("Missing parameter: {k}"))
     };
@@ -1404,20 +1525,33 @@ pub fn summarized_test(
             let se = sigma / (n as f64).sqrt();
             let z = (m - mu0) / se;
             let pv = norm_p_value(z, alt);
-            let zc = Normal::standard().inverse_cdf(1.0 - alpha / 2.0);
+            let nd = Normal::standard();
+            let ci = match alt {
+                "greater" => (Some(m - nd.inverse_cdf(1.0 - alpha) * se), None),
+                "less" => (None, Some(m + nd.inverse_cdf(1.0 - alpha) * se)),
+                _ => {
+                    let half = nd.inverse_cdf(1.0 - alpha / 2.0) * se;
+                    (Some(m - half), Some(m + half))
+                }
+            };
             let reject = pv < alpha;
+            let r_p = match alt {
+                "greater" => "pnorm(z, lower.tail = FALSE)",
+                "less" => "pnorm(z)",
+                _ => "2 * pnorm(-abs(z))",
+            };
             Ok(AnalysisResult {
                 title: "Summarized 1-Sample Z-Test".into(),
                 decision: format!("z = {z:.4}, p = {pv:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("z = {z:.2}, {}, {pct}% CI [{:.2}, {:.2}].", fmt_p_apa(pv), m - zc * se, m + zc * se)),
+                apa: Some(format!("z = {z:.2}, {}{}, {pct}% CI {}.", fmt_p_apa(pv), tail_note(alt), fmt_ci(ci))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
                     caption: "1-Sample Z-Test".into(),
                     headers: vec!["N".into(), "Mean".into(), "Known σ".into(), "SE".into(), "z".into(), "p-value".into(), format!("{pct}% CI")],
-                    rows: vec![vec![serde_json::json!(n), serde_json::json!(m), serde_json::json!(sigma), serde_json::json!(round4(se)), serde_json::json!(round4(z)), serde_json::json!(round4(pv)), serde_json::json!(format!("[{:.4}, {:.4}]", m - zc * se, m + zc * se))]],
+                    rows: vec![vec![serde_json::json!(n), serde_json::json!(m), serde_json::json!(sigma), serde_json::json!(round4(se)), serde_json::json!(round4(z)), serde_json::json!(round4(pv)), serde_json::json!(fmt_ci(ci))]],
                 }],
-                charts: vec![], r_code: "# 1-Sample Z-test".into(), spss_syntax: String::new(), save_columns: None,
+                charts: vec![], r_code: format!("z <- ({m} - {mu0}) / ({sigma} / sqrt({n}))\nc(z = z, p = {r_p})"), spss_syntax: String::new(), save_columns: None,
                 guards: Vec::new(), sample_note: None })
         }
         "one_sample_t" => {
@@ -1436,7 +1570,7 @@ pub fn summarized_test(
             Ok(AnalysisResult {
                 title: "Summarized 1-Sample t-Test".into(),
                 decision: format!("t({}) = {t:.4}, p = {pv:.4} → {}.", n - 1, if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("t({}) = {t:.2}, {}, d = {d:.2}, {pct}% Diff CI {}.", n - 1, fmt_p_apa(pv), fmt_ci(ci))),
+                apa: Some(format!("t({}) = {t:.2}, {}{}, d = {d:.2}, {pct}% Diff CI {}.", n - 1, fmt_p_apa(pv), tail_note(alt), fmt_ci(ci))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
@@ -1444,7 +1578,7 @@ pub fn summarized_test(
                     headers: vec!["N".into(), "Mean".into(), "SD".into(), "SE".into(), "t".into(), "df".into(), "p-value".into(), format!("{pct}% Diff CI"), "Cohen's d".into()],
                     rows: vec![vec![serde_json::json!(n), serde_json::json!(m), serde_json::json!(sd), serde_json::json!(round4(se)), serde_json::json!(round4(t)), serde_json::json!(n - 1), serde_json::json!(round4(pv)), serde_json::json!(fmt_ci(ci)), serde_json::json!(round4(d))]],
                 }],
-                charts: vec![], r_code: "# Summarized 1-Sample t-test".into(), spss_syntax: String::new(), save_columns: None,
+                charts: vec![], r_code: format!("t <- ({m} - {mu0}) / ({sd} / sqrt({n}))\nc(t = t, df = {n} - 1, p = {})", r_t_p(alt, &format!("{n} - 1"))), spss_syntax: String::new(), save_columns: None,
                 guards: Vec::new(), sample_note: None })
         }
         "two_sample_t" => {
@@ -1467,18 +1601,21 @@ pub fn summarized_test(
             Ok(AnalysisResult {
                 title: "Summarized 2-Sample t-Test".into(),
                 decision: format!("Welch t({df_w:.1}) = {t_w:.4}, p = {p_w:.4} → {}.", if reject { "Reject H₀" } else { "Fail to reject H₀" }),
-                apa: Some(format!("Welch t({df_w:.1}) = {t_w:.2}, {}, d = {d:.2}.", fmt_p_apa(p_w))),
+                apa: Some(format!("Welch t({df_w:.1}) = {t_w:.2}, {}{}, d = {d:.2}.", fmt_p_apa(p_w), tail_note(alt))),
                 reject_h0: Some(reject),
                 decision_tone: None,
                 tables: vec![StatTable {
                     caption: "Summarized 2-Sample t-Test (Student & Welch)".into(),
                     headers: vec!["Method", "Mean Diff", "SE", "t", "df", "p-value", "Cohen's d"].into_iter().map(String::from).collect(),
                     rows: vec![
-                        vec![serde_json::json!("Equal variances (Student)"), serde_json::json!(round4(diff)), serde_json::json!(round4(se_eq)), serde_json::json!(round4(t_eq)), serde_json::json!(round4(df_eq)), serde_json::json!(round4(p_eq)), serde_json::json!(round4(d))],
+                        vec![serde_json::json!("Equal variances (Student)"), serde_json::json!(round4(diff)), serde_json::json!(round4(se_eq)), serde_json::json!(round4(t_eq)), serde_json::json!(df_eq as usize), serde_json::json!(round4(p_eq)), serde_json::json!(round4(d))],
                         vec![serde_json::json!("Unequal variances (Welch)"), serde_json::json!(round4(diff)), serde_json::json!(round4(se_w)), serde_json::json!(round4(t_w)), serde_json::json!((df_w * 100.0).round() / 100.0), serde_json::json!(round4(p_w)), serde_json::json!(round4(d))],
                     ],
                 }],
-                charts: vec![], r_code: "# Summarized 2-Sample t-test".into(), spss_syntax: String::new(), save_columns: None,
+                charts: vec![], r_code: format!(
+                    "n <- c({n1}, {n2}); m <- c({m1}, {m2}); s <- c({s1}, {s2})\n# Welch\nse <- sqrt(sum(s^2 / n)); df <- se^4 / sum((s^2 / n)^2 / (n - 1)); t <- (m[1] - m[2]) / se\nc(t = t, df = df, p = {rp})\n# Student (equal variances)\ndf <- sum(n) - 2; sp <- sqrt(sum((n - 1) * s^2) / df); t <- (m[1] - m[2]) / (sp * sqrt(sum(1 / n)))\nc(t = t, df = df, p = {rp})",
+                    rp = r_t_p(alt, "df")
+                ), spss_syntax: String::new(), save_columns: None,
                 guards: Vec::new(), sample_note: None })
         }
         "one_proportion" => {
@@ -1513,7 +1650,7 @@ pub fn summarized_test(
                     headers: vec!["X".into(), "N".into(), "p̂".into(), format!("{pct}% Wilson CI"), "z".into(), "Exact p-value".into()],
                     rows: vec![vec![serde_json::json!(x), serde_json::json!(n), serde_json::json!(round4(ph)), serde_json::json!(format!("[{:.4}, {:.4}]", center - half, center + half)), serde_json::json!(round4(z)), serde_json::json!(round4(exact_p))]],
                 }],
-                charts: vec![], r_code: format!("binom.test({x}, {n}, p = {p0})"), spss_syntax: String::new(), save_columns: None,
+                charts: vec![], r_code: format!("binom.test({x}, {n}, p = {p0}, {}, conf.level = {})  # app shows the Wilson CI: prop.test({x}, {n}, correct = FALSE)$conf.int", r_alternative(alt), round4(1.0 - alpha)), spss_syntax: String::new(), save_columns: None,
                 guards: Vec::new(), sample_note: None })
         }
         "two_proportions" => {
@@ -1537,7 +1674,7 @@ pub fn summarized_test(
                     headers: vec!["p₁", "p₂", "Diff (p₁−p₂)", "z", "p-value"].into_iter().map(String::from).collect(),
                     rows: vec![vec![serde_json::json!(round4(p1)), serde_json::json!(round4(p2)), serde_json::json!(round4(diff)), serde_json::json!(round4(z)), serde_json::json!(round4(pv))]],
                 }],
-                charts: vec![], r_code: format!("prop.test(c({x1}, {x2}), c({n1}, {n2}), correct = FALSE)"), spss_syntax: String::new(), save_columns: None,
+                charts: vec![], r_code: format!("prop.test(c({x1}, {x2}), c({n1}, {n2}), {}, conf.level = {}, correct = FALSE)  # z = sign(p1 - p2) * sqrt(X-squared)", r_alternative(alt), round4(1.0 - alpha)), spss_syntax: String::new(), save_columns: None,
                 guards: Vec::new(), sample_note: None })
         }
         "one_variance" => {
@@ -1563,9 +1700,16 @@ pub fn summarized_test(
                 tables: vec![StatTable {
                     caption: "1-Variance Chi-Square Test".into(),
                     headers: vec!["N", "SD (s)", "Variance", "χ²", "df", "p-value"].into_iter().map(String::from).collect(),
-                    rows: vec![vec![serde_json::json!(n), serde_json::json!(sd), serde_json::json!(round4(sd * sd)), serde_json::json!(round4(chi2)), serde_json::json!(n - 1), serde_json::json!(round4(pv))]],
+                    rows: vec![vec![serde_json::json!(n), serde_json::json!(round4(sd)), serde_json::json!(round4(sd * sd)), serde_json::json!(round4(chi2)), serde_json::json!(n - 1), serde_json::json!(round4(pv))]],
                 }],
-                charts: vec![], r_code: "# 1-Variance Chi-Square Test".into(), spss_syntax: String::new(), save_columns: None,
+                charts: vec![], r_code: format!(
+                    "chi2 <- ({n} - 1) * {sd}^2 / {s0}^2\nc(chi2 = chi2, p = {})",
+                    match alt {
+                        "greater" => format!("pchisq(chi2, {n} - 1, lower.tail = FALSE)"),
+                        "less" => format!("pchisq(chi2, {n} - 1)"),
+                        _ => format!("2 * min(pchisq(chi2, {n} - 1), pchisq(chi2, {n} - 1, lower.tail = FALSE))"),
+                    }
+                ), spss_syntax: String::new(), save_columns: None,
                 guards: Vec::new(), sample_note: None })
         }
         other => Err(format!("Unsupported summarized test type: {other}")),

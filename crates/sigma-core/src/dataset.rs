@@ -394,6 +394,20 @@ impl Dataset {
 
     /// Infer column-level comma convention (`Some(true)` = comma is thousands separator,
     /// `Some(false)` = comma is decimal separator, `None` = ambiguous/not needed).
+    /// "1.250" / "1.234.567": digit groups of three separated by dots.
+    fn is_dot_thousands_shape(s: &str) -> bool {
+        let body = s.trim_start_matches(['-', '+']);
+        let mut groups = body.split('.');
+        let first_ok = groups
+            .next()
+            .is_some_and(|g| (1..=3).contains(&g.len()) && !g.starts_with('0') && g.bytes().all(|b| b.is_ascii_digit()));
+        let mut rest = 0usize;
+        first_ok && groups.all(|g| {
+            rest += 1;
+            g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit())
+        }) && rest > 0
+    }
+
     pub fn infer_column_comma_is_thousands<'a, I: IntoIterator<Item = &'a str>>(cells: I) -> Option<bool> {
         let mut us_evidence = false;
         let mut eu_evidence = false;
@@ -426,6 +440,8 @@ impl Dataset {
                 }
             } else if has_d && s.parse::<f64>().is_ok() {
                 dot_decimal = true;
+            } else if s.matches('.').count() > 1 && Self::is_dot_thousands_shape(s) {
+                eu_evidence = true;
             }
         }
 
@@ -448,6 +464,13 @@ impl Dataset {
         let s = raw.trim();
         if s.is_empty() {
             return None;
+        }
+        // Turkish/European grouping: "1.234.567" always, "1.250" once the column is known to use
+        // decimal commas (otherwise it stays the plain decimal 1.25).
+        if (comma_is_thousands == Some(false) || s.matches('.').count() > 1)
+            && Self::is_dot_thousands_shape(s)
+        {
+            return s.replace('.', "").parse::<f64>().ok();
         }
         if let Ok(v) = s.parse::<f64>() {
             return if v.is_finite() { Some(v) } else { None };

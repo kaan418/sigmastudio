@@ -27,6 +27,20 @@ fn tie_correction_sum(sorted_vals: &[f64]) -> f64 {
     sum
 }
 
+/// `a - b` without binary round-off (5.3 - 5.1 = 0.2), so equal differences are ranked as ties.
+fn decimal_diff(a: f64, b: f64) -> f64 {
+    let scale = a.abs().max(b.abs());
+    if scale <= 0.0 || !scale.is_finite() {
+        return a - b;
+    }
+    let digits = 13 - scale.log10().floor() as i32;
+    if !(0..=22).contains(&digits) {
+        return a - b;
+    }
+    let f = 10f64.powi(digits);
+    ((a - b) * f).round() / f
+}
+
 /// Exact two-sided permutation p-value for Mann-Whitney U (rank-sum) using DP over doubled ranks.
 /// Handles both untied and tied samples exactly for total N = n1 + n2 <= 25 in < 0.2 ms.
 fn mann_whitney_exact_p(ranks: &[f64], n1: usize, r1_obs: f64) -> Option<f64> {
@@ -167,7 +181,7 @@ pub fn mann_whitney_test(
             },
         ],
         charts: vec![],
-        r_code: format!("wilcox.test(`{val_col}` ~ `{grp_col}`, data = data, exact = {})", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
+        r_code: format!("{}\nwilcox.test(y ~ g, data = d, exact = {})", crate::stats::r_two_groups(val_col, grp_col, g1, g2), if exact_p.is_some() { "TRUE" } else { "FALSE" }),
         spss_syntax: format!("NPAR TESTS /M-W= {val_col} BY {grp_col}('{g1}' '{g2}')."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
@@ -184,7 +198,7 @@ pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result
             s2.push(v2);
         }
     }
-    let nz_diffs: Vec<f64> = s1.iter().zip(s2.iter()).map(|(a, b)| a - b).filter(|d| d.abs() > 1e-15).collect();
+    let nz_diffs: Vec<f64> = s1.iter().zip(s2.iter()).map(|(a, b)| decimal_diff(*a, *b)).filter(|d| *d != 0.0).collect();
     if nz_diffs.len() < 2 {
         return Err("Wilcoxon test requires at least 2 non-zero paired differences.".into());
     }
@@ -231,7 +245,7 @@ pub fn wilcoxon_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result
             },
         ],
         charts: vec![],
-        r_code: format!("wilcox.test(data[[\"{col1}\"]], data[[\"{col2}\"]], paired = TRUE, exact = {})", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
+        r_code: format!("diff <- round(na.omit(data[[\"{col1}\"]] - data[[\"{col2}\"]]), 10); diff <- diff[diff != 0]\nwilcox.test(diff, exact = {}, correct = FALSE)\nr <- rank(abs(diff)); min(sum(r[diff > 0]), sum(r[diff < 0]))  # W as reported by the app", if exact_p.is_some() { "TRUE" } else { "FALSE" }),
         spss_syntax: format!("NPAR TESTS /WILCOXON={col1} WITH {col2} (PAIRED)."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
@@ -481,7 +495,7 @@ pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<
             },
         ],
         charts: vec![],
-        r_code: format!("mcnemar.test(table(data[[\"{col1}\"]], data[[\"{col2}\"]]))"),
+        r_code: format!("t <- table(data[[\"{col1}\"]], data[[\"{col2}\"]])\nmcnemar.test(t)\nbinom.test(t[1, 2], t[1, 2] + t[2, 1])  # exact p"),
         spss_syntax: format!("NPAR TESTS /MCNEMAR={col1} WITH {col2} (PAIRED)."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

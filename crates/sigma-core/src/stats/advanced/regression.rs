@@ -228,7 +228,7 @@ pub fn logistic_regression_with_opts(
             },
             StatTable {
                 caption: "Variables in the Equation (Odds Ratios)".into(),
-                headers: vec!["Variable", "B", "SE", "Wald χ²", "p-value", "Exp(B) [OR]", "95% OR CI"].into_iter().map(String::from).collect(),
+                headers: vec!["Variable", "B", "SE", "Wald χ²", "p-value", "Exp(B) [OR]", &format!("{}% OR CI", crate::stats::ci_level(alpha))].into_iter().map(String::from).collect(),
                 rows: coef_rows,
             },
             StatTable {
@@ -241,8 +241,8 @@ pub fn logistic_regression_with_opts(
             },
         ],
         charts: vec![],
-        r_code: format!("fit <- glm(factor(`{y_col}`) ~ {}, data = data, family = binomial)\nsummary(fit); exp(coef(fit))", expanded.r_terms.join(" + ")),
-        spss_syntax: format!("LOGISTIC REGRESSION VARIABLES {y_col}\n  /METHOD=ENTER {}{cat_syntax} /PRINT=CI(95).", x_cols.join(" ")),
+        r_code: format!("fit <- glm(factor(`{y_col}`) ~ {}, data = data, family = binomial)\nsummary(fit); exp(cbind(OR = coef(fit), confint.default(fit, level = {})))", expanded.r_terms.join(" + "), round4(1.0 - alpha)),
+        spss_syntax: format!("LOGISTIC REGRESSION VARIABLES {y_col}\n  /METHOD=ENTER {}{cat_syntax} /PRINT=CI({}).", x_cols.join(" "), crate::stats::ci_level(alpha)),
         save_columns: None,
         guards: crate::stats::guards::check_categorical_coding_info(&expanded.coded_summary),
         sample_note: None,

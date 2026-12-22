@@ -333,7 +333,7 @@ pub fn mixed_linear_model(
 
     let norm = Normal::standard();
     let z_crit = norm.inverse_cdf(1.0 - alpha / 2.0);
-    let ci_pct = ((1.0 - alpha) * 100.0).round() as i64;
+    let ci_pct = crate::stats::ci_level(alpha);
 
     let mut fe_names = Vec::with_capacity(p_dim);
     fe_names.push("(Intercept)".to_string());
@@ -486,7 +486,7 @@ pub fn mixed_linear_model(
     let x_rhs = if clean_x.is_empty() {
         "1".to_string()
     } else {
-        clean_x.join(" + ")
+        clean_x.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" + ")
     };
     let spss_with = if clean_x.is_empty() {
         String::new()
@@ -536,7 +536,7 @@ pub fn mixed_linear_model(
             }),
         }],
         r_code: format!(
-            "library(lme4)\nfit <- lmer({y_col} ~ {x_rhs} + (1 | {grp_col}), data = data, REML = {})\nsummary(fit)",
+            "library(lme4)\nfit <- lmer(`{y_col}` ~ {x_rhs} + (1 | `{grp_col}`), data = data, REML = {})\nsummary(fit)",
             if reml { "TRUE" } else { "FALSE" }
         ),
         spss_syntax: format!(

@@ -45,6 +45,20 @@ pub fn two_way_anova(
         return Err("Both factors must have at least 2 distinct levels.".into());
     }
 
+    let filled: BTreeSet<(&str, &str)> = obs.iter().map(|o| (o.1.as_str(), o.2.as_str())).collect();
+    if filled.len() < a_levels.len() * b_levels.len() {
+        let empty: Vec<String> = a_levels
+            .iter()
+            .flat_map(|a| b_levels.iter().map(move |b| (a, b)))
+            .filter(|(a, b)| !filled.contains(&(a.as_str(), b.as_str())))
+            .map(|(a, b)| format!("{a} × {b}"))
+            .collect();
+        return Err(format!(
+            "Two-Way ANOVA with interaction needs data in every factor combination. Empty cell(s): {}.",
+            empty.join(", ")
+        ));
+    }
+
     let n = obs.len();
     let df_a = a_levels.len() - 1;
     let df_b = b_levels.len() - 1;
@@ -59,7 +73,18 @@ pub fn two_way_anova(
     let grand = mean(&ys);
     let ss_tot: f64 = ys.iter().map(|y| (y - grand).powi(2)).sum();
 
-    // Build treatment-coded design matrices for Type II SS (matches statsmodels anova_lm typ=2)
+    // Sum-to-zero (effect) coding, so dropping a term from the full model yields its Type III SS
+    // (SPSS UNIANOVA default; R drop1() with contr.sum). Balanced cells give Type I = II = III.
+    let effect = |level: usize, column: usize, n_levels: usize| -> f64 {
+        if level == column {
+            1.0
+        } else if level == n_levels - 1 {
+            -1.0
+        } else {
+            0.0
+        }
+    };
+    let (ka, kb) = (a_levels.len(), b_levels.len());
     let build_design = |inc_a: bool, inc_b: bool, inc_ab: bool| -> Vec<Vec<f64>> {
         obs.iter()
             .map(|(_, a, b)| {
@@ -67,19 +92,19 @@ pub fn two_way_anova(
                 let ai = a_levels.iter().position(|x| x == a).unwrap_or(0);
                 let bi = b_levels.iter().position(|x| x == b).unwrap_or(0);
                 if inc_a {
-                    for i in 1..a_levels.len() {
-                        row.push(if ai == i { 1.0 } else { 0.0 });
+                    for i in 0..ka - 1 {
+                        row.push(effect(ai, i, ka));
                     }
                 }
                 if inc_b {
-                    for j in 1..b_levels.len() {
-                        row.push(if bi == j { 1.0 } else { 0.0 });
+                    for j in 0..kb - 1 {
+                        row.push(effect(bi, j, kb));
                     }
                 }
                 if inc_ab {
-                    for i in 1..a_levels.len() {
-                        for j in 1..b_levels.len() {
-                            row.push(if ai == i && bi == j { 1.0 } else { 0.0 });
+                    for i in 0..ka - 1 {
+                        for j in 0..kb - 1 {
+                            row.push(effect(ai, i, ka) * effect(bi, j, kb));
                         }
                     }
                 }
@@ -89,13 +114,9 @@ pub fn two_way_anova(
     };
 
     let rss_full = ols_rss(&build_design(true, true, true), &ys)?;
-    let rss_add = ols_rss(&build_design(true, true, false), &ys)?;
-    let rss_a = ols_rss(&build_design(true, false, false), &ys)?;
-    let rss_b = ols_rss(&build_design(false, true, false), &ys)?;
-
-    let ss_ab = (rss_add - rss_full).max(0.0);
-    let ss_a = (rss_b - rss_add).max(0.0);
-    let ss_b = (rss_a - rss_add).max(0.0);
+    let ss_ab = (ols_rss(&build_design(true, true, false), &ys)? - rss_full).max(0.0);
+    let ss_a = (ols_rss(&build_design(false, true, true), &ys)? - rss_full).max(0.0);
+    let ss_b = (ols_rss(&build_design(true, false, true), &ys)? - rss_full).max(0.0);
     let ss_err = rss_full.max(0.0);
     let ms_err = ss_err / df_err as f64;
     let r2 = if ss_tot > 0.0 { 1.0 - ss_err / ss_tot } else { 0.0 };
@@ -168,7 +189,7 @@ pub fn two_way_anova(
         decision_tone: None,
         tables: vec![
             StatTable {
-                caption: "Tests of Between-Subjects Effects (Type II SS)".into(),
+                caption: "Tests of Between-Subjects Effects (Type III SS)".into(),
                 headers: vec!["Source", "SS", "df", "MS", "F", "p-value"].into_iter().map(String::from).collect(),
                 rows: vec![
                     vec![serde_json::json!(factor1), serde_json::json!(round4(ss_a)), serde_json::json!(df_a), serde_json::json!(round4(ms_a)), serde_json::json!(round4(f_a)), serde_json::json!(round4(p_a))],
@@ -188,8 +209,8 @@ pub fn two_way_anova(
             chart_type: "line_multi".into(),
             payload: serde_json::json!({ "labels": a_levels, "series": series, "x_name": factor1, "y_name": val_col }),
         }],
-        r_code: format!("fit <- aov(`{val_col}` ~ factor(`{factor1}`) * factor(`{factor2}`), data = data)\nsummary(fit)"),
-        spss_syntax: format!("UNIANOVA {val_col} BY {factor1} {factor2}\n  /PLOT=PROFILE({factor1}*{factor2})."),
+        r_code: format!("d <- na.omit(data.frame(y = data[[\"{val_col}\"]], A = factor(data[[\"{factor1}\"]]), B = factor(data[[\"{factor2}\"]])))\nfit <- lm(y ~ A * B, data = d, contrasts = list(A = contr.sum, B = contr.sum))\ndrop1(fit, ~ ., test = \"F\")  # Type III SS; A = {factor1}, B = {factor2}"),
+        spss_syntax: format!("UNIANOVA {val_col} BY {factor1} {factor2}\n  /METHOD=SSTYPE(3)\n  /PLOT=PROFILE({factor1}*{factor2})."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
 }
@@ -292,7 +313,7 @@ pub fn two_variances_test(
             chart_type: "boxplot".into(),
             payload: serde_json::json!({ "groups": [{ "name": l1, "values": x1 }, { "name": l2, "values": x2 }] }),
         }],
-        r_code: format!("var.test(`{val_col}` ~ `{grp_col}`, data = data)"),
+        r_code: format!("{}\nvar.test(y ~ g, data = d, conf.level = {})\nanova(lm(abs(y - ave(y, g, FUN = median)) ~ g, data = d))  # Levene (median-centered)", crate::stats::r_two_groups(val_col, grp_col, g1, g2), round4(1.0 - alpha)),
         spss_syntax: format!("T-TEST GROUPS={grp_col}({g1} {g2}) /VARIABLES={val_col}."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
@@ -575,7 +596,8 @@ pub fn repeated_measures_anova_with_opts(
             }),
         }],
         r_code: format!(
-            "sub <- na.omit(data[, c({r_cols})]); sub$id <- factor(seq_len(nrow(sub)))\nlong <- tidyr::pivot_longer(sub, -id, names_to = \"cond\", values_to = \"y\")\nsummary(aov(y ~ cond + Error(id/cond), data = long))"
+            "Y <- as.matrix(na.omit(data[, c({r_cols})]))\nanova(lm(Y ~ 1), X = ~1, test = \"Spherical\")  # F, Greenhouse-Geisser and Huynh-Feldt p\npairwise.t.test(c(Y), factor(rep(colnames(Y), each = nrow(Y)), levels = colnames(Y)), paired = TRUE, p.adjust.method = \"{}\")",
+            match adj_method { "holm" => "holm", "fdr" => "BH", "none" => "none", _ => "bonferroni" }
         ),
         spss_syntax: format!("GLM {} /WSFACTOR=Condition {k} Polynomial /EMMEANS=TABLES(Condition) COMPARE ADJ({spss_adj}).", cols.join(" ")),
         save_columns: None,

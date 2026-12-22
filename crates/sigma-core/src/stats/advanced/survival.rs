@@ -361,21 +361,22 @@ pub fn kaplan_meier_survival(
     } else {
         format!("'{target_ev}'")
     };
+    let r_conf = crate::stats::round4(1.0 - alpha);
     let (r_code, spss_syntax) = if let Some(g) = grp_col.filter(|s| !s.trim().is_empty()) {
         if n_groups >= 2 {
             (
-                format!("library(survival)\nfit <- survfit(Surv(`{time_col}`, `{event_col}` == \"{target_ev}\") ~ `{g}`, data = data)\nsummary(fit); survdiff(Surv(`{time_col}`, `{event_col}` == \"{target_ev}\") ~ `{g}`, data = data)"),
+                format!("library(survival)\nfit <- survfit(Surv(data[[\"{time_col}\"]], data[[\"{event_col}\"]] == \"{target_ev}\") ~ data[[\"{g}\"]], conf.type = \"plain\", conf.int = {r_conf})\nsummary(fit); print(fit, rmean = \"common\"); survdiff(Surv(data[[\"{time_col}\"]], data[[\"{event_col}\"]] == \"{target_ev}\") ~ data[[\"{g}\"]])"),
                 format!("KM {time_col} BY {g} /STATUS={event_col}({spss_ev_code}) /TEST LOGRANK /PLOT SURVIVAL."),
             )
         } else {
             (
-                format!("library(survival)\nfit <- survfit(Surv(`{time_col}`, `{event_col}` == \"{target_ev}\") ~ 1, data = data)\nsummary(fit)"),
+                format!("library(survival)\nfit <- survfit(Surv(data[[\"{time_col}\"]], data[[\"{event_col}\"]] == \"{target_ev}\") ~ 1, conf.type = \"plain\", conf.int = {r_conf})\nsummary(fit)"),
                 format!("KM {time_col} /STATUS={event_col}({spss_ev_code}) /PLOT SURVIVAL."),
             )
         }
     } else {
         (
-            format!("library(survival)\nfit <- survfit(Surv(`{time_col}`, `{event_col}` == \"{target_ev}\") ~ 1, data = data)\nsummary(fit)"),
+            format!("library(survival)\nfit <- survfit(Surv(data[[\"{time_col}\"]], data[[\"{event_col}\"]] == \"{target_ev}\") ~ 1, conf.type = \"plain\", conf.int = {r_conf})\nsummary(fit)"),
             format!("KM {time_col} /STATUS={event_col}({spss_ev_code}) /PLOT SURVIVAL."),
         )
     };

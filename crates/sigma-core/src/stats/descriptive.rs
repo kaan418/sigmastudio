@@ -3,7 +3,7 @@ use crate::stats::{
     fmt_p_apa, kurtosis_unbiased, mean, quantile, round2, round4, sample_var, skewness_unbiased,
     AnalysisResult, ChartSpec, StatTable,
 };
-use statrs::distribution::{ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
+use statrs::distribution::{Binomial, DiscreteCDF, ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 use std::collections::{BTreeMap, HashMap};
 
 pub fn descriptives(ds: &Dataset, cols: &[String]) -> Result<AnalysisResult, String> {
@@ -279,17 +279,34 @@ fn ks_norm(sorted: &[f64]) -> (f64, f64) {
         let d_minus = f - i as f64 / nf;
         d = d.max(d_plus).max(d_minus);
     }
-    let en = nf.sqrt();
-    let lam = (en + 0.12 + 0.11 / en) * d;
-    let mut p = 0.0;
-    for k in 1..=100 {
-        let term = (-2.0 * (k as f64 * lam).powi(2)).exp();
-        p += if k % 2 == 1 { term } else { -term };
-        if term < 1e-12 {
-            break;
-        }
+    (d, lilliefors_p(d, nf))
+}
+
+/// Lilliefors p-value for the K-S distance when mean and SD are estimated from the sample
+/// (Dallal & Wilkinson 1986; Stephens 1974 modified statistic for p > .10), as in `nortest::lillie.test`.
+fn lilliefors_p(d: f64, n: f64) -> f64 {
+    let (kd, nd) = if n <= 100.0 { (d, n) } else { (d * (n / 100.0).powf(0.49), 100.0) };
+    let p = (-7.01256 * kd * kd * (nd + 2.78019) + 2.99587 * kd * (nd + 2.78019).sqrt() - 0.122119
+        + 0.974598 / nd.sqrt()
+        + 1.67997 / nd)
+        .exp();
+    if p <= 0.1 {
+        return p;
     }
-    (d, (2.0 * p).clamp(0.0, 1.0))
+    let k = (n.sqrt() - 0.01 + 0.85 / n.sqrt()) * d;
+    let poly = |c: [f64; 5]| c.iter().rev().fold(0.0, |acc, &ci| acc * k + ci);
+    let p = if k <= 0.302 {
+        1.0
+    } else if k <= 0.5 {
+        poly([2.76773, -19.828315, 80.709644, -138.55152, 81.218052])
+    } else if k <= 0.9 {
+        poly([-4.901232, 40.662806, -97.490286, 94.029866, -32.355711])
+    } else if k <= 1.31 {
+        poly([6.198765, -19.558097, 23.186922, -12.234627, 2.423045])
+    } else {
+        0.0
+    };
+    p.clamp(0.0, 1.0)
 }
 
 pub fn normality(ds: &Dataset, col: &str, alpha: f64) -> Result<AnalysisResult, String> {
@@ -341,7 +358,7 @@ pub fn normality(ds: &Dataset, col: &str, alpha: f64) -> Result<AnalysisResult, 
             rows: vec![
                 vec![serde_json::json!("Shapiro-Wilk (W)"), serde_json::json!(round4(sw_w)), serde_json::json!(n), serde_json::json!(round4(sw_p)), serde_json::json!(if sw_ok { "Normal" } else { "Non-Normal" })],
                 vec![serde_json::json!("Anderson-Darling (A²)"), serde_json::json!(round4(ad_a2)), serde_json::json!(n), serde_json::json!(round4(ad_p)), serde_json::json!(if ad_ok { "Normal" } else { "Non-Normal" })],
-                vec![serde_json::json!("Kolmogorov-Smirnov"), serde_json::json!(round4(ks_d)), serde_json::json!(n), serde_json::json!(round4(ks_p)), serde_json::json!(if ks_ok { "Normal" } else { "Non-Normal" })],
+                vec![serde_json::json!("Kolmogorov-Smirnov (Lilliefors)"), serde_json::json!(round4(ks_d)), serde_json::json!(n), serde_json::json!(round4(ks_p)), serde_json::json!(if ks_ok { "Normal" } else { "Non-Normal" })],
             ],
         }],
         charts: vec![
@@ -356,7 +373,7 @@ pub fn normality(ds: &Dataset, col: &str, alpha: f64) -> Result<AnalysisResult, 
                 payload: serde_json::json!({ "x": qq_x, "y": sorted, "line": qq_line }),
             },
         ],
-        r_code: format!("x <- na.omit(data[[\"{col}\"]])\nshapiro.test(x)\nqqnorm(x); qqline(x, col = \"red\")"),
+        r_code: format!("x <- na.omit(data[[\"{col}\"]])\nshapiro.test(x)\nnortest::ad.test(x); nortest::lillie.test(x)\nqqnorm(x); qqline(x, col = \"red\")"),
         spss_syntax: format!("EXAMINE VARIABLES={col}\n  /PLOT BOXPLOT HISTOGRAM NPPLOT\n  /STATISTICS DESCRIPTIVES."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
@@ -390,11 +407,14 @@ pub fn graphical_summary(ds: &Dataset, col: &str, alpha: f64) -> Result<Analysis
     let c_hi = chi.inverse_cdf(1.0 - alpha / 2.0);
     let sd_ci = ((((n - 1) as f64 * var) / c_hi).sqrt(), (((n - 1) as f64 * var) / c_lo).sqrt());
 
-    let zc = Normal::standard().inverse_cdf(1.0 - alpha / 2.0);
-    let j = ((n as f64 - zc * (n as f64).sqrt()) / 2.0).floor().max(0.0) as usize;
-    let k = (((n as f64 + zc * (n as f64).sqrt()) / 2.0).ceil() as usize).saturating_sub(1).min(n - 1);
-    let med_ci = (sorted[j], sorted[k.max(j)]);
-    let pct = ((1.0 - alpha) * 100.0).round() as i32;
+    // Distribution-free median CI: the narrowest symmetric order statistics with coverage ≥ 1 − α.
+    let bin = Binomial::new(0.5, n as u64).map_err(|e| e.to_string())?;
+    let mut j = 0usize;
+    while j + 1 < n / 2 && bin.cdf(j as u64 + 1) <= alpha / 2.0 {
+        j += 1;
+    }
+    let med_ci = (sorted[j], sorted[n - 1 - j]);
+    let pct = crate::stats::ci_level(alpha);
 
     Ok(AnalysisResult {
         title: format!("Graphical Summary — {col}"),
@@ -433,7 +453,7 @@ pub fn graphical_summary(ds: &Dataset, col: &str, alpha: f64) -> Result<Analysis
                 payload: serde_json::json!({ "groups": [{ "name": col, "values": xs }] }),
             },
         ],
-        r_code: format!("x <- na.omit(data[[\"{col}\"]])\nsummary(x); sd(x); t.test(x)$conf.int"),
+        r_code: format!("x <- sort(na.omit(data[[\"{col}\"]])); n <- length(x); a <- {alpha}\nsummary(x); sd(x); t.test(x, conf.level = 1 - a)$conf.int\nsqrt((n - 1) * var(x) / qchisq(c(1 - a / 2, a / 2), n - 1))  # CI for SD\nj <- max(1, qbinom(a / 2, n, 0.5)); x[c(j, n + 1 - j)]       # CI for median\nnortest::ad.test(x)"),
         spss_syntax: format!("EXAMINE VARIABLES={col} /STATISTICS DESCRIPTIVES /PLOT HISTOGRAM BOXPLOT."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
@@ -618,7 +638,7 @@ pub fn means_report(ds: &Dataset, val_col: &str, grp_col: &str) -> Result<Analys
             chart_type: "bar".into(),
             payload: serde_json::json!({ "labels": labels, "values": g_means }),
         }],
-        r_code: format!("aggregate(`{val_col}` ~ `{grp_col}`, data = data, FUN = mean)"),
+        r_code: format!("aggregate(`{val_col}` ~ `{grp_col}`, data = data, FUN = mean)\nsummary(aov(`{val_col}` ~ factor(`{grp_col}`), data = data))"),
         spss_syntax: format!("MEANS TABLES={val_col} BY {grp_col} /STATISTICS ANOVA."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

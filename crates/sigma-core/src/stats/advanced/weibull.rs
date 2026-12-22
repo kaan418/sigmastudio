@@ -167,7 +167,7 @@ pub fn weibull_reliability(
 
     let norm = Normal::standard();
     let z_crit = norm.inverse_cdf(1.0 - alpha / 2.0);
-    let ci_pct = ((1.0 - alpha) * 100.0).round() as i64;
+    let ci_pct = crate::stats::ci_level(alpha);
 
     let pos_ci = |est: f64, se: f64| -> (f64, f64) {
         if se <= 0.0 || est <= 0.0 {
@@ -343,11 +343,11 @@ pub fn weibull_reliability(
 
     let r_code = if let Some((_, ref ec, ref val)) = ev_cfg {
         format!(
-            "library(survival)\nfit <- survreg(Surv({time_col}, {ec} == \"{val}\") ~ 1, data = data, dist = \"weibull\")\nshape <- 1 / fit$scale\nscale <- exp(coef(fit)[1])\nc(shape = shape, scale = scale)"
+            "library(survival)\nfit <- survreg(Surv(`{time_col}`, `{ec}` == \"{val}\") ~ 1, data = data, dist = \"weibull\")\nshape <- 1 / fit$scale\nscale <- exp(coef(fit)[1])\nc(shape = shape, scale = scale)"
         )
     } else {
         format!(
-            "library(MASS)\nfit <- fitdistr(data[[\"{time_col}\"]], \"weibull\")\nfit"
+            "library(MASS)\nfit <- fitdistr(na.omit(data[[\"{time_col}\"]]), \"weibull\")\nfit"
         )
     };
 

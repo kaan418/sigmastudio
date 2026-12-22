@@ -205,6 +205,11 @@ pub fn cox_proportional_hazards(
     let n_events = raw_obs.iter().filter(|o| o.1).count();
     let n_censored = n_total.saturating_sub(n_events);
     if n_total < p_dim + 3 {
+        if let Some(c) = clean_x.iter().find(|c| ds.numeric_values(c).map_or(true, |v| v.is_empty())) {
+            return Err(format!(
+                "'{c}' has no numeric values. Cox regression needs numeric covariates; recode categories to 0/1 first."
+            ));
+        }
         return Err(format!(
             "Cox regression requires at least {} complete observations.",
             p_dim + 3
@@ -343,7 +348,7 @@ pub fn cox_proportional_hazards(
 
     let norm = Normal::standard();
     let z_crit = norm.inverse_cdf(1.0 - alpha / 2.0);
-    let ci_pct = ((1.0 - alpha) * 100.0).round() as i64;
+    let ci_pct = crate::stats::ci_level(alpha);
 
     let mut coef_rows = Vec::with_capacity(p_dim);
     let mut forest_items = Vec::with_capacity(p_dim);
@@ -573,10 +578,12 @@ pub fn cox_proportional_hazards(
             },
         ],
         r_code: format!(
-            "library(survival)\nfit <- coxph(Surv({time_col}, {event_col} == \"{target_ev}\") ~ {x_joined}, data = data, ties = \"breslow\")\nsummary(fit)"
+            "library(survival)\nfit <- coxph(Surv(`{time_col}`, `{event_col}` == \"{target_ev}\") ~ {}, data = data, ties = \"breslow\")\nsummary(fit, conf.int = {})",
+            clean_x.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" + "),
+            crate::stats::round4(1.0 - alpha)
         ),
         spss_syntax: format!(
-            "COXREG {time_col}\n  /STATUS={event_col}({target_ev})\n  /METHOD=ENTER {spss_covs}\n  /PRINT=CI(95)."
+            "COXREG {time_col}\n  /STATUS={event_col}({target_ev})\n  /METHOD=ENTER {spss_covs}\n  /PRINT=CI({ci_pct})."
         ),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

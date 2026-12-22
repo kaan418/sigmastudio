@@ -87,16 +87,67 @@ pub struct AnalysisResult {
     pub sample_note: Option<String>,
 }
 
+/// Display rounding: 4 decimals, but values below 0.01 keep 4 significant digits so that
+/// small coefficients never collapse to `0`. Non-finite values stay `NaN` (JSON `null`, an
+/// empty cell) instead of masquerading as a computed zero.
 pub(crate) fn round4(x: f64) -> f64 {
     if !x.is_finite() {
+        return f64::NAN;
+    }
+    let a = x.abs();
+    if a < 1e-12 {
         return 0.0;
+    }
+    if a < 0.01 {
+        let scale = 10f64.powi(3 - a.log10().floor() as i32);
+        return (x * scale).round() / scale;
     }
     (x * 10000.0).round() / 10000.0
 }
 
+/// Text counterpart of [`round4`]: `12.3457`, `0.00000298`.
+pub(crate) fn fmt_num4(x: f64) -> String {
+    let r = round4(x);
+    if r != 0.0 && r.abs() < 0.01 {
+        format!("{r}")
+    } else {
+        format!("{x:.4}")
+    }
+}
+
+/// Degrees of freedom for APA text: `28` when whole, `27.4` when fractional (Welch).
+pub(crate) fn fmt_df(df: f64) -> String {
+    if (df - df.round()).abs() < 1e-9 {
+        format!("{df:.0}")
+    } else {
+        format!("{df:.1}")
+    }
+}
+
+/// Confidence level as a percent label without rounding it away: `95`, `97.5`, `99.9`.
+pub(crate) fn ci_level(alpha: f64) -> String {
+    format!("{}", ((1.0 - alpha) * 1e6).round() / 1e4)
+}
+
+/// R preamble keeping two chosen groups in the app's order (`grp` = group 1, then group 2).
+pub(crate) fn r_two_groups(val_col: &str, grp_col: &str, g1: &str, g2: &str) -> String {
+    format!(
+        "d <- subset(data.frame(y = data[[\"{val_col}\"]], g = data[[\"{grp_col}\"]]), g %in% c(\"{g1}\", \"{g2}\") & !is.na(y))\nd$g <- factor(d$g, levels = c(\"{g1}\", \"{g2}\"))"
+    )
+}
+
+/// R argument for a one-/two-sided alternative hypothesis.
+pub(crate) fn r_alternative(alt: &str) -> &'static str {
+    match alt {
+        "greater" => "alternative = \"greater\"",
+        "less" => "alternative = \"less\"",
+        _ => "alternative = \"two.sided\"",
+    }
+}
+
 pub(crate) fn round2(x: f64) -> f64 {
     if !x.is_finite() {
-        return 0.0;
+        return f64::NAN;
     }
     (x * 100.0).round() / 100.0
 }
@@ -118,6 +169,87 @@ pub(crate) fn fmt_p_apa(p: f64) -> String {
         format!("p = .{rest}")
     } else {
         format!("p = {s}")
+    }
+}
+
+fn is_p_label(label: &str) -> bool {
+    let l = label.trim();
+    l == "p"
+        || l.ends_with(" p")
+        || l.ends_with("p-value")
+        || l.starts_with("p-adj")
+        || l.starts_with("p-raw")
+        || l.starts_with("p (")
+}
+
+fn display_p_cell(v: &mut serde_json::Value) {
+    // Integer cells are counts under a user category that happens to be called "p".
+    if v.is_i64() || v.is_u64() {
+        return;
+    }
+    if let Some(p) = v.as_f64() {
+        *v = if p < 0.001 {
+            serde_json::json!("< .001")
+        } else {
+            serde_json::json!((p * 10000.0).round() / 10000.0)
+        };
+    }
+}
+
+/// Rewrites `p = 0.0000`…`p = 0.0009` (also `p=`, `p_adj=`) as `p < .001` in running text.
+fn display_p_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find("0.000") {
+        let (head, tail) = rest.split_at(pos);
+        let digits = tail[2..].bytes().take_while(u8::is_ascii_digit).count();
+        let lhs = head.trim_end();
+        let spaced = lhs.len() != head.len();
+        let is_p = digits == 4
+            && lhs.strip_suffix('=').is_some_and(|l| {
+                let l = l.trim_end();
+                ["p", "p_adj"].iter().any(|name| {
+                    l.strip_suffix(name)
+                        .is_some_and(|pre| !pre.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+                })
+            });
+        if is_p {
+            out.push_str(&lhs[..lhs.len() - 1]);
+            out.push_str(if spaced { "< .001" } else { "<.001" });
+        } else {
+            out.push_str(head);
+            out.push_str(&tail[..2 + digits]);
+        }
+        rest = &tail[2 + digits..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Final display pass shared by every analysis: a p-value is never shown as `0` / `0.0000`.
+pub fn finalize_p_display(res: &mut AnalysisResult) {
+    res.decision = display_p_text(&res.decision);
+    for g in &mut res.guards {
+        g.message = display_p_text(&g.message);
+    }
+    for t in &mut res.tables {
+        t.caption = display_p_text(&t.caption);
+        let has_p_cols = !t.caption.contains("Expected Counts");
+        let p_cols: Vec<bool> = t.headers.iter().map(|h| has_p_cols && is_p_label(h)).collect();
+        for row in &mut t.rows {
+            let row_is_p = row.len() == 2
+                && row[0].as_str().is_some_and(is_p_label);
+            for (ci, cell) in row.iter_mut().enumerate() {
+                if p_cols.get(ci).copied().unwrap_or(false) || (row_is_p && ci == 1) {
+                    display_p_cell(cell);
+                } else if let Some(s) = cell.as_str() {
+                    let shown = display_p_text(s);
+                    if shown != s {
+                        *cell = serde_json::json!(shown);
+                    }
+                }
+            }
+        }
     }
 }
 

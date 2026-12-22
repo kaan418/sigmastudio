@@ -1,6 +1,6 @@
 use crate::dataset::{Dataset, Measure, VarType};
 use crate::stats::{
-    fmt_p_apa, mean, pearson_r_ci, rank_data, round2, round4, sample_var, AnalysisResult,
+    fmt_num4, fmt_p_apa, mean, pearson_r_ci, rank_data, round2, round4, sample_var, AnalysisResult,
     ChartSpec, StatTable,
 };
 use nalgebra::{DMatrix, DVector};
@@ -33,6 +33,28 @@ fn pearson_r_p(x: &[f64], y: &[f64]) -> (f64, f64) {
     (r, p)
 }
 
+/// Σt(t−1), Σt(t−1)(t−2) and Σt(t−1)(2t+5) over groups of tied values.
+fn tie_sums(v: &[f64]) -> (f64, f64, f64) {
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    let (mut s2, mut s3, mut sv) = (0.0, 0.0, 0.0);
+    let mut i = 0;
+    while i < s.len() {
+        let mut j = i;
+        while j + 1 < s.len() && s[j + 1] == s[i] {
+            j += 1;
+        }
+        let t = (j - i + 1) as f64;
+        s2 += t * (t - 1.0);
+        s3 += t * (t - 1.0) * (t - 2.0);
+        sv += t * (t - 1.0) * (2.0 * t + 5.0);
+        i = j + 1;
+    }
+    (s2, s3, sv)
+}
+
+/// Kendall's τ-b with the tie-corrected normal approximation for S
+/// (SPSS NONPAR CORR; R `cor.test(method = "kendall", exact = FALSE)`).
 fn kendall_tau_b(x: &[f64], y: &[f64]) -> (f64, f64) {
     let n = x.len();
     if n < 3 {
@@ -46,15 +68,15 @@ fn kendall_tau_b(x: &[f64], y: &[f64]) -> (f64, f64) {
         for j in (i + 1)..n {
             let dx = x[i] - x[j];
             let dy = y[i] - y[j];
-            let ax = dx.abs() <= 1e-15;
-            let ay = dy.abs() <= 1e-15;
+            let ax = dx == 0.0;
+            let ay = dy == 0.0;
             if ax && ay {
                 continue;
             } else if ax {
                 tx += 1;
             } else if ay {
                 ty += 1;
-            } else if dx * dy > 0.0 {
+            } else if (dx > 0.0) == (dy > 0.0) {
                 c += 1;
             } else {
                 d += 1;
@@ -67,7 +89,11 @@ fn kendall_tau_b(x: &[f64], y: &[f64]) -> (f64, f64) {
     }
     let tau = (c - d) as f64 / denom;
     let nf = n as f64;
-    let var_s = nf * (nf - 1.0) * (2.0 * nf + 5.0) / 18.0;
+    let (x2, x3, xv) = tie_sums(x);
+    let (y2, y3, yv) = tie_sums(y);
+    let var_s = (nf * (nf - 1.0) * (2.0 * nf + 5.0) - xv - yv) / 18.0
+        + x2 * y2 / (2.0 * nf * (nf - 1.0))
+        + x3 * y3 / (9.0 * nf * (nf - 1.0) * (nf - 2.0));
     let z = (c - d) as f64 / var_s.sqrt();
     let p = 2.0 * (1.0 - Normal::standard().cdf(z.abs()));
     (tau, p.clamp(0.0, 1.0))
@@ -297,15 +323,16 @@ pub fn correlation_matrix_with_opts(
     }
 
     let c_list = cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
-    let mut r_code = format!("cor(data[, c({c_list})], use = \"pairwise.complete.obs\", method = \"{method}\")");
-    if adj_method != "none" {
-        let r_adj = match adj_method {
-            "holm" => "holm",
-            "fdr" => "BH",
-            _ => "bonferroni",
-        };
-        r_code.push_str(&format!("\n# Multiple-testing correction: p.adjust(p_vals, method = \"{r_adj}\")"));
-    }
+    let r_exact = if method == "pearson" { "" } else { ", exact = FALSE" };
+    let r_adj = match adj_method {
+        "holm" => "holm",
+        "fdr" => "BH",
+        "bonferroni" => "bonferroni",
+        _ => "none",
+    };
+    let r_code = format!(
+        "vars <- c({c_list})\ncor(data[, vars], use = \"pairwise.complete.obs\", method = \"{method}\")\npairs <- combn(vars, 2)\np <- apply(pairs, 2, function(v) cor.test(data[[v[1]]], data[[v[2]]], method = \"{method}\"{r_exact})$p.value)\ndata.frame(var1 = pairs[1, ], var2 = pairs[2, ], p = p.adjust(p, method = \"{r_adj}\"))"
+    );
 
     Ok(AnalysisResult {
         title: if adj_method == "none" {
@@ -421,7 +448,7 @@ pub fn partial_correlation(
             ],
         }],
         charts: vec![],
-        r_code: format!("library(ppcor); pcor.test(data[[\"{x_col}\"]], data[[\"{y_col}\"]], data[, c({})])", control_cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
+        r_code: format!("d <- na.omit(data[, c(\"{x_col}\", \"{y_col}\", {})])\nppcor::pcor.test(d[, 1], d[, 2], d[, -(1:2)])", control_cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         spss_syntax: format!("PARTIAL CORR /VARIABLES={x_col} {y_col} BY {}.", control_cols.join(" ")),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
@@ -854,6 +881,10 @@ fn f_cell_and_p(f_stat: f64, df1: f64, df2: f64) -> Result<(serde_json::Value, S
     }
 }
 
+fn apa_f(f: f64) -> String {
+    if f.is_finite() { format!("{f:.2}") } else { "∞".into() }
+}
+
 fn build_hc3_table(
     beta: &[f64],
     hc3_se: &[f64],
@@ -1093,10 +1124,10 @@ pub fn linear_regression_full(
         coef_rows.push(row);
     }
 
-    let mut eq = format!("{y_col} = {:.4}", beta[0]);
+    let mut eq = format!("{y_col} = {}", fmt_num4(beta[0]));
     for (i, name) in x_names.iter().enumerate() {
         let b = beta[i + 1];
-        eq.push_str(&format!(" {} {:.4}·{name}", if b >= 0.0 { "+" } else { "-" }, b.abs()));
+        eq.push_str(&format!(" {} {}·{name}", if b >= 0.0 { "+" } else { "-" }, fmt_num4(b.abs())));
     }
 
     let save_columns = if save_cols {
@@ -1186,10 +1217,11 @@ pub fn linear_regression_full(
             n - p, r2 * 100.0
         ),
         apa: Some(format!(
-            "A {} linear regression {} {y_col}, F({k}, {}) = {f_str}, {}, R² = {r2:.3}, Adj. R² = {adj_r2:.3}.",
+            "A {} linear regression {} {y_col}, F({k}, {}) = {}, {}, R² = {r2:.3}, Adj. R² = {adj_r2:.3}.",
             if k == 1 { "simple" } else { "multiple" },
             if reject { "significantly predicted" } else { "did not significantly predict" },
             n - p,
+            apa_f(fit.f_stat),
             fmt_p_apa(f_p)
         )),
         reject_h0: Some(reject),
@@ -1296,8 +1328,8 @@ pub fn hierarchical_regression(
         let df_res = (n - p_b) as f64;
         let (f_cell, f_str, f_p) = f_cell_and_p(fit.f_stat, k_b as f64, df_res)?;
 
-        let (delta_r2, delta_f_cell, delta_f_str, df1_chg, p_chg) = if bi == 0 {
-            (r2, f_cell.clone(), f_str.clone(), k_b, f_p)
+        let (delta_r2, delta_f_cell, delta_f, df1_chg, p_chg) = if bi == 0 {
+            (r2, f_cell.clone(), fit.f_stat, k_b, f_p)
         } else {
             let dk = k_b.saturating_sub(prev_k).max(1);
             let d_r2 = (r2 - prev_r2).max(0.0);
@@ -1308,11 +1340,11 @@ pub fn hierarchical_regression(
                     - FisherSnedecor::new(dk as f64, df_res)
                         .map_err(|e| e.to_string())?
                         .cdf(df_val);
-                (d_r2, serde_json::json!(round4(df_val)), format!("{df_val:.4}"), dk, dp)
+                (d_r2, serde_json::json!(round4(df_val)), df_val, dk, dp)
             } else if d_ss > 1e-15 {
-                (d_r2, serde_json::json!("∞"), "∞".to_string(), dk, 0.0)
+                (d_r2, serde_json::json!("∞"), f64::INFINITY, dk, 0.0)
             } else {
-                (d_r2, serde_json::json!(0.0), "0.0000".to_string(), dk, 1.0)
+                (d_r2, serde_json::json!(0.0), 0.0, dk, 1.0)
             }
         };
 
@@ -1352,15 +1384,17 @@ pub fn hierarchical_regression(
 
         if bi == 0 {
             apa_steps.push(format!(
-                "Block 1 explained R² = {r2:.3} (F({k_b}, {}) = {f_str}, {})",
+                "Block 1 explained R² = {r2:.3} (F({k_b}, {}) = {}, {})",
                 n - p_b,
+                apa_f(fit.f_stat),
                 fmt_p_apa(f_p)
             ));
         } else {
             apa_steps.push(format!(
-                "Block {} added ΔR² = {delta_r2:.3} (ΔF({df1_chg}, {}) = {delta_f_str}, {})",
+                "Block {} added ΔR² = {delta_r2:.3} (ΔF({df1_chg}, {}) = {}, {})",
                 bi + 1,
                 n - p_b,
+                apa_f(delta_f),
                 fmt_p_apa(p_chg)
             ));
         }
@@ -1501,12 +1535,14 @@ pub fn hierarchical_regression(
         build_cooks_chart(&fit.cooks_d, &row_indices, "Cook's Distance (Final Model)"),
     ];
 
-    let anova_args = (1..=blocks.len()).map(|i| format!("m{i}")).collect::<Vec<_>>().join(", ");
+    let models = (1..=blocks.len()).map(|i| format!("m{i}")).collect::<Vec<_>>().join(", ");
+    let anova_args = (2..=blocks.len()).map(|i| format!("anova(m{}, m{i})", i - 1)).collect::<Vec<_>>().join("\n");
     let mut r_code = format!(
-        "df_cc <- na.omit(data[, c(\"{y_col}\", {})])\n{}\nanova({anova_args})",
+        "df_cc <- na.omit(data[, c(\"{y_col}\", {})])\n{}\nlapply(list({models}), summary)\n{anova_args}",
         all_x.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "),
         r_models.join("\n")
     );
+    // anova(m1, m2, m3) would test every step against the last model's MSE; compare step by step.
     if robust_se {
         r_code.push_str(&format!("\nlmtest::coeftest(m{}, vcov = sandwich::vcovHC(m{}, type = \"HC3\"))", blocks.len(), blocks.len()));
     }
@@ -1626,7 +1662,7 @@ pub fn chi_square_crosstab(
         decision_tone: None,
         tables,
         charts: vec![],
-        r_code: format!("chisq.test(table(data[[\"{row_col}\"]], data[[\"{col_col}\"]]))"),
+        r_code: format!("chisq.test(table(data[[\"{row_col}\"]], data[[\"{col_col}\"]]), correct = FALSE)"),
         spss_syntax: format!("CROSSTABS /TABLES={row_col} BY {col_col} /STATISTICS=CHISQ PHI /CELLS=COUNT EXPECTED."),
         save_columns: None,
         guards: crate::stats::guards::check_chi_square(&exp_flat, r_list.len(), c_list.len(), row_col, col_col, alpha),
@@ -1738,7 +1774,7 @@ pub fn fisher_exact_2x2(
     } else {
         "—".into()
     };
-    let pct = ((1.0 - alpha) * 100.0).round() as i32;
+    let pct = crate::stats::ci_level(alpha);
 
     let obs_headers = vec![row_col.to_string(), c_list[0].clone(), c_list[1].clone(), "Total".into()];
     let obs_rows = vec![
@@ -1787,12 +1823,35 @@ pub fn fisher_exact_2x2(
             },
         ],
         charts: vec![],
-        r_code: format!("fisher.test(table(data[[\"{row_col}\"]], data[[\"{col_col}\"]]))"),
+        r_code: format!("t <- table(data[[\"{row_col}\"]], data[[\"{col_col}\"]])\nfisher.test(t)  # R prints the conditional MLE odds ratio\nor <- t[1, 1] * t[2, 2] / (t[1, 2] * t[2, 1])  # sample OR and Woolf CI, as shown by the app\nc(OR = or, or * exp(c(-1, 1) * qnorm({}) * sqrt(sum(1 / t))))", round4(1.0 - alpha / 2.0)),
         spss_syntax: format!("CROSSTABS /TABLES={row_col} BY {col_col}\n  /STATISTICS=CHISQ\n  /METHOD=EXACT."),
         save_columns: None,
         guards: vec![],
         sample_note: None,
     })
+}
+
+fn code_value(s: &str) -> Option<f64> {
+    s.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Accepts `0.2, 0.3, 0.5`, `0,2; 0,3; 0,5` (decimal comma) and whitespace-separated weights.
+fn parse_expected_weights(s: &str) -> Result<Vec<f64>, String> {
+    let tokens: Vec<&str> = if s.contains(';') {
+        s.split(';').map(str::trim).filter(|t| !t.is_empty()).collect()
+    } else if s.contains('.') || s.contains(", ") || !s.trim().contains(char::is_whitespace) {
+        s.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).collect()
+    } else {
+        s.split_whitespace().collect()
+    };
+    tokens
+        .into_iter()
+        .map(|t| {
+            code_value(t)
+                .filter(|v| *v > 0.0)
+                .ok_or_else(|| format!("'{t}' is not a positive number; enter proportions such as 0.2, 0.3, 0.5 (or 0,2; 0,3; 0,5)."))
+        })
+        .collect()
 }
 
 pub fn gof_chisquare(
@@ -1801,24 +1860,42 @@ pub fn gof_chisquare(
     expected_probs: Option<&str>,
     alpha: f64,
 ) -> Result<AnalysisResult, String> {
-    let vals = ds.labeled_values(col)?;
+    let ci = ds.col_index(col).ok_or_else(|| format!("Column not found: {col}"))?;
+    let meta = &ds.variables[ci];
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for v in vals.into_iter().flatten() {
-        *counts.entry(v).or_insert(0) += 1;
+    for r in 0..ds.n_rows {
+        let raw = ds.columns[ci].raw_string(r);
+        if !raw.is_empty() && !meta.is_missing_code(&raw) {
+            *counts.entry(raw).or_insert(0) += 1;
+        }
     }
+    // Expected proportions are typed in category order: ascending codes, or alphabetical for text.
     let mut entries: Vec<(String, usize)> = counts.into_iter().collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    if entries.iter().all(|(c, _)| code_value(c).is_some()) {
+        entries.sort_by(|a, b| {
+            code_value(&a.0).unwrap_or(0.0).total_cmp(&code_value(&b.0).unwrap_or(0.0))
+        });
+    }
+    let order = entries.iter().map(|(c, _)| meta.format_label(c).unwrap_or(c)).collect::<Vec<_>>().join(", ");
     let k = entries.len();
     if k < 2 {
         return Err("Goodness-of-Fit test requires at least 2 categories.".into());
     }
     let n: f64 = entries.iter().map(|(_, c)| *c as f64).sum();
 
+    let mut custom: Option<String> = None;
+    let mut spss_weights: Option<String> = None;
     let probs: Vec<f64> = if let Some(s) = expected_probs.map(|x| x.trim()).filter(|x| !x.is_empty()) {
-        let parsed: Vec<f64> = s.split(',').filter_map(|p| p.trim().replace(',', ".").parse::<f64>().ok()).collect();
+        let parsed = parse_expected_weights(s)?;
         if parsed.len() != k {
-            return Err(format!("Provide exactly {k} comma-separated probabilities/weights."));
+            return Err(format!(
+                "Provide exactly {k} expected proportions, in this category order: {order} (got {}).",
+                parsed.len()
+            ));
         }
+        let joined: Vec<String> = parsed.iter().map(|w| w.to_string()).collect();
+        custom = Some(joined.join(", "));
+        spss_weights = Some(joined.join(" "));
         let sum: f64 = parsed.iter().sum();
         parsed.into_iter().map(|p| p / sum).collect()
     } else {
@@ -1830,7 +1907,8 @@ pub fn gof_chisquare(
     let mut cats = Vec::new();
     let mut obs_v = Vec::new();
     let mut exp_v = Vec::new();
-    for ((cat, cnt), pr) in entries.iter().zip(probs.iter()) {
+    for ((code, cnt), pr) in entries.iter().zip(probs.iter()) {
+        let cat = meta.format_label(code).unwrap_or(code).to_string();
         let o = *cnt as f64;
         let e = n * pr;
         let contrib = if e > 0.0 { (o - e).powi(2) / e } else { 0.0 };
@@ -1858,8 +1936,14 @@ pub fn gof_chisquare(
             chart_type: "grouped_bar".into(),
             payload: serde_json::json!({ "labels": cats, "series": [{ "name": "Observed", "data": obs_v }, { "name": "Expected", "data": exp_v }] }),
         }],
-        r_code: format!("chisq.test(table(data[[\"{col}\"]]))"),
-        spss_syntax: format!("NPAR TESTS /CHISQUARE={col}."),
+        r_code: match custom {
+            Some(w) => format!("# Expected proportions in category order: {order}\nchisq.test(table(data[[\"{col}\"]]), p = c({w}), rescale.p = TRUE)"),
+            None => format!("chisq.test(table(data[[\"{col}\"]]))"),
+        },
+        spss_syntax: match spss_weights {
+            Some(w) => format!("NPAR TESTS /CHISQUARE={col} /EXPECTED={w}."),
+            None => format!("NPAR TESTS /CHISQUARE={col}."),
+        },
         save_columns: None,
         guards: Vec::new(), sample_note: None })
 }

@@ -1,8 +1,8 @@
 use crate::dataset::Dataset;
 use crate::stats::{
     ancova_one_way, chi_square_crosstab, correlation_matrix_with_opts, cox_proportional_hazards,
-    descriptives_custom, doe_factorial, factor_pca, fisher_exact_2x2, frequencies_custom,
-    friedman_test,
+    descriptives_custom, doe_factorial, factor_pca, finalize_p_display, fisher_exact_2x2,
+    frequencies_custom, friedman_test,
     gage_rr_crossed, gof_chisquare, graphical_summary, hierarchical_regression,
     imr_control_chart, kaplan_meier_survival, kmeans_clustering, kruskal_wallis_with_opts,
     linear_regression_full, logistic_regression_with_opts, mann_whitney_test, manova_one_way,
@@ -1099,7 +1099,8 @@ pub fn execute_analysis_with_views(
             | AnalysisRequest::PowerAnalysis { .. }
     );
     if is_calculator {
-        let res = execute_analysis_request(&Dataset::new_blank(1, 1), request)?;
+        let mut res = execute_analysis_request(&Dataset::new_blank(1, 1), request)?;
+        finalize_p_display(&mut res);
         return Ok((res, None));
     }
 
@@ -1201,6 +1202,14 @@ pub fn execute_analysis_with_views(
 
     if let Some(fl) = filt_lbl {
         result.title = format!("{} [Filter: {}]", result.title, fl);
+    }
+    finalize_p_display(&mut result);
+    if !result.r_code.is_empty() {
+        // Without na.strings, R would count blank text cells as an extra "" category.
+        result.r_code = format!(
+            "# data <- read.csv(\"file.csv\", check.names = FALSE, na.strings = c(\"\", \"NA\"))\n{}",
+            result.r_code
+        );
     }
 
     Ok((result, filter_idxs))
