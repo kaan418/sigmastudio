@@ -366,9 +366,9 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
 
       {dialog === "gof_chisquare" && (
         <>
-          <div className="modal-hint">Tests whether observed category frequencies match equal or custom expected proportions.</div>
+          <div className="modal-hint">Tests whether observed category frequencies match equal or custom expected proportions. Enter proportions in category order: numeric codes ascending (1, 2, 3…), text labels A–Z.</div>
           <div className="field"><label>Categorical Variable</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-          <div className="field"><label>Expected Proportions (Optional, e.g. 0.25, 0.25, 0.25, 0.25)</label><input value={expectedStr} onChange={(e) => setExpectedStr(e.target.value)} placeholder="Leave blank for equal proportions" /></div>
+          <div className="field"><label>Expected Proportions (Optional, e.g. 0.2, 0.3, 0.5 or 0,2; 0,3; 0,5)</label><input value={expectedStr} onChange={(e) => setExpectedStr(e.target.value)} placeholder="Leave blank for equal proportions" /></div>
         </>
       )}
 

@@ -1,12 +1,12 @@
 # Mathematical Validation Report
 
-SigmaStudio's statistical core (`sigma-core`) is verified continuously by **124 automated Rust integration tests** (plus **6 WASM host integration tests** in `sigma-wasm` = **130 workspace tests**) spanning five independent verification pillars:
+SigmaStudio's statistical core (`sigma-core`) is verified continuously by **148 automated Rust integration tests** (plus **6 WASM host integration tests** in `sigma-wasm` = **154 workspace tests**) spanning five independent verification pillars:
 
 1. **NIST StRD (15-Digit Certified Reference Benchmarks)** — `crates/sigma-core/tests/nist.rs`
 2. **SciPy & Statsmodels Cross-Validation (36 Frozen Fixtures)** — `crates/sigma-core/tests/golden.rs`
 3. **Edge-Case, Zero-Panic & ReadStat (`.sav`) Interoperability Suite** — `crates/sigma-core/tests/edge_cases.rs` & `tests/golden.rs`
 4. **v0.2.0 Quality, ANCOVA, Repeated-Measures, Survival, Merge/Join, Rich Report & Exact Permutation Suite** — `crates/sigma-core/tests/v02_features.rs` (18 tests covering AIAG Process Capability, ASTM E2587 Xbar-R, p-Chart & u-Chart, AIAG Crossed Gage R&R ANOVA, One-Way ANCOVA Type III + EMM, SciPy Repeated Measures ANOVA + Greenhouse-Geisser $\varepsilon$, exact Mantel-Cox Kaplan-Meier Log-Rank, Likert Reverse Coding, Merge/Join + Append, DOCX/HTML embedded PNG charts, small-sample exact permutation $p$-values, and independent audit regressions)
-5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth** — `crates/sigma-core/tests/v03_*.rs` (40 tests) + `crates/sigma-core/tests/v031_polish.rs` (3 tests) + `crates/sigma-core/tests/v033_stats.rs` (5 tests) + `crates/sigma-core/tests/v034_stats.rs` (11 tests) + `crates/sigma-core/tests/v035_stats.rs` (6 tests) + `crates/sigma-wasm` (6 tests)
+5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth** — `crates/sigma-core/tests/v03_*.rs` (40 tests) + `crates/sigma-core/tests/v031_polish.rs` (3 tests) + `crates/sigma-core/tests/v033_stats.rs` (5 tests) + `crates/sigma-core/tests/v034_stats.rs` (11 tests) + `crates/sigma-core/tests/v035_stats.rs` (6 tests) + `crates/sigma-core/tests/v036_accuracy.rs` (11 tests, R 4.6.1 references) + `crates/sigma-core/tests/v036_import.rs` (13 tests) + `crates/sigma-wasm` (6 tests)
 
 All tests execute locally in **< 0.15 seconds** via `cargo test -p sigma-core` with zero network access and zero external runtimes.
 
@@ -49,7 +49,7 @@ Verbatim public-domain `.dat` files from the **NIST/ITL Statistical Reference Da
 Every statistical procedure in SigmaStudio is cross-checked against frozen reference outputs generated with **Python `scipy.stats` and `statsmodels`**:
 
 - **Descriptive & Exploration:** Descriptives (including custom metric selection & grouped output), Frequencies (counts, valid %, cumulative %, optional stats), Normality (Shapiro–Wilk, Anderson–Darling, K–S), Minitab Graphical Summary, Ratio Statistics (PRD/COD), Means & Eta ($\eta^2$).
-- **Parametric Hypothesis Tests:** One-Sample $t$, Independent Samples $t$ (SPSS Based-on-Mean Levene + Student + Welch), Paired-Samples $t$, One-Way ANOVA (Levene + Welch + Brown–Forsythe $F^*$ + 10 Post-Hoc tests), Two-Way ANOVA (Type II SS), 1/2-Proportions, 1/2-Variances, and 6 Minitab Summarized Hypothesis Tests.
+- **Parametric Hypothesis Tests:** One-Sample $t$, Independent Samples $t$ (SPSS Based-on-Mean Levene + Student + Welch), Paired-Samples $t$, One-Way ANOVA (Levene + Welch + Brown–Forsythe $F^*$ + 10 Post-Hoc tests), Two-Way ANOVA (Type III SS), 1/2-Proportions, 1/2-Variances, and 6 Minitab Summarized Hypothesis Tests.
 - **Relationships & Multivariate:** Pearson / Spearman / Kendall Correlation Matrix, Partial Correlation, Multiple Linear Regression (OLS + VIF + Durbin–Watson + `PRE_`/`RES_`), Binary Logistic Regression (IRLS + Odds Ratios), Crosstabs Chi-Square & Cramér's $V$, Goodness-of-Fit, Cronbach's $\alpha$, Factor Analysis / PCA (KMO, Bartlett, Varimax), K-Means + Silhouette.
 - **Nonparametric, Quality & Time Series:** Mann–Whitney $U$, Wilcoxon Signed-Rank, Kruskal–Wallis $H$ (+ Dunn), Friedman (+ Kendall's $W$), McNemar, Probability Calculator (6 distributions), Power & Sample Size, I-MR Control Chart ($d_2=1.128, D_4=3.267$), Time Series Trend/MA/ACF/Forecast.
 

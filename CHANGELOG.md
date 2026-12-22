@@ -3,6 +3,25 @@
 All notable changes to **SigmaStudio** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.6] - Unreleased
+
+Accuracy release. Every item below was checked against R 4.6.1 and has a regression test.
+
+### Fixed
+- **Goodness-of-Fit:** Expected proportions are matched to categories in ascending / A–Z order instead of order of appearance; decimal commas (`0,2; 0,3; 0,5`) are accepted.
+- **Kendall's τ-b:** *p*-value uses the tie-corrected variance.
+- **Kolmogorov–Smirnov:** *p*-value uses the Lilliefors correction for estimated mean and SD.
+- **Two-Way ANOVA:** Type III sums of squares (was Type II); empty factor combinations return a clear error.
+- **Wilcoxon Signed-Rank:** Equal differences in decimal data are ranked as ties.
+- **Varimax:** Kaiser normalization. **K-Means:** multiple reproducible starts, best solution kept.
+- **Median CI (Graphical Summary):** exact order-statistic interval with at least the stated coverage.
+- **Dunnett:** finer numerical integration (4-decimal agreement with exact values).
+- **Confidence levels:** labels show the exact level (97.5%), and logistic-regression odds-ratio and summarized *z*-test intervals follow the chosen α and direction.
+- **Factorial DoE:** adjusted R² is no longer reported as 1 for saturated designs. **Cox:** clear message for text covariates.
+- **Display:** *p* below .001 reads `< .001`, small coefficients keep 4 significant digits, unavailable values are blank instead of 0, one-tailed tests are reported as such.
+- **R code:** generated scripts now reproduce the displayed numbers (direction, confidence level, group order, post-hoc choice, missing values).
+- **Import:** Windows-1254 and UTF-16 text files, tab-separated files (`.tsv`, `.tab`, `.txt`), quoted delimiters, and `1.234.567` / `1.250` thousands grouping in decimal-comma columns.
+
 ## [0.3.5] - 2026-12-14
 
 SPSS Data/Variable View parity (active/passive 40-block buffer + right-click context menus), SPSS-standard `Based on Mean` Levene default, `One-Way ANOVA: Options` (including Brown–Forsythe $F^*$ & Means Plot), 5 new One-Way ANOVA Post-Hoc tests (LSD, Scheffé, Tamhane's T2, Dunnett, Duncan), 2×2 Fisher's Exact Test with Assumption Guard fallback, and Filter/Split modal clear UX.

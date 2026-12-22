@@ -288,6 +288,15 @@ interface BadgeSpec {
   actionKind?: Exclude<DialogKind, null | "value_labels">;
 }
 
+/** p cell or text ("0.0461", "< .001") → number for comparison + label for display. */
+function readP(raw: unknown): { value: number; label: string } | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const s = String(raw).trim();
+  if (s.startsWith("<")) return { value: 0, label: "p < .001" };
+  const value = Number(s);
+  return Number.isNaN(value) ? null : { value, label: `p = ${value.toFixed(4)}` };
+}
+
 export function AssumptionBadges({
   res,
   alpha = 0.05,
@@ -308,13 +317,13 @@ export function AssumptionBadges({
   if (tLower.includes("independent samples t-test")) {
     for (const tbl of res.tables) {
       if (tbl.caption.includes("Independent Samples Test") && tbl.rows[0]) {
-        const levP = Number(tbl.rows[0][2]);
-        if (!Number.isNaN(levP)) {
+        const levP = readP(tbl.rows[0][2]);
+        if (levP) {
           const pfx = splitPrefix(tbl.caption);
-          if (levP >= alpha) {
-            badges.push({ ok: true, text: `${pfx}Equal variances plausible (Levene p = ${levP.toFixed(4)} ≥ α=${alpha})` });
+          if (levP.value >= alpha) {
+            badges.push({ ok: true, text: `${pfx}Equal variances plausible (Levene ${levP.label} ≥ α=${alpha})` });
           } else {
-            badges.push({ ok: false, text: `${pfx}Unequal variances (Levene p = ${levP.toFixed(4)} < α=${alpha}) — read Welch row` });
+            badges.push({ ok: false, text: `${pfx}Unequal variances (Levene ${levP.label} < α=${alpha}) — read Welch row` });
           }
         }
       }
@@ -325,14 +334,14 @@ export function AssumptionBadges({
   // One-Way ANOVA Levene check (supports Split File multiple tables)
   if (tLower.includes("one-way anova")) {
     for (const tbl of res.tables) {
-      const m = tbl.caption.match(/Levene p = ([0-9.]+)/);
-      if (m) {
-        const lp = parseFloat(m[1]);
+      const m = tbl.caption.match(/Levene p (?:= )?(< \.001|[0-9.]+)/);
+      const lp = m ? readP(m[1]) : null;
+      if (lp) {
         const pfx = splitPrefix(tbl.caption);
         badges.push(
-          lp >= alpha
-            ? { ok: true, text: `${pfx}Homogeneity of variances met (Levene p = ${lp.toFixed(4)} ≥ α=${alpha})` }
-            : { ok: false, text: `${pfx}Unequal variances (Levene p = ${lp.toFixed(4)} < α=${alpha}) — use Welch & Games-Howell` }
+          lp.value >= alpha
+            ? { ok: true, text: `${pfx}Homogeneity of variances met (Levene ${lp.label} ≥ α=${alpha})` }
+            : { ok: false, text: `${pfx}Unequal variances (Levene ${lp.label} < α=${alpha}) — use Welch & Games-Howell` }
         );
       }
     }

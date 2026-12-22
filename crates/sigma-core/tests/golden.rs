@@ -485,12 +485,11 @@ fn golden_phase3_advanced_stats_match_scipy() {
     let ds = load_sample();
 
     // Two-Way ANOVA
-    let exp_2w = load_expected("two_way_anova");
     let res_2w = two_way_anova(&ds, "Hasar_Tutari", "Cinsiyet", "Police_Turu", 0.05).expect("2w anova ok");
-    let e_a = &exp_2w["result"]["anova_table"];
-    assert_close(res_2w.tables[0].rows[0][4].as_f64().unwrap(), e_a[0]["F"].as_f64().unwrap(), 1e-2, "2w_f_a");
-    assert_close(res_2w.tables[0].rows[1][4].as_f64().unwrap(), e_a[1]["F"].as_f64().unwrap(), 1e-2, "2w_f_b");
-    assert_close(res_2w.tables[0].rows[2][4].as_f64().unwrap(), e_a[2]["F"].as_f64().unwrap(), 1e-2, "2w_f_ab");
+    // Type III, R 4.6.1: drop1(aov(y ~ A * B, contrasts = list(A = contr.sum, B = contr.sum)), ~ ., test = "F")
+    assert_close(res_2w.tables[0].rows[0][4].as_f64().unwrap(), 3.90460, 1e-4, "2w_f_a");
+    assert_close(res_2w.tables[0].rows[1][4].as_f64().unwrap(), 31.15062, 1e-4, "2w_f_b");
+    assert_close(res_2w.tables[0].rows[2][4].as_f64().unwrap(), 0.34212, 1e-4, "2w_f_ab");
 
     // Two Variances
     let exp_2v = load_expected("two_variances");

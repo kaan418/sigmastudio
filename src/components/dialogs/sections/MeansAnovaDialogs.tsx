@@ -263,7 +263,7 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
 
       {dialog === "two_way_anova" && (
         <>
-          <div className="modal-hint">Evaluates two categorical factors and their interaction (Factor A × Factor B) with Type II SS and an Interaction Plot.</div>
+          <div className="modal-hint">Evaluates two categorical factors and their interaction (Factor A × Factor B) with Type III SS and an Interaction Plot.</div>
           <div className="field"><label>Dependent (Numeric) Variable</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
           <div className="field-row">
             <div className="field"><label>Factor A (X-Axis)</label><select value={colB} onChange={(e) => setColB(e.target.value)}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>

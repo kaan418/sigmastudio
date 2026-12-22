@@ -25,7 +25,7 @@ SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust
 | **Excess Kurtosis ($G_2$)** | Unbiased Fisher excess: $\frac{n-1}{(n-2)(n-3)}\left[(n+1)\left(\frac{m_4}{m_2^2}-3\right)+6\right]$ ($n \ge 4$) | SPSS, Minitab, SciPy (`bias=False`) |
 | **Shapiro–Wilk ($W$)** | Royston's Algorithm **AS R94** ($3 \le n \le 5000$) | R (`shapiro.test`), SciPy (`shapiro`) |
 | **Anderson–Darling ($A^2$)** | Step-function $A^2$ with Stephens finite-sample adjustment $A^{*2} = A^2(1 + \frac{0.75}{n} + \frac{2.25}{n^2})$ | Minitab Graphical Summary, `nortest::ad.test` |
-| **Kolmogorov–Smirnov** | Two-sided K–S distance $D$ against fitted $\mathcal{N}(\bar{x}, s)$ | Standard empirical CDF comparison |
+| **Kolmogorov–Smirnov** | Two-sided K–S distance $D$ against fitted $\mathcal{N}(\bar{x}, s)$ with the **Lilliefors** correction (Dallal–Wilkinson / Stephens $p$) | `nortest::lillie.test` |
 | **Ratio Statistics** | Median ratio, Price-Related Differential ($\text{PRD} = \bar{r} / (\sum y / \sum x)$), Coefficient of Dispersion ($\text{COD}$) | SPSS `RATIO STATISTICS` |
 
 ---
@@ -39,20 +39,20 @@ SigmaStudio's statistical engine (`sigma-core`) is implemented in 100% pure Rust
   - **Tukey HSD:** Studentized range survival function $P(Q_{k,\nu} > q)$ via numerical quadrature.
   - **Bonferroni:** Pairwise pooled-$t$ $p$-values multiplied by $\binom{k}{2}$, capped at $1.0$.
   - **Games–Howell:** Unequal-variance Welch $df_{ij}$ evaluated against the Studentized range distribution.
-- **Two-Way ANOVA:** **Type II Sums of Squares** using treatment-coded design matrices, matching `statsmodels` `anova_lm(typ=2)` and R's `car::Anova(..., type="II")`.
+- **Two-Way ANOVA:** **Type III Sums of Squares** using sum-to-zero (effect) coding, matching R's `drop1(aov(..., contrasts = contr.sum), ~ ., test = "F")`. Designs with an empty factor combination return an explicit error.
 - **1-Proportion / 2-Proportions:** Exact two-sided Binomial test for 1-Proportion; pooled $z$-test for 2-Proportions; $\chi^2$ variance test for 1-Variance; $F$-test + Brown–Forsythe Levene for 2-Variances.
 
 ---
 
 ## 4. Correlation, Regression & Multivariate Methods
 
-- **Correlations:** Pairwise-complete observations honoring user-defined `missing_codes`. Pearson $r$ (exact $t$-distribution $p$-value), Spearman $\rho$ (Pearson on average-tied ranks matching `scipy.stats.rankdata(method='average')`), and Kendall's $\tau_b$ (tie-adjusted).
+- **Correlations:** Pairwise-complete observations honoring user-defined `missing_codes`. Pearson $r$ (exact $t$-distribution $p$-value), Spearman $\rho$ (Pearson on average-tied ranks matching `scipy.stats.rankdata(method='average')`), and Kendall's $\tau_b$ (tie-adjusted, $p$ from the tie-corrected normal approximation as in R's `cor.test(..., exact = FALSE)`).
 - **Partial Correlation:** OLS residualization of $X$ and $Y$ on control variables $Z_1, \dots, Z_m$ with $df = n - 2 - m$.
 - **Linear Regression (OLS):** Centered/scaled SVD solver; reports $R, R^2$, Adjusted $R^2$, Residual SE, Durbin–Watson $d$, ANOVA $F$-test, standardized $\beta$, VIF ($1/(1 - R_j^2)$ for $k \ge 2$), and optional `PRE_` / `RES_` column saving.
-- **Binary Logistic Regression:** Iteratively Reweighted Least Squares (**IRLS** / Newton–Raphson) with Wald $\chi^2$ tests, Likelihood Ratio $\chi^2$, McFadden pseudo-$R^2$, and $95\%$ CI Odds Ratios $\exp(B)$.
+- **Binary Logistic Regression:** Iteratively Reweighted Least Squares (**IRLS** / Newton–Raphson) with Wald $\chi^2$ tests, Likelihood Ratio $\chi^2$, McFadden pseudo-$R^2$, and $100(1-\alpha)\%$ Wald CI Odds Ratios $\exp(B)$.
 - **Reliability Analysis:** Standardized and unstandardized **Cronbach's $\alpha$**, item-total correlations, and $\alpha$-if-item-deleted.
-- **Factor Analysis / PCA:** Correlation matrix eigendecomposition, Kaiser–Meyer–Olkin (**KMO**) sampling adequacy, Bartlett's test of sphericity, Kaiser criterion ($\lambda > 1$), and optional orthogonal **Varimax** rotation.
-- **K-Means Clustering:** Deterministic `k-means++` initialization on standardized features with mean Silhouette score.
+- **Factor Analysis / PCA:** Correlation matrix eigendecomposition, Kaiser–Meyer–Olkin (**KMO**) sampling adequacy, Bartlett's test of sphericity, Kaiser criterion ($\lambda > 1$), and optional orthogonal **Varimax** rotation with Kaiser normalization.
+- **K-Means Clustering:** Lloyd's algorithm on standardized features from a farthest-first start plus up to 99 fixed-seed random starts; the solution with the smallest within-cluster sum of squares is kept (reproducible), with mean Silhouette score.
 
 ---
 
