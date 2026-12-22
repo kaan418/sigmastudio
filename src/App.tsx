@@ -105,6 +105,8 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const isDirtyRef = useRef(false);
   const hasOutputsRef = useRef(false);
+  const openingRef = useRef(false);
+  const sizeRef = useRef({ r: 0, c: 0 });
   const allowCloseRef = useRef(false);
   const loadGenRef = useRef(0);
   const dragModeRef = useRef<null | "cell" | "row" | "col">(null);
@@ -198,6 +200,8 @@ export default function App() {
         const m = await api.getDatasetMeta();
         if (myGen !== loadGenRef.current) return;
         setMeta(m);
+        const sameSize = sizeRef.current.r === m.total_rows && sizeRef.current.c === m.total_cols;
+        sizeRef.current = { r: m.total_rows, c: m.total_cols };
         if (!keepWindow) {
           setRowBlockFloor(PASSIVE_BLOCK);
           setColBlockFloor(PASSIVE_BLOCK);
@@ -210,7 +214,8 @@ export default function App() {
           return {
             anchor: { r: Math.min(prev.anchor.r, maxR), c: Math.min(prev.anchor.c, maxC) },
             focus: { r: Math.min(prev.focus.r, maxR), c: Math.min(prev.focus.c, maxC) },
-            kind: prev.kind,
+            // The marked range no longer spans whole rows/columns once the sheet changed size.
+            kind: sameSize ? prev.kind : undefined,
           };
         });
         const maxStart = Math.max(0, m.total_rows - GRID_WINDOW_SIZE);
@@ -262,17 +267,22 @@ export default function App() {
       }
       const isProject = lower.endsWith(".sigma") || lower.endsWith(".sigmastudio");
       const cur = await api.getDatasetMeta();
-      if (cur.total_rows > 0 || cur.total_cols > 0 || (isProject && hasOutputsRef.current)) {
+      if (openingRef.current || cur.total_rows > 0 || cur.total_cols > 0 || (isProject && hasOutputsRef.current)) {
         await api.openInNewWindow(path);
         notify(`Opening ${name} in a new window`);
         return;
       }
-      if (isProject) {
-        const proj = await api.openSigmaProjectPath(path);
-        await showOpened(name, proj.outputs ?? []);
-      } else {
-        await api.openDataFilePath(path);
-        await showOpened(name, null);
+      openingRef.current = true;
+      try {
+        if (isProject) {
+          const proj = await api.openSigmaProjectPath(path);
+          await showOpened(name, proj.outputs ?? []);
+        } else {
+          await api.openDataFilePath(path);
+          await showOpened(name, null);
+        }
+      } finally {
+        openingRef.current = false;
       }
     },
     [showOpened, notify]
@@ -438,13 +448,18 @@ export default function App() {
   /** Clear by what is selected: whole rows/columns are removed, loose cells are emptied. */
   const clearSelected = useCallback(
     async (r1: number, c1: number, r2: number, c2: number) => {
+      // Whole columns can be cleared even while the sheet has no rows yet, and the reverse.
+      const kind = selection.kind ?? "cells";
+      const rowsHit = r1 < activeRows || kind === "cols" || kind === "all";
+      const colsHit = c1 < activeCols || kind === "rows";
+      if (!rowsHit || !colsHit) return;
       const before = await api.getDatasetMeta();
-      const after = await api.clearSelection(r1, c1, r2, c2, selection.kind ?? "cells");
+      const after = await api.clearSelection(r1, c1, r2, c2, kind);
       await refreshData();
       setIsDirty(true);
       const rows = before.total_rows - after.total_rows;
       const cols = before.total_cols - after.total_cols;
-      if (selection.kind === "all") {
+      if (kind === "all") {
         notify("Cleared the whole sheet · Ctrl+Z to undo");
       } else if (cols > 0) {
         notify(`Cleared ${cols} variable${cols === 1 ? "" : "s"} · Ctrl+Z to undo`);
@@ -452,10 +467,10 @@ export default function App() {
         notify(`Cleared ${rows} row${rows === 1 ? "" : "s"} · Ctrl+Z to undo`);
       }
     },
-    [selection.kind, refreshData, notify]
+    [selection.kind, activeRows, activeCols, refreshData, notify]
   );
 
-  // Global keyboard shortcuts: Ctrl+K, Ctrl+H, Ctrl+Z/Y, and Excel/SPSS Data View navigation
+  // Global keyboard shortcuts: Ctrl+K, Ctrl+H, Ctrl+Z/Y, and spreadsheet navigation in Data View
   useEffect(() => {
     const onKeyDown = async (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -569,7 +584,9 @@ export default function App() {
           const tsv = await api.copyRangeTsv(b.r1, b.c1, b.r2, b.c2, showLabels);
           await navigator.clipboard.writeText(tsv);
           if (b.r1 < activeRows && b.c1 < activeCols) {
-            await clearSelected(b.r1, b.c1, b.r2, b.c2);
+            await api.clearRange(b.r1, b.c1, b.r2, b.c2);
+            await refreshData();
+            setIsDirty(true);
           }
           notify(b.isSingle ? `Cut R${b.r1 + 1}C${b.c1 + 1}` : `Cut ${b.rows}×${b.cols} cells`);
         });
@@ -620,7 +637,6 @@ export default function App() {
         // Holding the key down must not keep removing the rows that move up.
         if (e.repeat) return;
         const b = selectionBounds(selection);
-        if (b.r1 >= activeRows || b.c1 >= activeCols) return;
         await safeRun(() => clearSelected(b.r1, b.c1, b.r2, b.c2));
         return;
       }
@@ -848,7 +864,9 @@ export default function App() {
       const tsv = await api.copyRangeTsv(r1, c1, r2, c2, showLabels);
       await navigator.clipboard.writeText(tsv);
       if (r1 < activeRows && c1 < activeCols) {
-        await clearSelected(r1, c1, r2, c2);
+        await api.clearRange(r1, c1, r2, c2);
+        await refreshData();
+        setIsDirty(true);
       }
       notify("Cut selection to clipboard");
     });
@@ -875,7 +893,6 @@ export default function App() {
     });
 
   const handleClearRange = (r1: number, c1: number, r2: number, c2: number) => {
-    if (r1 >= activeRows || c1 >= activeCols) return;
     return safeRun(() => clearSelected(r1, c1, r2, c2));
   };
 

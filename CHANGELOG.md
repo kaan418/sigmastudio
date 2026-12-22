@@ -5,7 +5,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.3.6] - Unreleased
 
-Accuracy release. Every item below was checked against R 4.6.1 and has a regression test.
+Accuracy and everyday-use release. Statistical corrections were checked against R 4.6.1 and have regression tests.
+
+### Added
+- **Several windows:** Open and drag & drop start a new window when data is already loaded, so nothing is overwritten; *File → New Window* opens an empty one. Each window has its own data, undo history and outputs, and shows its file name in the title bar. In the browser demo, Open asks before replacing unsaved data.
+- **Copy & paste everywhere:** `Ctrl+C` / `Ctrl+V` act on the whole value of a double-clicked cell and of Variable View fields; click a row number in Variable View to copy a variable's properties.
+- **Measurement-level warning** when the dependent variable of a mean- or rank-based test is set to Nominal.
+- **Output Tree** can be hidden, and result tables scroll inside their card in narrow windows.
+
+### Changed
+- **Clear:** whole rows and variables (selected by their number or name) are removed and their slots become unused again; clearing cells only empties them. Unused rows and variables left at the end by a stray value are released too.
+- **Category order:** groups, tables and Split File follow the Turkish alphabet (İzmir before Muğla), and numeric codes their value (2 before 10).
+- **One-tailed wording:** proportion, variance and summarized tests state the tested direction in the decision and APA text.
+- **Assumption badges:** the generic "Non-normal data?" and "Skewed groups?" suggestions are gone; the warning appears only when a check fails.
+- **Linear Mixed Model:** AIC/BIC use, and are labelled with, the estimation method in use (REML or ML).
+- Third-party product names were removed from the app and documentation; `.sav` files are supported as before.
 
 ### Fixed
 - **Goodness-of-Fit:** Expected proportions are matched to categories in ascending / A–Z order instead of order of appearance; decimal commas (`0,2; 0,3; 0,5`) are accepted.

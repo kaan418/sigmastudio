@@ -99,7 +99,7 @@ SigmaStudio is validated automatically on every build against five independent b
 2. **36 Frozen SciPy & Statsmodels Reference Fixtures** (`crates/sigma-core/tests/golden.rs`).
 3. **12 Edge-Case, Zero-Panic & ReadStat `.sav` Interop Tests** (`crates/sigma-core/tests/edge_cases.rs`), with **0 `.unwrap()`** and **0 `.expect()`** in production Rust code.
 4. **v0.2.0 Quality, Repeated-Measures, Survival & Likert Verification Suite** (`crates/sigma-core/tests/v02_features.rs` — 18 tests) cross-checked against SciPy, AIAG, ASTM E2587, and exact Mantel–Cox reference values.
-5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth** (`crates/sigma-core/tests/v03_*.rs` — 40 tests, `v031_polish.rs` — 3 tests, `v033_stats.rs` — 5 tests, `v034_stats.rs` — 11 tests, `v035_stats.rs` — 6 tests, `v036_accuracy.rs` — 14 tests, `v036_import.rs` — 13 tests, plus `crates/sigma-wasm` — 6 host tests = **157/157** workspace tests) cross-checked against R (`pwr`, `sandwich::vcovHC(type="HC3")`, `psych::omega`, `p.adjust`, `fisher.test`), Statsmodels, and SciPy.
+5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth** (`crates/sigma-core/tests/v03_*.rs` — 40 tests, `v031_polish.rs` — 3 tests, `v033_stats.rs` — 5 tests, `v034_stats.rs` — 11 tests, `v035_stats.rs` — 6 tests, `v036_accuracy.rs` — 14 tests, `v036_import.rs` — 13 tests, `v036_interface.rs` — 7 tests, plus `crates/sigma-wasm` — 6 host tests and `src-tauri` — 1 test = **165/165** workspace tests) cross-checked against R (`pwr`, `sandwich::vcovHC(type="HC3")`, `psych::omega`, `p.adjust`, `fisher.test`), Statsmodels, and SciPy.
 
 ---
 
@@ -124,7 +124,7 @@ SigmaStudio is an independent open-source project without a paid code-signing ce
 
 ### Commands
 ```bash
-# 1. Run all workspace Rust tests (157/157: NIST StRD, SciPy/R Golden, v0.2/v0.3 & WASM bindings)
+# 1. Run all workspace Rust tests (165/165: NIST StRD, SciPy/R Golden, v0.2/v0.3 & WASM bindings)
 cargo test --workspace --locked
 
 # 2. Install frontend dependencies and start desktop dev mode
@@ -174,6 +174,7 @@ npm run build:web
   - Accuracy release: Type III two-way ANOVA, tie-corrected Kendall $p$, Lilliefors-corrected K–S, Kaiser-normalized Varimax, multi-start K-Means, category-ordered Goodness-of-Fit proportions
   - Generated R code reproduces the on-screen results; very small $p$-values read `< .001`
   - CSV/TSV import detects tabs and Windows-1254 / UTF-16 files
+  - Several windows at once (Open never replaces loaded data), copy & paste in open cells and Variable View, Clear that releases whole rows/variables, Turkish alphabetical category order
 - **v0.3.5:**
   - Spreadsheet-style Data View & Variable View (`0×0` active blank startup with 40-row/col passive buffer, auto-expansion, right-click `Cut`/`Copy`/`Paste`/`Clear`/`Insert Cases`/`Insert Variable` context menus)
   - Standard `Based on Mean` Levene default, `One-Way ANOVA: Options` (Levene selector, Descriptives, Homogeneity, Welch, Brown–Forsythe $F^*$, Means Plot, Missing Values), and 5 new Post-Hocs (**LSD**, **Scheffé**, **Tamhane's T2**, **Dunnett**, **Duncan**)

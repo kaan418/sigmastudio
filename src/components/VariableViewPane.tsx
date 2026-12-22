@@ -46,21 +46,18 @@ export function VariableViewPane({
   };
   const pasteVar = (idx: number) => {
     if (!copiedVar) return;
-    const targetName = allVars[idx]?.name ?? `${copiedVar.name}_copy`;
-    onUpdateVariable(idx, {
-      ...copiedVar,
-      name: allVars.some((item, i) => i !== idx && item.name === targetName)
-        ? `${copiedVar.name}_${idx + 1}`
-        : targetName,
-    });
+    const taken = new Set(allVars.map((v) => v.name));
+    let name = allVars[idx]?.name ?? `${copiedVar.name}_copy`;
+    for (let n = 2; !allVars[idx] && taken.has(name); n++) name = `${copiedVar.name}_copy${n}`;
+    onUpdateVariable(idx, { ...copiedVar, name });
     onNotify(`Pasted variable properties at row ${idx + 1}`);
   };
 
-  /** The row number works like a row header: click it, then Ctrl+C / Ctrl+X / Ctrl+V / Delete. */
+  /** The row number works like a row header: click it, then Ctrl+C / Ctrl+V / Delete. */
   const onRowKeyDown = (e: React.KeyboardEvent, idx: number) => {
     const key = e.key.toLowerCase();
     const mod = e.ctrlKey || e.metaKey;
-    if (!(mod && ["c", "x", "v"].includes(key)) && key !== "delete") return;
+    if (!(mod && ["c", "v"].includes(key)) && key !== "delete") return;
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat) return;
@@ -69,10 +66,12 @@ export function VariableViewPane({
       else onNotify("Copy a variable first (click its row number, then Ctrl+C)", true);
       return;
     }
-    const target = key === "delete" ? allVars[idx] : copyVar(idx);
-    if (!target) return;
-    if (key === "c") onNotify(`Copied variable '${target.name}'`);
-    else onDeleteColumn(idx, target.name);
+    if (key === "delete") {
+      if (allVars[idx]) onDeleteColumn(idx, allVars[idx].name);
+      return;
+    }
+    const target = copyVar(idx);
+    if (target) onNotify(`Copied variable '${target.name}'`);
   };
 
   const rowHeader = (idx: number) => (

@@ -23,7 +23,7 @@ use sigma_core::transform::{append_rows, filter_indices, merge_join};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use tauri::{Manager, State};
+use tauri::State;
 
 const EMBEDDED_SAMPLE_JSON: &str = include_str!("../assets/sample_en_80.json");
 const EMBEDDED_QC_JSON: &str = include_str!("../assets/sample_qc_60.json");
@@ -1138,7 +1138,13 @@ pub fn run() {
         .manage(AppState::new())
         .manage(startup_file)
         .setup(move |app| {
-            if let (Some((x, y)), Some(win)) = (position, app.get_webview_window("main")) {
+            // Built here instead of from the config alone: Paste in the right-click menu reads the
+            // clipboard, which the web view otherwise blocks behind a permission prompt.
+            let config = &app.config().app.windows[0];
+            let win = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+                .enable_clipboard_access()
+                .build()?;
+            if let Some((x, y)) = position {
                 // A window that cannot be moved still works; keep the default position then.
                 let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
             }

@@ -78,7 +78,21 @@ fn clearing_a_stray_cell_releases_the_rows_and_variables_it_created() {
     assert!(ds.clear_selection(9, 4, 9, 4, ClearScope::Cells).unwrap());
     check_shape(&ds, 6, 2);
 
-    // A blank variable the user named is kept
+    // Also when blank slots already followed the cleared cell
+    ds.set_cell(9, 4, "7").unwrap();
+    ds.set_cell(7, 3, "8").unwrap();
+    ds.clear_selection(9, 4, 9, 4, ClearScope::Cells).unwrap();
+    check_shape(&ds, 8, 4);
+    ds.add_rows(2);
+    ds.clear_selection(7, 3, 7, 3, ClearScope::Cells).unwrap();
+    check_shape(&ds, 6, 2);
+
+    // A blank variable the user set up is kept
+    ds.set_cell(0, 2, "1").unwrap();
+    ds.variables[2].measure = Measure::Ordinal;
+    ds.clear_selection(0, 2, 0, 2, ClearScope::Cells).unwrap();
+    check_shape(&ds, 6, 3);
+    ds.clear_selection(0, 2, 0, 2, ClearScope::Cols).unwrap();
     ds.add_column("Not".into(), sigma_core::dataset::VarType::Numeric).unwrap();
     ds.set_cell(0, 2, "1").unwrap();
     assert!(ds.clear_selection(0, 2, 0, 2, ClearScope::Cells).unwrap());

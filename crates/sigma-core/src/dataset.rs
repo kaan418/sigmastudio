@@ -654,37 +654,52 @@ impl Dataset {
         }
     }
 
+    /// Drops the blank rows and unused auto-named variables at the end of the sheet, if the
+    /// cleared cells (up to `touched_row`, `touched_col`) are part of that blank tail.
     fn release_blank_tail(&mut self, touched_row: usize, touched_col: usize) -> bool {
-        let (n_rows, n_cols) = (self.n_rows, self.columns.len());
-        if touched_row + 1 >= n_rows {
-            while self.n_rows > 0 && self.columns.iter().all(|c| c.raw_string(self.n_rows - 1).is_empty()) {
-                for col in &mut self.columns {
-                    match col {
-                        ColumnData::Numeric(v) => drop(v.pop()),
-                        ColumnData::Text(v) => drop(v.pop()),
-                    }
+        let before = (self.n_rows, self.columns.len());
+        let used_rows = (0..self.n_rows)
+            .rev()
+            .find(|&r| self.columns.iter().any(|c| !c.raw_string(r).is_empty()))
+            .map_or(0, |r| r + 1);
+        if used_rows <= touched_row {
+            for col in &mut self.columns {
+                match col {
+                    ColumnData::Numeric(v) => v.truncate(used_rows),
+                    ColumnData::Text(v) => v.truncate(used_rows),
                 }
-                self.n_rows -= 1;
             }
+            self.n_rows = self.n_rows.min(used_rows);
         }
-        if touched_col + 1 >= n_cols {
-            while let (Some(var), Some(col)) = (self.variables.last(), self.columns.last()) {
-                let auto_named = var
-                    .name
-                    .strip_prefix("VAR")
-                    .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()));
-                let untouched = var.label.is_empty() && var.value_labels.is_empty() && var.missing_codes.is_empty();
-                if !(auto_named && untouched && (0..col.len()).all(|r| col.raw_string(r).is_empty())) {
-                    break;
-                }
-                self.variables.pop();
-                self.columns.pop();
-            }
-            if self.columns.is_empty() {
+        let is_unused = |var: &VariableMeta, col: &ColumnData| {
+            let auto_named = var
+                .name
+                .strip_prefix("VAR")
+                .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()));
+            let default_level = matches!(
+                (var.var_type, var.measure),
+                (VarType::Numeric, Measure::Scale) | (VarType::Text, Measure::Nominal)
+            );
+            auto_named
+                && default_level
+                && var.decimals == VariableMeta::numeric("").decimals
+                && var.label.is_empty()
+                && var.value_labels.is_empty()
+                && var.missing_codes.is_empty()
+                && (0..col.len()).all(|r| col.raw_string(r).is_empty())
+        };
+        let used_cols = (0..self.columns.len())
+            .rev()
+            .find(|&c| !is_unused(&self.variables[c], &self.columns[c]))
+            .map_or(0, |c| c + 1);
+        if used_cols <= touched_col {
+            self.columns.truncate(used_cols);
+            self.variables.truncate(used_cols);
+            if used_cols == 0 {
                 self.n_rows = 0;
             }
         }
-        (n_rows, n_cols) != (self.n_rows, self.columns.len())
+        before != (self.n_rows, self.columns.len())
     }
 
     pub fn copy_range_tsv(
