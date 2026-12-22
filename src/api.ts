@@ -173,7 +173,7 @@ export const api = {
     const selected = await open({
       multiple: false,
       filters: [
-        { name: "Data Files", extensions: ["csv", "xlsx", "xls", "sav", "sigma", "sigmastudio", "json"] },
+        { name: "Data Files", extensions: ["csv", "tsv", "tab", "txt", "xlsx", "xls", "sav", "sigma", "sigmastudio", "json"] },
       ],
     });
     if (typeof selected === "string") {
@@ -203,7 +203,7 @@ export const api = {
     const selected = await open({
       multiple: false,
       filters: [
-        { name: "Data & Sigma Projects", extensions: ["sigma", "sav", "csv", "xlsx", "xls", "sigmastudio", "json"] },
+        { name: "Data & Sigma Projects", extensions: ["sigma", "sav", "csv", "tsv", "tab", "txt", "xlsx", "xls", "sigmastudio", "json"] },
       ],
     });
     if (typeof selected === "string") {
@@ -360,7 +360,7 @@ export const api = {
     const selected = await open({
       multiple: false,
       filters: [
-        { name: "Data Files", extensions: ["csv", "xlsx", "xls", "sav", "sigma", "sigmastudio", "json"] },
+        { name: "Data Files", extensions: ["csv", "tsv", "tab", "txt", "xlsx", "xls", "sav", "sigma", "sigmastudio", "json"] },
       ],
     });
     if (typeof selected === "string") {

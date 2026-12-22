@@ -3390,6 +3390,7 @@ version = "0.3.5"
 dependencies = [
  "calamine",
  "csv",
+ "encoding_rs",
  "flate2",
  "nalgebra",
  "rust_xlsxwriter",

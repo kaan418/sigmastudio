@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sigma_core::dataset::{Dataset, VarType, VariableMeta};
-use sigma_core::io::{load_golden_grid_json, read_csv_str, write_csv_string};
+use sigma_core::io::{load_golden_grid_json, read_csv_bytes, write_csv_string};
 use sigma_core::pipeline::{
     apply_saved_columns, apply_transform_request, execute_analysis_with_views, ActiveFilter,
     AnalysisRequest, TransformRequest,
@@ -136,10 +136,7 @@ fn load_dataset_from_bytes(file_name: &str, bytes: &[u8]) -> Result<Dataset, Str
     }
     let ext = file_extension_lower(file_name);
     match ext.as_str() {
-        "csv" | "txt" | "tsv" => {
-            let text = String::from_utf8_lossy(bytes);
-            read_csv_str(&text)
-        }
+        "csv" | "txt" | "tsv" | "tab" => read_csv_bytes(bytes),
         "sav" => read_sav_bytes(bytes),
         "sigma" | "sigmastudio" | "json" => {
             let text = std::str::from_utf8(bytes)
@@ -151,10 +148,10 @@ fn load_dataset_from_bytes(file_name: &str, bytes: &[u8]) -> Result<Dataset, Str
                 .map_err(|e| format!("Invalid .sigmastudio file: {e}"))
         }
         "xlsx" | "xls" => Err(
-            "Excel (.xlsx/.xls) import is available in the native Desktop app (~4 MB). In the browser WASM demo, upload .csv, .sav, .sigma, or .sigmarecipe."
+            "Excel (.xlsx/.xls) import is available in the native Desktop app (~4 MB). In the browser WASM demo, upload .csv, .tsv, .sav, .sigma, or .sigmarecipe."
                 .to_string(),
         ),
-        _ => Err("Supported browser formats: .sigma, .sav, .csv, .txt, .sigmastudio".into()),
+        _ => Err("Supported browser formats: .sigma, .sav, .csv, .tsv, .tab, .txt, .sigmastudio".into()),
     }
 }
 
