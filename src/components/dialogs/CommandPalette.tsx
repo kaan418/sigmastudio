@@ -1,7 +1,7 @@
-import { searchCommands } from "./search";
 import { useEffect, useState } from "react";
 import type { DialogKind } from "../../types";
 import { ANALYSIS_CATALOG } from "./catalog";
+import { searchCommands } from "./search";
 
 export function AlphaPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const num = parseFloat(value);

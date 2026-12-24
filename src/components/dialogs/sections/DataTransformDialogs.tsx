@@ -105,21 +105,21 @@ export function DataTransformDialogs({ dialog, s }: { dialog: Exclude<DialogKind
 
       {dialog === "t_compute" && (
         <>
-          <div className="modal-hint">Create a new numeric column from a formula (+ - * / ^ ( ), abs, sqrt, ln, log10, exp, round).</div>
-          <div className="field"><label>Target Variable Name</label><input value={trTarget} onChange={(e) => setTrTarget(e.target.value)} /></div>
-          <div className="field"><label>Formula Expression</label><input value={trFormula} onChange={(e) => setTrFormula(e.target.value)} /></div>
+          <div className="modal-hint">Create a new numeric column from a formula (+ - * / ^ ( ), abs, sqrt, ln, log10, exp, round). A name with spaces works as it is, or in brackets: <code>[Exam Score] * 2</code>.</div>
+          <div className="field"><label>Target Variable Name</label><input value={trTarget} placeholder="Name of the new column" onChange={(e) => setTrTarget(e.target.value)} /></div>
+          <div className="field"><label>Formula Expression</label><input value={trFormula} placeholder="Weight / (Height / 100)^2" onChange={(e) => setTrFormula(e.target.value)} /></div>
           <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Available numeric columns: {numNames.join(", ")}</div>
         </>
       )}
 
       {dialog === "t_recode" && (
         <>
-          <div className="modal-hint">Map discrete values or numeric ranges (one rule per line: <code>old -&gt; new</code> or <code>min..max -&gt; label</code>).</div>
+          <div className="modal-hint">Map discrete values or numeric ranges (one rule per line: <code>old -&gt; new</code> or <code>min..max -&gt; label</code>). <code>ELSE -&gt; x</code> covers all other values; nothing after the arrow makes a value missing.</div>
           <div className="field-row">
             <div className="field"><label>Source Variable</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{allNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-            <div className="field"><label>Target Column Name</label><input value={trTarget} onChange={(e) => setTrTarget(e.target.value)} /></div>
+            <div className="field"><label>Target Column Name</label><input value={trTarget} placeholder="Name of the new column" onChange={(e) => setTrTarget(e.target.value)} /></div>
           </div>
-          <div className="field"><label>Recode Rules</label><textarea rows={4} style={{ padding: 8, borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--surface)", color: "var(--text)", fontFamily: "Consolas, monospace" }} value={trRules} onChange={(e) => setTrRules(e.target.value)} /></div>
+          <div className="field"><label>Recode Rules</label><textarea rows={4} placeholder={"1 -> Low\n2..3 -> High\nELSE -> Other"} style={{ padding: 8, borderRadius: 6, border: "1px solid var(--border-strong)", background: "var(--surface)", color: "var(--text)", fontFamily: "Consolas, monospace" }} value={trRules} onChange={(e) => setTrRules(e.target.value)} /></div>
         </>
       )}
 

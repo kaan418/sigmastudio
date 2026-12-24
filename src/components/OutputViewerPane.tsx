@@ -1,7 +1,9 @@
 import { Compass, Copy, Download, FileText, PanelLeftClose, PanelLeftOpen, Palette, Printer, RotateCw, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import type { AnalysisResult, ChartSpec, DialogKind, OutputItem } from "../types";
+import { ANALYSIS_CATALOG } from "./dialogs/catalog";
 import { EChartBox, PLOT_THEMES } from "./EChartBox";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { SigmaLogo } from "./SigmaLogo";
 import { AssumptionBadges, AssumptionGuardBanner } from "./StudyTools";
 
@@ -128,7 +130,7 @@ export function OutputViewerPane({
             <div style={{ display: "flex", justifyContent: "center" }}><SigmaLogo size={42} /></div>
             <h3>Ready to Analyze</h3>
             <p>
-              Run any statistical test from <strong>Analyze</strong>, press <strong>Ctrl+K</strong> to search 77 commands,
+              Run any statistical test from <strong>Analyze</strong>, press <strong>Ctrl+K</strong> to search {ANALYSIS_CATALOG.length} commands,
               or drop a {isWebDemo ? <strong>.sav / .csv / .sigma / .sigmarecipe</strong> : <strong>.sav / .xlsx / .csv</strong>} file anywhere onto this window.
             </p>
             <div className="welcome-chips">
@@ -141,7 +143,23 @@ export function OutputViewerPane({
           </div>
         )}
         {outputs.map((item) => (
-          <article key={item.id} id={item.id} className="out-card">
+          <ErrorBoundary
+            key={item.id}
+            fallback={
+              <article id={item.id} className="out-card">
+                <div className="out-head">
+                  <strong style={{ fontSize: 13 }}>{item.result.title}</strong>
+                  <button className="tb-btn ghost" onClick={() => onRemoveOutput(item.id)} title="Close card" aria-label="Close card">
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="out-body">
+                  <div className="decision-box error">This saved result is damaged and cannot be shown. Run the analysis again.</div>
+                </div>
+              </article>
+            }
+          >
+          <article id={item.id} className="out-card">
             <div className="out-head">
               <strong style={{ fontSize: 13 }}>{item.result.title}</strong>
               <div className="tb-group">
@@ -313,6 +331,7 @@ export function OutputViewerPane({
               )}
             </div>
           </article>
+          </ErrorBoundary>
         ))}
       </div>
     </div>

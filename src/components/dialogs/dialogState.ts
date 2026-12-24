@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api, type ExternalFileInfo } from "../../api";
 import type { AnalysisResult, DatasetMetaDto, DialogKind, VariableMeta } from "../../types";
 import { DIALOGS_WITH_ALPHA } from "./catalog";
+import { beforeAfter, dependent, itemSeries, startingChoices } from "./defaults";
 
 export interface DialogProps {
   dialog: DialogKind;
@@ -229,7 +230,7 @@ export interface DialogFormState {
   probMode: "cdf" | "inv";
   setProbMode: Dispatch<SetStateAction<"cdf" | "inv">>;
   probVal: string;
-  setProbVal: Dispatch<SetStateAction<string>>;
+  setProbVal: (v: string) => void;
   distP: Record<string, string>;
   setDP: (k: string, v: string) => void;
 
@@ -250,6 +251,44 @@ export interface DialogFormState {
   clearActiveSplitFile: () => Promise<void>;
 }
 
+// Ready examples for the built-in sample; with the user's own data these boxes start empty.
+const SAMPLE_VALUE = "20000";
+const SAMPLE_FORMULA = "Claim_Amount / Premium";
+const SAMPLE_RULES = "0..35 -> Young\n36..100 -> Senior";
+
+type NumberField = [key: string, name: string, whole?: "whole"];
+
+const SUMMARY_FIELDS: Record<string, NumberField[]> = {
+  one_sample_z: [["n", "N", "whole"], ["mean", "the sample mean"], ["sigma", "the known σ"], ["mu0", "the test value (μ₀)"]],
+  one_sample_t: [["n", "N", "whole"], ["mean", "the sample mean"], ["sd", "the sample SD"], ["mu0", "the test value (μ₀)"]],
+  two_sample_t: [["n1", "N₁", "whole"], ["n2", "N₂", "whole"], ["mean1", "Mean₁"], ["mean2", "Mean₂"], ["sd1", "SD₁"], ["sd2", "SD₂"]],
+  one_proportion: [["x", "the number of successes (X)", "whole"], ["n", "the number of trials (N)", "whole"], ["p0", "the hypothesized proportion (p₀)"]],
+  two_proportions: [["x1", "X₁", "whole"], ["n1", "N₁", "whole"], ["x2", "X₂", "whole"], ["n2", "N₂", "whole"]],
+  one_variance: [["n", "N", "whole"], ["sd", "the sample SD (s)"], ["sigma0", "the hypothesized σ₀"]],
+};
+
+const DISTRIBUTION_FIELDS: Record<string, NumberField[]> = {
+  normal: [["mu", "the mean (μ)"], ["sigma", "the SD (σ)"]],
+  t: [["df", "the degrees of freedom (df)"]],
+  chi2: [["df", "the degrees of freedom (df)"]],
+  f: [["df1", "df₁"], ["df2", "df₂"]],
+  binom: [["n", "the number of trials (n)", "whole"], ["p", "the probability (p)"]],
+  poisson: [["lam", "the rate (λ)"]],
+};
+
+/** What the boxes in use hold, or a message naming the first one that is blank or not usable. */
+function readNumbers(values: Record<string, string>, fields: NumberField[]): Record<string, number> | string {
+  const out: Record<string, number> = {};
+  for (const [key, name, whole] of fields) {
+    const raw = (values[key] ?? "").trim();
+    const v = raw === "" ? NaN : Number(raw);
+    if (!Number.isFinite(v)) return `Enter ${name} first.`;
+    if (whole && !Number.isInteger(v)) return `Enter a whole number for ${name.replace(/^the /, "")}.`;
+    out[key] = v;
+  }
+  return out;
+}
+
 export function useDialogFormState(props: DialogProps): DialogFormState {
   const { dialog, defaultAlpha, meta, allVars, vlIdx, onClose, onTransformed, notify } = props;
 
@@ -258,10 +297,13 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
   const textNames = allVars.filter((v) => v.var_type === "Text").map((v) => v.name);
   const allNames = allVars.map((v) => v.name);
   const catVars = allVars.filter((v) => Object.keys(v.value_labels).length > 0 || v.var_type === "Text");
+  const start = startingChoices(allVars);
   const defaultNum = (pref: string, fallbackIdx = 0) =>
-    numVars.find((v) => v.name === pref)?.name ?? numVars[fallbackIdx]?.name ?? numVars[0]?.name ?? "";
+    numNames.find((n) => n === pref) ?? start.measured[fallbackIdx] ?? start.measured[0] ?? "";
   const defaultCat = (pref: string, fallbackIdx = 0) =>
-    allVars.find((v) => v.name === pref)?.name ?? catVars[fallbackIdx]?.name ?? allVars[0]?.name ?? "";
+    allNames.find((n) => n === pref) ?? start.group[fallbackIdx] ?? start.group[0] ?? "";
+  /** The built-in insurance sample is open: only then do sample formulas and values make sense. */
+  const isSample = ["Claim_Amount", "Premium", "Age"].every((c) => numNames.includes(c));
 
   const [alphaStr, setAlphaStr] = useState(String(defaultAlpha));
   const [selCols, setSelCols] = useState<string[]>([]);
@@ -344,12 +386,12 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
   const [doeOrder, setDoeOrder] = useState<"1" | "2">("2");
 
   // Transform / Data states
-  const [trTarget, setTrTarget] = useState("Loss_Ratio");
-  const [trFormula, setTrFormula] = useState("Claim_Amount / Premium");
-  const [trRules, setTrRules] = useState("0..35 -> Young\n36..100 -> Senior");
+  const [trTarget, setTrTarget] = useState("");
+  const [trFormula, setTrFormula] = useState("");
+  const [trRules, setTrRules] = useState("");
   const [trAsc, setTrAsc] = useState(true);
   const [trOp, setTrOp] = useState(">");
-  const [trVal, setTrVal] = useState("20000");
+  const [trVal, setTrVal] = useState("");
   const [trStrat, setTrStrat] = useState("mean");
   const [trConst, setTrConst] = useState("0");
   const [findTxt, setFindTxt] = useState("");
@@ -377,7 +419,10 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
   });
   const [distName, setDistName] = useState("normal");
   const [probMode, setProbMode] = useState<"cdf" | "inv">("cdf");
-  const [probVal, setProbVal] = useState("1.96");
+  // Each mode keeps its own number: 1.96 is a value of x, not a probability
+  const [probVals, setProbVals] = useState({ cdf: "1.96", inv: "0.95" });
+  const probVal = probVals[probMode];
+  const setProbVal = (v: string) => setProbVals((prev) => ({ ...prev, [probMode]: v }));
   const [distP, setDistP] = useState<Record<string, string>>({
     mu: "0", sigma: "1", df: "10", df1: "3", df2: "20", n: "10", p: "0.5", lam: "4",
   });
@@ -448,16 +493,18 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     onClose();
   };
 
-  useEffect(() => {
+  // Before the window is drawn, so the previous window's variables never show in it
+  useLayoutEffect(() => {
     if (!dialog) return;
     setAlphaStr(String(defaultAlpha));
     setAlt("two-sided");
     if (dialog === "descriptives") {
-      setSelCols(numNames.slice(0, 4));
+      setSelCols(start.inOrder.slice(0, 4));
       setGrpCol("");
       setDescMetrics(["min", "max", "mean", "std"]);
     } else if (dialog === "correlation" || dialog === "factor_pca") {
-      setSelCols(numNames.slice(0, 4));
+      const series = dialog === "factor_pca" ? itemSeries(start.inOrder) : [];
+      setSelCols(series.length ? series : start.measured.slice(0, 4));
       setOpt1(true);
       setNFactors("");
       if (dialog === "correlation") setPAdjust("none");
@@ -518,23 +565,27 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       loadColGroups(defaultCat("Policy_Type"));
       loadGroups(defaultCat("Gender"));
     } else if (dialog === "paired_t" || dialog === "wilcoxon") {
-      setColA(defaultNum("Prior_Claim", 0));
-      setColB(defaultNum("Next_Claim", 1));
+      const [before, after] = beforeAfter(start.measured);
+      setColA(numNames.includes("Prior_Claim") ? "Prior_Claim" : before);
+      setColB(numNames.includes("Next_Claim") ? "Next_Claim" : after);
     } else if (dialog === "partial_corr") {
       setColA(defaultNum("Claim_Amount", 0));
       setColB(defaultNum("Premium", 1));
       setSelCols([defaultNum("Vehicle_Age", 2)].filter(Boolean));
     } else if (dialog === "regression") {
-      setColA(defaultNum("Claim_Amount", 0));
-      setSelCols([defaultNum("Vehicle_Age", 1), defaultNum("Age", 2)].filter((v, i, a) => v && v !== defaultNum("Claim_Amount", 0) && a.indexOf(v) === i));
+      const yDef = isSample ? "Claim_Amount" : dependent(start.measured);
+      setColA(yDef);
+      // In a small sheet the other measurements are the predictors; in a large one the user picks them.
+      const others = start.measured.filter((c) => c !== yDef);
+      setSelCols(isSample ? ["Vehicle_Age", "Age"].filter((c) => numNames.includes(c)) : others.length <= 4 ? others : []);
       setSaveCols(false);
       setRegRobustSe(false);
       setCatRefLevels({});
       setCatLevelOptions({});
     } else if (dialog === "hierarchical_regression") {
-      const yDef = defaultNum("Claim_Amount", 0);
+      const yDef = isSample ? "Claim_Amount" : dependent(start.measured);
       setColA(yDef);
-      const b1 = [defaultNum("Age", 1)].filter((v) => v && v !== yDef);
+      const b1 = [defaultNum("Age", yDef === start.measured[1] ? 0 : 1)].filter((v) => v && v !== yDef);
       const b2 = [defaultNum("Vehicle_Age", 2), defaultNum("Premium", 3)].filter((v, i, a) => v && v !== yDef && !b1.includes(v) && a.indexOf(v) === i);
       setHierBlocks([b1, b2]);
       setHierActiveBlock(0);
@@ -549,7 +600,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     } else if (dialog === "reliability" || dialog === "friedman" || dialog === "repeated_anova") {
       const def = ["Baseline", "Week4", "Week8"].filter((c) => numNames.includes(c));
       const def2 = ["Claim_Amount", "Prior_Claim", "Next_Claim"].filter((c) => numNames.includes(c));
-      setSelCols(def.length >= 2 ? def : def2.length >= 2 ? def2 : numNames.slice(0, 3));
+      setSelCols(def.length >= 2 ? def : def2.length >= 2 ? def2 : itemSeries(start.inOrder).length ? itemSeries(start.inOrder) : start.inOrder.slice(0, 3));
       if (dialog === "repeated_anova") setPAdjust("bonferroni");
     } else if (dialog === "process_capability") {
       setColA(defaultNum("Diameter_mm", 0));
@@ -576,7 +627,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setSelCols([defaultNum("Age", 1)].filter((c) => c && c !== yDef));
     } else if (dialog === "manova") {
       const dvDefs = ["Claim_Amount", "Premium", "Age"].filter((c) => numNames.includes(c));
-      setSelCols(dvDefs.length >= 2 ? dvDefs : numNames.slice(0, 3));
+      setSelCols(dvDefs.length >= 2 ? dvDefs : start.measured.slice(0, 3));
       setGrpCol(defaultCat("Region", 0));
     } else if (dialog === "mixed_model") {
       const yDef = defaultNum("Claim_Amount", 0);
@@ -612,13 +663,13 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setMergeLeftKey(allNames[0] ?? "");
       setMergeRightKey("");
     } else if (dialog === "t_reverse_code") {
-      setSelCols(numNames.slice(0, 2));
+      setSelCols(start.inOrder.slice(0, 2));
       setRevMin("1");
       setRevMax("5");
       setRevInPlace(false);
     } else if (dialog === "kmeans") {
       const def = ["Age", "Claim_Amount", "Premium"].filter((c) => numNames.includes(c));
-      setSelCols(def.length >= 2 ? def : numNames.slice(0, 3));
+      setSelCols(def.length >= 2 ? def : start.measured.slice(0, 3));
       setKClusters("3");
       setSaveCols(false);
     } else if (dialog === "chisquare") {
@@ -639,6 +690,10 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setGrpCol(meta?.split_col ?? defaultCat("Gender"));
     } else if (dialog === "d_select_cases" || dialog === "t_filter" || dialog === "t_sort") {
       setColA(defaultNum("Claim_Amount"));
+      if (dialog !== "t_sort") setTrVal((prev) => (isSample ? prev || SAMPLE_VALUE : prev === SAMPLE_VALUE ? "" : prev));
+    } else if (dialog === "t_compute") {
+      setTrTarget(isSample ? "Loss_Ratio" : "");
+      setTrFormula((prev) => (isSample ? prev || SAMPLE_FORMULA : prev === SAMPLE_FORMULA ? "" : prev));
     } else if (dialog === "t_find_replace") {
       setColA(""); setFindTxt(""); setReplTxt("");
     } else if (dialog === "t_remove_dups") {
@@ -662,7 +717,8 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setSplitTrim(true);
     } else if (dialog === "t_recode") {
       setColA(defaultNum("Age"));
-      setTrTarget("Age_Band");
+      setTrTarget(isSample ? "Age_Band" : "");
+      setTrRules((prev) => (isSample ? prev || SAMPLE_RULES : prev === SAMPLE_RULES ? "" : prev));
     } else if (["t_standardize", "t_impute", "t_rank", "t_ln", "t_sqrt"].includes(dialog)) {
       setSelCols([defaultNum("Claim_Amount")].filter(Boolean));
     } else if (dialog === "t_stack") {
@@ -957,11 +1013,12 @@ export async function submitDialogAction(
       case "one_variance": req = { kind: "OneVarianceCol", column: colA, sigma0: parseFloat(sigma0Str), alternative: alt, alpha }; break;
       case "two_variances": req = { kind: "TwoVariances", val_col: colA, grp_col: grpCol, g1, g2, alpha }; break;
       case "summarized_test": {
-        const numObj: Record<string, unknown> = { alternative: alt };
-        for (const [k, v] of Object.entries(sumP)) {
-          numObj[k] = ["n", "n1", "n2", "x", "x1", "x2"].includes(k) ? parseInt(v, 10) : parseFloat(v);
+        const nums = readNumbers(sumP, SUMMARY_FIELDS[sumType] ?? []);
+        if (typeof nums === "string") {
+          notify(nums, true);
+          return;
         }
-        req = { kind: "SummarizedTest", test_type: sumType, params: numObj, alpha };
+        req = { kind: "SummarizedTest", test_type: sumType, params: { alternative: alt, ...nums }, alpha };
         break;
       }
       case "correlation": req = { kind: "Correlation", columns: selCols, method: corrMethod, p_adjust: pAdjust }; break;
@@ -1012,7 +1069,7 @@ export async function submitDialogAction(
       }
       case "reliability": req = { kind: "Reliability", columns: selCols }; break;
       case "factor_pca": req = { kind: "FactorPca", columns: selCols, n_factors: nFactors.trim() ? parseInt(nFactors, 10) : null, use_varimax: opt1 }; break;
-      case "kmeans": req = { kind: "KMeans", columns: selCols, k: parseInt(kClusters, 10) || 3, save_cluster: saveCols }; break;
+      case "kmeans": req = { kind: "KMeans", columns: selCols, k: parseInt(kClusters, 10), save_cluster: saveCols }; break;
       case "chisquare": req = { kind: "ChiSquare", row_col: colA, col_col: colB, alpha, show_expected: opt1 }; break;
       case "fisher_exact": req = { kind: "FisherExact", row_col: colA, col_col: colB, alpha }; break;
       case "gof_chisquare": req = { kind: "GofChiSquare", column: colA, expected_probs: expectedStr.trim() || null, alpha }; break;
@@ -1022,9 +1079,16 @@ export async function submitDialogAction(
       case "friedman": req = { kind: "Friedman", columns: selCols, alpha }; break;
       case "mcnemar": req = { kind: "McNemar", col1: colA, col2: colB, alpha }; break;
       case "probability": {
-        const dp: Record<string, number> = {};
-        for (const [k, v] of Object.entries(distP)) dp[k] = parseFloat(v);
-        req = { kind: "Probability", dist_name: distName, mode: probMode, value: parseFloat(probVal), params: dp };
+        const dp = readNumbers({ ...distP, value: probVal }, [
+          ["value", probMode === "cdf" ? "the value (x)" : "the probability"],
+          ...(DISTRIBUTION_FIELDS[distName] ?? []),
+        ]);
+        if (typeof dp === "string") {
+          notify(dp, true);
+          return;
+        }
+        const { value, ...params } = dp;
+        req = { kind: "Probability", dist_name: distName, mode: probMode, value, params };
         break;
       }
       case "power": {
@@ -1200,7 +1264,7 @@ export async function submitDialogAction(
         };
         break;
       }
-      case "time_series": req = { kind: "TimeSeries", column: colA, ma_window: parseInt(tsMa, 10) || 5, forecast_steps: parseInt(tsFc, 10) || 5 }; break;
+      case "time_series": req = { kind: "TimeSeries", column: colA, ma_window: parseInt(tsMa, 10), forecast_steps: parseInt(tsFc, 10) }; break;
       case "missing_pattern": req = { kind: "MissingPattern", columns: selCols }; break;
       case "g_histogram": req = { kind: "Graph", graph_type: "histogram", x_col: colA, y_col: null, grp_col: null, alpha }; break;
       case "g_boxplot": req = { kind: "Graph", graph_type: "boxplot", x_col: colA, y_col: null, grp_col: grpCol || null, alpha }; break;

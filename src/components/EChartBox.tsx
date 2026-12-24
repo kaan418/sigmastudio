@@ -82,6 +82,29 @@ function arrayMinMax(arr: number[]): [number, number] {
   return [mn, mx];
 }
 
+/** Axis limits on round numbers that hold both ends. */
+function niceBounds(lo: number, hi: number): [number, number] {
+  const rough = (hi - lo) / 5 || 1;
+  const base = 10 ** Math.floor(Math.log10(rough));
+  const step = base * ([1, 2, 5].find((m) => m * base >= rough) ?? 10);
+  const round = (v: number) => Number(v.toPrecision(12));
+  return [round(Math.floor(lo / step) * step), round(Math.ceil(hi / step) * step)];
+}
+
+/** Two decimals, or more for small numbers that would otherwise read as 0.00. */
+const shortNumber = (v: number) => (v === 0 || Math.abs(v) >= 1 ? v.toFixed(2) : String(Number(v.toPrecision(3))));
+
+/** Axis name beside the axis, clear of the title and of long numbers. */
+function sideName(values: number[], fg: string) {
+  const [lo, hi] = arrayMinMax(values);
+  const chars = Number.isFinite(hi) ? Math.max(...[lo, hi].map((v) => String(Number(v.toPrecision(3))).length)) : 4;
+  const gap = Math.min(84, 22 + 7 * chars);
+  return {
+    left: gap + 22,
+    axis: { nameLocation: "middle" as const, nameGap: gap, nameTextStyle: { color: fg }, axisLine: { onZero: false } },
+  };
+}
+
 function escapeHtml(raw: string): string {
   return String(raw)
     .replace(/&/g, "&amp;")
@@ -179,22 +202,26 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
     });
     const refLine = typeof p.ref_line === "number" && Number.isFinite(p.ref_line) ? p.ref_line : undefined;
     const meanVal = typeof p.mean === "number" && Number.isFinite(p.mean) ? p.mean : undefined;
-    const barData = counts.map((c, i) => [Number((min + (i + 0.5) * step).toFixed(4)), c]);
+    const barData = counts.map((c, i) => [Number((min + (i + 0.5) * step).toPrecision(12)), c]);
+    const decimals = Math.min(12, Math.max(2, 1 - Math.floor(Math.log10(step))));
+    // A tested value outside the data must still be on the chart
+    const outside = refLine !== undefined && (refLine < min || refLine > max);
+    const [axisMin, axisMax] = outside ? niceBounds(Math.min(min, refLine), Math.max(max, refLine)) : [undefined, undefined];
     const markData: Record<string, unknown>[] = [];
     if (refLine !== undefined) {
       markData.push({
         xAxis: refLine,
-        name: `μ₀ = ${refLine.toFixed(2)}`,
+        name: `μ₀ = ${refLine}`,
         lineStyle: { color: "#dc2626", type: "dashed", width: 2 },
-        label: { formatter: `μ₀ = ${refLine.toFixed(2)}`, color: "#dc2626", position: "insideEndTop" },
+        label: { formatter: `μ₀ = ${refLine}`, color: "#dc2626", position: "insideEndTop" },
       });
     }
     if (meanVal !== undefined) {
       markData.push({
         xAxis: meanVal,
-        name: `Mean = ${meanVal.toFixed(2)}`,
+        name: `Mean = ${shortNumber(meanVal)}`,
         lineStyle: { color: "#10b981", type: "solid", width: 2 },
-        label: { formatter: `M = ${meanVal.toFixed(2)}`, color: "#10b981", position: "insideStartTop" },
+        label: { formatter: `M = ${shortNumber(meanVal)}`, color: "#10b981", position: "insideStartTop" },
       });
     }
     return {
@@ -206,14 +233,16 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
           const first = arr[0] as { data?: [number, number] };
           if (!first?.data) return "";
           const center = first.data[0];
-          const lo = (center - step / 2).toFixed(2);
-          const hi = (center + step / 2).toFixed(2);
+          const lo = (center - step / 2).toFixed(decimals);
+          const hi = (center + step / 2).toFixed(decimals);
           return `Bin [${lo}, ${hi}]<br/>Count: <b>${first.data[1]}</b>`;
         },
       },
       xAxis: {
         type: "value",
         scale: true,
+        min: axisMin,
+        max: axisMax,
         axisLabel: { color: fg },
         splitLine: { show: false },
       },
@@ -278,10 +307,12 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
     const lineName = (p.line_name as string) || "Normal Line";
     const pts = x.map((xv, i) => [xv, y[i]]);
     const linePts = x.map((xv, i) => [xv, line[i]]);
+    const side = sideName(y, fg);
     return {
       ...base,
-      xAxis: { type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
-      yAxis: { type: "value", scale: true, name: yName, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      grid: { left: side.left, right: 26, top: 48, bottom: 48 },
+      xAxis: { type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, axisLine: { onZero: false }, splitLine: { lineStyle: { color: gridLine } } },
+      yAxis: { type: "value", scale: true, name: yName, ...side.axis, axisLabel: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
       series: [
         { type: "scatter", name: yName, data: pts, symbolSize: 6, itemStyle: { color: themePalette[0] ?? "#2563eb" } },
         { type: "line", name: lineName, data: linePts, showSymbol: false, lineStyle: { color: "#ef4444", width: 2 } },
@@ -291,11 +322,13 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
 
   if (spec.chart_type === "heatmap") {
     const labels = (p.labels as string[]) || [];
-    const mat = (p.matrix as number[][]) || [];
-    const data: [number, number, number][] = [];
+    const mat = (p.matrix as (number | null)[][]) || [];
+    const data: [number, number, number | "-"][] = [];
     for (let i = 0; i < mat.length; i++) {
       for (let j = 0; j < mat[i].length; j++) {
-        data.push([j, i, Number(mat[i][j].toFixed(3))]);
+        // No correlation exists for a variable whose values are all the same
+        const v = mat[i][j];
+        data.push([j, i, typeof v === "number" && Number.isFinite(v) ? Number(v.toFixed(3)) : "-"]);
       }
     }
     return {
@@ -304,8 +337,8 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
       tooltip: {
         position: "top",
         formatter: (params: unknown) => {
-          const d = (params as { data: [number, number, number] }).data;
-          return `${escapeHtml(labels[d[1]] ?? "")} × ${escapeHtml(labels[d[0]] ?? "")}: <b>${d[2]}</b>`;
+          const d = (params as { data: [number, number, number | "-"] }).data;
+          return `${escapeHtml(labels[d[1]] ?? "")} × ${escapeHtml(labels[d[0]] ?? "")}: <b>${d[2] === "-" ? "—" : d[2]}</b>`;
         },
       },
       xAxis: { type: "category", data: labels, axisLabel: { color: fg, rotate: 20 } },
@@ -393,10 +426,12 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
         markLine: { silent: true, symbol: "none", lineStyle: { color: "#ef4444", type: "dashed" }, data: [{ yAxis: 0 }] },
       };
     }
+    const side = sideName(y, fg);
     return {
       ...base,
-      xAxis: { type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
-      yAxis: { type: "value", scale: true, name: yName, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      grid: { left: side.left, right: 26, top: 48, bottom: 48 },
+      xAxis: { type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, axisLine: { onZero: false }, splitLine: { lineStyle: { color: gridLine } } },
+      yAxis: { type: "value", scale: true, name: yName, ...side.axis, axisLabel: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
       series,
     };
   }
@@ -1165,7 +1200,7 @@ function applyPlotStyle(
     if (customLabel !== undefined && customLabel.trim() !== "") {
       patched.name = customLabel.trim();
       patched.nameLocation = "middle";
-      patched.nameGap = isY ? Math.max(42, fontSize * 2.8) : Math.max(28, fontSize * 2.1);
+      patched.nameGap = isY ? Math.max(42, fontSize * 2.8, Number(obj.nameGap) || 0) : Math.max(28, fontSize * 2.1);
     }
     return patched;
   };

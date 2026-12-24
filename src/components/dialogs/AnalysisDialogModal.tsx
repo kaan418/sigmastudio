@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { TITLE_MAP, DIALOGS_WITH_ALPHA } from "./catalog";
 import { AlphaPicker } from "./CommandPalette";
 import { submitDialogAction, useDialogFormState, type DialogProps } from "./dialogState";
@@ -10,7 +11,36 @@ export function AnalysisDialogModal(props: DialogProps) {
   const { dialog, showHints, allVars, vlIdx, onClose } = props;
   const s = useDialogFormState(props);
 
+  // One run per click: a second click waits, and an analysis whose window was closed is dropped.
+  const [running, setRunning] = useState(false);
+  const runRef = useRef(0);
+  useEffect(() => {
+    runRef.current += 1;
+    setRunning(false);
+  }, [dialog]);
+
   if (!dialog) return null;
+
+  const run = async () => {
+    if (running) return;
+    const id = ++runRef.current;
+    const stillOpen = () => runRef.current === id;
+    setRunning(true);
+    await submitDialogAction(dialog, s, {
+      ...props,
+      onClose: () => {
+        if (stillOpen()) onClose();
+      },
+      onResult: (res, req) => {
+        // Columns it saved are already in the data, so that result is always shown.
+        if (stillOpen() || res.save_columns?.length) props.onResult(res, req);
+      },
+      notify: (msg, err) => {
+        if (stillOpen()) props.notify(msg, err);
+      },
+    });
+    if (stillOpen()) setRunning(false);
+  };
 
   const title =
     dialog === "value_labels"
@@ -61,9 +91,10 @@ export function AnalysisDialogModal(props: DialogProps) {
           <button className="tb-btn" onClick={onClose}>Cancel</button>
           <button
             className="tb-btn primary"
-            onClick={() => submitDialogAction(dialog, s, props)}
+            disabled={running}
+            onClick={run}
           >
-            {dialog.startsWith("t_") || dialog.startsWith("d_") ? "Apply" : "Run"}
+            {running ? "Running…" : dialog.startsWith("t_") || dialog.startsWith("d_") ? "Apply" : "Run"}
           </button>
         </div>
       </div>

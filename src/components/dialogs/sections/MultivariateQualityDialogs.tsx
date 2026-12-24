@@ -148,7 +148,7 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
       {dialog === "regression" && (
         <>
           <div className="modal-hint">Fits Ordinary Least Squares (OLS) linear regression with R², ANOVA F, Standardized Beta, VIF, Durbin-Watson, and automatic dummy coding for categorical predictors.</div>
-          <div className="field"><label>Dependent Variable (Y)</label><select value={colA} onChange={(e) => { const next = e.target.value; setColA(next); setSelCols((prev) => prev.filter((c) => c !== next)); }}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
+          <div className="field"><label>Dependent Variable (Y)</label><select value={colA} onChange={(e) => { const next = e.target.value; setColA(next); setSelCols((prev) => prev.map((c) => (c === next ? colA : c))); }}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
           <TransferBox available={allNames.filter((n) => n !== colA)} selected={selCols.filter((n) => n !== colA)} onChange={setSelCols} rightTitle="Predictors (X — Numeric or Categorical)" />
           {selectedCatPredictors.length > 0 && (
             <div className="opt-panel">
@@ -199,7 +199,7 @@ export function MultivariateQualityDialogs({ dialog, s }: { dialog: Exclude<Dial
                 onChange={(e) => {
                   const next = e.target.value;
                   setColA(next);
-                  setHierBlocks((prev) => prev.map((b) => b.filter((c) => c !== next)));
+                  setHierBlocks((prev) => prev.map((b) => b.map((c) => (c === next ? colA : c))));
                 }}
               >
                 {numNames.map((n) => <option key={n} value={n}>{n}</option>)}

@@ -15,6 +15,8 @@ import {
   Upload,
 } from "lucide-react";
 import { api, isWebDemo, openBrowserFileObject, subscribeWasmLoad, type WasmLoadState } from "./api";
+import { putOnClipboard, resultTable, sheetTable } from "./clipboard";
+import { usableOutputs } from "./outputs";
 import { isTauriRuntime } from "./runtime";
 import { AnalysisDialogModal, CommandPalette } from "./components/AnalysisDialogs";
 import {
@@ -109,6 +111,7 @@ export default function App() {
     });
   }, []);
 
+  const scrollRef = useRef<HTMLDivElement>(null);
   const sliceStartRef = useRef(0);
   const fetchingWindowRef = useRef(false);
   const pendingWindowStartRef = useRef<number | null>(null);
@@ -262,18 +265,30 @@ export default function App() {
     document.body.classList.toggle("dark", dark);
   }, [dark]);
 
+  /** Shows a sheet that replaced the previous one, from its first cell. */
+  const showNewSheet = useCallback(async () => {
+    setPeek(null);
+    setSelection({ anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 } });
+    scrollRef.current?.scrollTo(0, 0);
+    await refreshData(showLabels, false);
+  }, [refreshData, showLabels]);
+
   const showOpened = useCallback(
-    async (name: string, projectOutputs: OutputItem[] | null, notice?: string) => {
+    async (name: string, savedOutputs: OutputItem[] | null, notice?: string) => {
+      const saved = savedOutputs && usableOutputs(savedOutputs);
+      const projectOutputs = saved && saved.items;
+      if (saved?.skipped) {
+        notice = `${saved.skipped} saved ${saved.skipped === 1 ? "analysis was" : "analyses were"} damaged and left out: run ${saved.skipped === 1 ? "it" : "them"} again.`;
+      }
       if (projectOutputs) setOutputs(projectOutputs);
-      setPeek(null);
-      await refreshData(showLabels, false);
+      await showNewSheet();
       // Analyses made before this data file was opened may still be unsaved.
       if (projectOutputs || !hasOutputsRef.current) setIsDirty(false);
       setFileName(name);
       if (notice) notify(`Loaded ${name}. ${notice}`, false, 9000);
       else notify(projectOutputs ? `Loaded project ${name} (${projectOutputs.length} analyses)` : `Loaded ${name}`);
     },
-    [refreshData, showLabels, notify]
+    [showNewSheet, notify]
   );
 
   /** Desktop: load `path` here if this window is empty, otherwise in a window of its own. */
@@ -418,7 +433,6 @@ export default function App() {
     };
   }, [openPath, openBrowserFile, notify]);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
   const activeRows = meta?.total_rows ?? 0;
   const activeCols = meta?.total_cols ?? 0;
   const displayRows = Math.max(rowBlockFloor, activeRows + PASSIVE_BLOCK);
@@ -470,6 +484,16 @@ export default function App() {
 
     fetchWindow(nextStart);
   }, [firstVis, lastVis, meta, slice, showLabels, notify]);
+
+  /** Copies cells as plain text, and as real numbers for Excel. */
+  const copyCells = useCallback(
+    async (r1: number, c1: number, r2: number, c2: number) => {
+      const tsv = await api.copyRangeTsv(r1, c1, r2, c2, showLabels);
+      const cols = Array.from({ length: Math.abs(c2 - c1) + 1 }, (_, i) => meta?.variables[Math.min(c1, c2) + i]);
+      await putOnClipboard(tsv, sheetTable(tsv, cols.map((v) => v?.var_type === "Numeric")));
+    },
+    [showLabels, meta]
+  );
 
   const getRowAt = useCallback(
     (absRow: number) => {
@@ -545,6 +569,9 @@ export default function App() {
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName?.toLowerCase();
       const inInput = tag === "input" || tag === "textarea" || tag === "select";
+      // A button reached with the keyboard keeps its own keys; one clicked with the mouse does not hold the sheet back.
+      const onButton = targetEl?.closest?.("button, a, summary")?.matches(":focus-visible") ?? false;
+      if (onButton && ["Enter", " ", "Tab"].includes(e.key)) return;
       if (inInput || openMenu || dialog || paletteOpen || wizardOpen || plotStudioTarget || recipeOpen || syntaxOpen || aboutOpen || updaterOpen || addVarModal) return;
 
       // Global Undo / Redo
@@ -619,8 +646,7 @@ export default function App() {
         e.preventDefault();
         const b = selectionBounds(selection);
         await safeRun(async () => {
-          const tsv = await api.copyRangeTsv(b.r1, b.c1, b.r2, b.c2, showLabels);
-          await navigator.clipboard.writeText(tsv);
+          await copyCells(b.r1, b.c1, b.r2, b.c2);
           if (b.r1 < activeRows && b.c1 < activeCols) {
             await api.clearRange(b.r1, b.c1, b.r2, b.c2);
             await refreshData();
@@ -636,8 +662,7 @@ export default function App() {
         e.preventDefault();
         const b = selectionBounds(selection);
         await safeRun(async () => {
-          const tsv = await api.copyRangeTsv(b.r1, b.c1, b.r2, b.c2, showLabels);
-          await navigator.clipboard.writeText(tsv);
+          await copyCells(b.r1, b.c1, b.r2, b.c2);
           notify(b.isSingle ? `Copied R${b.r1 + 1}C${b.c1 + 1}` : `Copied ${b.rows}×${b.cols} cells`);
         });
         return;
@@ -678,14 +703,16 @@ export default function App() {
         await safeRun(() => clearSelected(b.r1, b.c1, b.r2, b.c2));
         return;
       }
-      if (!mod && !e.altKey && e.key.length === 1) {
+      // AltGr characters such as @ or € arrive as Ctrl+Alt
+      const altGr = e.getModifierState("AltGraph") || (e.ctrlKey && e.altKey && !/[a-z0-9]/i.test(e.key));
+      if ((altGr || (!mod && !e.altKey)) && e.key.length === 1) {
         e.preventDefault();
         setEditing({ r: selection.anchor.r, c: selection.anchor.c, val: e.key });
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, confirmReq, sheetChoice, addVarModal, editing, selection, showLabels, getRowAt, meta, activeRows, activeCols, displayRows, displayCols, refreshData, clearSelected, notify, safeRun, rowVirtualizer]);
+  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, confirmReq, sheetChoice, addVarModal, editing, selection, copyCells, getRowAt, meta, activeRows, activeCols, displayRows, displayCols, refreshData, clearSelected, notify, safeRun, rowVirtualizer]);
 
   // Multi-cell Ctrl+V paste in Data View / Split View
   useEffect(() => {
@@ -791,8 +818,26 @@ export default function App() {
     }
   };
 
+  /** The sheet is about to be replaced: ask first when something here is not saved. */
+  const beforeReplacing = (what: string, go: () => void) => {
+    if (!isDirty) {
+      go();
+      return;
+    }
+    setConfirmReq({
+      title: "Unsaved Changes",
+      text: `This window has unsaved work. ${what} replaces the data on screen; analyses stay in the Output Viewer.`,
+      action: "Replace Data",
+      onConfirm: go,
+    });
+  };
+
   const handleLoadSample = (preset: "insurance" | "qc" | "clinical", label: string) => {
     setOpenMenu(null);
+    beforeReplacing(label, () => loadSample(preset, label));
+  };
+
+  const loadSample = (preset: "insurance" | "qc" | "clinical", label: string) => {
     if (isWebDemo && wasmLoad.status === "loading") {
       setQueuedSampleLabel(label);
       notify(`Queued ${label} — will load once WASM engine finishes...`);
@@ -801,8 +846,7 @@ export default function App() {
     safeRun(async () => {
       try {
         await api.loadSample(preset);
-        setPeek(null);
-        await refreshData(showLabels, false);
+        await showNewSheet();
         markDataReplaced();
         setFileName(label);
         notify(`Loaded ${label}`);
@@ -871,29 +915,12 @@ export default function App() {
     navigator.clipboard.writeText(text).then(() => notify(`${label} copied`));
   };
 
-  const copyTableTsv = (headers: string[], rows: (string | number | null)[][]) => {
-    // Word gets a real table; Excel gets the true numbers whatever its decimal separator is.
-    const tsv = [headers.join("\t"), ...rows.map((r) => r.map((v) => v ?? "").join("\t"))].join("\n");
-    const esc = (v: unknown) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    const cell = (v: string | number | null) => {
-      const isNum = v !== null && String(v).trim() !== "" && Number.isFinite(Number(v));
-      const dec = isNum && !/e/i.test(String(v)) ? (String(v).split(".")[1]?.length ?? 0) : 0;
-      return isNum
-        ? `<td align="right" x:num="${v}" style="mso-number-format:'${/e/i.test(String(v)) ? "0.00E+00" : `0${dec ? "." + "0".repeat(dec) : ""}`}'">${esc(v)}</td>`
-        : `<td style="mso-number-format:'\\@'">${esc(v)}</td>`;
-    };
-    const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><meta charset="utf-8"><body><table style="border-collapse:collapse;border-top:1.5pt solid;border-bottom:1.5pt solid"><tr>${headers.map((h) => `<th align="left" style="border-bottom:.75pt solid">${esc(h)}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map(cell).join("")}</tr>`).join("")}</table></body></html>`;
-    const onCopy = (e: ClipboardEvent) => {
-      e.preventDefault();
-      e.clipboardData?.setData("text/plain", tsv);
-      e.clipboardData?.setData("text/html", html);
-    };
-    document.addEventListener("copy", onCopy, { once: true });
-    const ok = document.execCommand("copy");
-    document.removeEventListener("copy", onCopy);
-    if (ok) notify("Table copied for Word and Excel");
-    else copyText(tsv, "Table (TSV)");
-  };
+  const copyTableTsv = (headers: string[], rows: (string | number | null)[][]) =>
+    safeRun(async () => {
+      const { text, html } = resultTable(headers, rows);
+      await putOnClipboard(text, html);
+      notify("Table copied for Word and Excel");
+    });
 
   const exportMarkdown = (item: OutputItem) => {
     const escMd = (v: string | number | null | undefined) =>
@@ -936,8 +963,7 @@ export default function App() {
 
   const handleCutRange = (r1: number, c1: number, r2: number, c2: number) =>
     safeRun(async () => {
-      const tsv = await api.copyRangeTsv(r1, c1, r2, c2, showLabels);
-      await navigator.clipboard.writeText(tsv);
+      await copyCells(r1, c1, r2, c2);
       if (r1 < activeRows && c1 < activeCols) {
         await api.clearRange(r1, c1, r2, c2);
         await refreshData();
@@ -948,8 +974,7 @@ export default function App() {
 
   const handleCopyRange = (r1: number, c1: number, r2: number, c2: number) =>
     safeRun(async () => {
-      const tsv = await api.copyRangeTsv(r1, c1, r2, c2, showLabels);
-      await navigator.clipboard.writeText(tsv);
+      await copyCells(r1, c1, r2, c2);
       notify("Copied selection to clipboard");
     });
 
@@ -1157,14 +1182,15 @@ export default function App() {
           isWebDemo={isWebDemo}
           onNewWindow={() => safeRun(() => api.openInNewWindow())}
           onNewBlank={() =>
-            safeRun(async () => {
-              await api.newBlank();
-              setPeek(null);
-              await refreshData(showLabels, false);
-              markDataReplaced();
-              setFileName(null);
-              notify("Created blank dataset");
-            })
+            beforeReplacing("A blank sheet", () =>
+              safeRun(async () => {
+                await api.newBlank();
+                await showNewSheet();
+                markDataReplaced();
+                setFileName(null);
+                notify("Created blank dataset");
+              })
+            )
           }
           onOpenFile={handleOpenAnyFile}
           onLoadSample={handleLoadSample}
@@ -1508,7 +1534,22 @@ export default function App() {
       />
 
       {!isWebDemo && (
-        <UpdaterModal open={updaterOpen} currentVersion="0.3.6" onClose={() => setUpdaterOpen(false)} />
+        <UpdaterModal
+          open={updaterOpen}
+          currentVersion="0.3.6"
+          hasUnsavedWork={isDirty}
+          onSaveFirst={async () => {
+            try {
+              const saved = await api.saveProjectDialog(outputs);
+              if (saved) setIsDirty(false);
+              return Boolean(saved);
+            } catch (e) {
+              notify(String(e), true);
+              return false;
+            }
+          }}
+          onClose={() => setUpdaterOpen(false)}
+        />
       )}
 
       <ConfirmModal request={confirmReq} onClose={() => setConfirmReq(null)} />

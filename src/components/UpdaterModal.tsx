@@ -7,6 +7,9 @@ import { isTauriRuntime } from "../runtime";
 interface Props {
   open: boolean;
   currentVersion: string;
+  hasUnsavedWork: boolean;
+  /** Saves the project; false when the user cancels. */
+  onSaveFirst: () => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -18,7 +21,7 @@ type Status =
   | { kind: "installed" }
   | { kind: "error"; message: string };
 
-export function UpdaterModal({ open, currentVersion, onClose }: Props) {
+export function UpdaterModal({ open, currentVersion, hasUnsavedWork, onSaveFirst, onClose }: Props) {
   const [status, setStatus] = useState<Status>({ kind: "checking" });
   const reqSeqRef = useRef(0);
   const pendingUpdateRef = useRef<Update | null>(null);
@@ -195,11 +198,25 @@ export function UpdaterModal({ open, currentVersion, onClose }: Props) {
                       {status.update.body}
                     </pre>
                   )}
+                  <div className="modal-hint" style={{ margin: 0 }}>
+                    Installing closes and restarts SigmaStudio, including its other windows.
+                    {hasUnsavedWork && <strong> This window has unsaved work.</strong>}
+                  </div>
                   <div className="modal-foot">
                     <button className="tb-btn" onClick={onClose}>Later</button>
-                    <button className="tb-btn primary" onClick={() => handleInstall(status.update)}>
-                      <Download size={13} /> Download &amp; Install
+                    <button className={`tb-btn ${hasUnsavedWork ? "" : "primary"}`} onClick={() => handleInstall(status.update)}>
+                      <Download size={13} /> {hasUnsavedWork ? "Install Without Saving" : "Download & Install"}
                     </button>
+                    {hasUnsavedWork && (
+                      <button
+                        className="tb-btn primary"
+                        onClick={async () => {
+                          if (await onSaveFirst()) await handleInstall(status.update);
+                        }}
+                      >
+                        <Download size={13} /> Save &amp; Install
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

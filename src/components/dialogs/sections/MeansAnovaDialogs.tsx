@@ -418,10 +418,14 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
             <div className="field">
               <label>Alternative Hypothesis (H₁)</label>
               <select value={alt} onChange={(e) => setAlt(e.target.value as "two-sided" | "greater" | "less")}>
-                <option value="two-sided">Two-sided (μ_d ≠ 0)</option>
-                <option value="greater">Right-tailed (μ_d &gt; 0)</option>
-                <option value="less">Left-tailed (μ_d &lt; 0)</option>
+                <option value="two-sided">Two-sided (Variable 1 ≠ Variable 2)</option>
+                <option value="greater">Right-tailed (Variable 1 &gt; Variable 2)</option>
+                <option value="less">Left-tailed (Variable 1 &lt; Variable 2)</option>
               </select>
+              <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                Difference tested: <strong>{colA} − {colB}</strong>.{" "}
+                {alt === "greater" ? `H₁: ${colA} is higher on average than ${colB}.` : alt === "less" ? `H₁: ${colA} is lower on average than ${colB}.` : "H₁: the mean difference is not zero."}
+              </div>
             </div>
           )}
         </>
