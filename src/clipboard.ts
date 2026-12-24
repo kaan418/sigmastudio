@@ -1,5 +1,7 @@
 type Cell = string | number | null;
 
+/** A number Excel may take as one. Codes such as 007 or 0x1A are not numbers. */
+const NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?(e[+-]?\d+)?$/i;
 const esc = (v: unknown) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const page = (table: string) =>
   `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><meta charset="utf-8"><body>${table}</body></html>`;
@@ -8,7 +10,7 @@ const asText = (v: Cell) => `<td style="mso-number-format:'\\@'">${esc(v)}</td>`
 /** A result table for Word (a real table) and Excel (true numbers whatever its decimal separator is). */
 export function resultTable(headers: string[], rows: Cell[][]): { text: string; html: string } {
   const cell = (v: Cell) => {
-    const isNum = v !== null && String(v).trim() !== "" && Number.isFinite(Number(v));
+    const isNum = NUMBER.test(String(v ?? ""));
     const dec = isNum && !/e/i.test(String(v)) ? (String(v).split(".")[1]?.length ?? 0) : 0;
     return isNum
       ? `<td align="right" x:num="${v}" style="mso-number-format:'${/e/i.test(String(v)) ? "0.00E+00" : `0${dec ? "." + "0".repeat(dec) : ""}`}'">${esc(v)}</td>`
@@ -34,7 +36,7 @@ export function sheetTable(tsv: string, isNumeric: boolean[]): string | null {
   if (rows.length * isNumeric.length > MAX_HTML_CELLS || rows.some((r) => r.length !== isNumeric.length)) return null;
   if (rows.length === 1 && isNumeric.length === 1 && !isNumeric[0]) return null;
   const cell = (v: string, c: number) => {
-    if (isNumeric[c] && v.trim() !== "" && Number.isFinite(Number(v))) return `<td x:num="${v}">${v}</td>`;
+    if (isNumeric[c] && NUMBER.test(v)) return `<td x:num="${v}">${v}</td>`;
     const convertible = /^[\s\d=+\-.,(]/.test(v) && !/^\d{4}-\d{2}-\d{2}$/.test(v);
     return convertible ? asText(v) : `<td>${esc(v)}</td>`;
   };

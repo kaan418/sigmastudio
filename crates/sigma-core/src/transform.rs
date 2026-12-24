@@ -803,7 +803,7 @@ pub fn unstack_column(ds: &mut Dataset, val_col: &str, grp_col: &str) -> Result<
         max_len = max_len.max(vs.len());
         col_vecs.push((format!("{val_col}_{lbl}"), vs));
     }
-    if max_len == 0 {
+    if !col_vecs.iter().any(|(_, vs)| vs.iter().any(Option::is_some)) {
         return Err("No numeric values found to unstack.".into());
     }
     let mut variables = Vec::new();

@@ -876,23 +876,21 @@ fn analyse(state: &AppState, request: AnalysisRequest) -> Result<AnalysisResult,
     )?;
 
     if let Some(cols) = result.save_columns.clone().filter(|c| !c.is_empty()) {
-        let mut with_columns = ds_snapshot.clone();
-        if apply_saved_columns(&mut with_columns, &cols, filter_idxs.as_deref()) {
-            let mut current = write_lock(&state.dataset);
-            if same_data(&current, &ds_snapshot) {
-                let old = std::mem::replace(&mut *current, with_columns);
-                drop(current);
-                state.push_undo(old);
-            } else {
-                result.save_columns = None;
-                result.guards.push(AssumptionGuard {
-                    severity: "warning".into(),
-                    assumption: "New Columns Not Added".into(),
-                    message: "The data changed while this analysis ran, so its new columns were not added. Run it again to add them.".into(),
-                    action_label: None,
-                    action_request: None,
-                });
-            }
+        // Added to the sheet as it is now: a label edited meanwhile must stay.
+        let mut current = write_lock(&state.dataset);
+        let mut next = current.clone();
+        if !same_data(&current, &ds_snapshot) {
+            result.save_columns = None;
+            result.guards.push(AssumptionGuard {
+                severity: "warning".into(),
+                assumption: "New Columns Not Added".into(),
+                message: "The data changed while this analysis ran, so its new columns were not added. Run it again to add them.".into(),
+                action_label: None,
+                action_request: None,
+            });
+        } else if apply_saved_columns(&mut next, &cols, filter_idxs.as_deref()) {
+            let old = std::mem::replace(&mut *current, next);
+            state.push_undo(old);
         } else {
             result.save_columns = None;
         }

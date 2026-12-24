@@ -439,6 +439,9 @@ pub(crate) fn chi2_quantile(p: f64, df: f64) -> f64 {
     while d.cdf(hi) < p {
         hi *= 2.0;
     }
+    if hi.is_infinite() {
+        return hi;
+    }
     let mut lo = hi / 2.0;
     while lo > 0.0 && d.cdf(lo) > p {
         hi = lo;

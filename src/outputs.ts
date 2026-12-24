@@ -16,7 +16,7 @@ export function usableOutputs(raw: unknown): { items: OutputItem[]; skipped: num
     if (!isObject(entry) || !isObject(entry.result)) return;
     const r = entry.result;
     let id = text(entry.id) || `out_saved_${i}`;
-    if (seen.has(id)) id = `${id}_${i}`;
+    while (seen.has(id)) id = `${id}_${i}`;
     seen.add(id);
     items.push({
       ...(entry as unknown as OutputItem),

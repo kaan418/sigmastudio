@@ -145,6 +145,7 @@ export function OutputViewerPane({
         {outputs.map((item) => (
           <ErrorBoundary
             key={item.id}
+            resetKey={item.result}
             fallback={
               <article id={item.id} className="out-card">
                 <div className="out-head">

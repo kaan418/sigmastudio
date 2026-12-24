@@ -412,6 +412,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   display: flex; align-items: flex-start; gap: 8px; padding: 8px 11px; border-radius: 7px;
   background: var(--primary-soft); border: 1px solid var(--border); color: var(--text); font-size: 12px; line-height: 1.45;
 }
+/* Running text with code in it must wrap as one paragraph; only a hint with an icon is a row. */
+.modal-hint:not(:has(> svg)) { display: block; }
 .hide-hints .modal-hint { display: none; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { font-size: 12px; font-weight: 600; color: var(--text); }

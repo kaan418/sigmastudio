@@ -599,13 +599,16 @@ impl Dataset {
         if trimmed.is_empty() {
             return Ok(0);
         }
-        let lines: Vec<&str> = trimmed.split('\n').map(|l| l.trim_end_matches('\r')).collect();
-        if start_row.saturating_add(lines.len()) > MAX_GRID_ROWS {
+        let mut lines: Vec<&str> = trimmed.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+        let has_header = start_row == 0 && start_col == 0 && self.looks_like_header(&lines);
+        if start_row.saturating_add(lines.len() - usize::from(has_header)) > MAX_GRID_ROWS {
             return Err(format!("Paste exceeds maximum row limit ({MAX_GRID_ROWS})."));
         }
-        let mut lines = lines;
-        if start_row == 0 && start_col == 0 && self.looks_like_header(&lines) {
+        if has_header {
             let names: Vec<String> = lines.remove(0).split('\t').map(|h| h.trim().to_string()).collect();
+            if names.len() > MAX_GRID_COLS {
+                return Err(format!("Paste exceeds maximum column limit ({MAX_GRID_COLS})."));
+            }
             while self.columns.len() < names.len() {
                 let next = self.next_auto_var_name();
                 self.add_column(next, VarType::Numeric)?;

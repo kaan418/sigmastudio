@@ -231,3 +231,24 @@ fn compute_with_spaces_in_names() {
     let e = transform(&mut ds, r#"{"kind":"Compute","target_name":"t","formula":"Exam*2"}"#).unwrap_err();
     assert!(e.contains("[Exam Score]"), "{e}");
 }
+#[test]
+fn a_saved_project_keeps_every_digit() {
+    let mut ds = data("x\n68.415\n54.211\n60.654\n61.2\n");
+    transform(&mut ds, r#"{"kind":"Standardize","columns":["x"]}"#).unwrap();
+    ds.columns[0] = ColumnData::Numeric(vec![Some(1.3607331945467467), Some(61.037079089550076), Some(0.1 + 0.2), None]);
+    let back: Dataset = serde_json::from_str(&serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+    assert_eq!(num(&back, "x"), num(&ds, "x"));
+}
+#[test]
+fn unstack_without_numbers_leaves_the_data_alone() {
+    let mut ds = data("g,ad\nA,Ali\nB,Can\n");
+    assert!(sigma_core::transform::unstack_column(&mut ds, "ad", "g").is_err());
+    assert_eq!(text(&ds, "ad"), ["Ali", "Can"]);
+}
+#[test]
+fn pasting_a_header_wider_than_the_sheet_is_refused_untouched() {
+    let mut ds = Dataset::new_blank(1, 1);
+    let head: Vec<String> = (0..5001).map(|i| format!("c{i}")).collect();
+    assert!(ds.paste_tsv(0, 0, &format!("{}\n1", head.join("\t"))).is_err());
+    assert_eq!(ds.columns.len(), 1);
+}

@@ -23,6 +23,7 @@ type Status =
 
 export function UpdaterModal({ open, currentVersion, hasUnsavedWork, onSaveFirst, onClose }: Props) {
   const [status, setStatus] = useState<Status>({ kind: "checking" });
+  const [saving, setSaving] = useState(false);
   const reqSeqRef = useRef(0);
   const pendingUpdateRef = useRef<Update | null>(null);
 
@@ -76,7 +77,7 @@ export function UpdaterModal({ open, currentVersion, hasUnsavedWork, onSaveFirst
     };
   }, [open, runCheck, releasePendingUpdate]);
 
-  const canClose = !isTauriRuntime() || (status.kind !== "downloading" && status.kind !== "installed");
+  const canClose = !isTauriRuntime() || (!saving && status.kind !== "downloading" && status.kind !== "installed");
 
   useEffect(() => {
     if (!open) return;
@@ -203,15 +204,18 @@ export function UpdaterModal({ open, currentVersion, hasUnsavedWork, onSaveFirst
                     {hasUnsavedWork && <strong> This window has unsaved work.</strong>}
                   </div>
                   <div className="modal-foot">
-                    <button className="tb-btn" onClick={onClose}>Later</button>
-                    <button className={`tb-btn ${hasUnsavedWork ? "" : "primary"}`} onClick={() => handleInstall(status.update)}>
+                    <button className="tb-btn" disabled={saving} onClick={onClose}>Later</button>
+                    <button className={`tb-btn ${hasUnsavedWork ? "" : "primary"}`} disabled={saving} onClick={() => handleInstall(status.update)}>
                       <Download size={13} /> {hasUnsavedWork ? "Install Without Saving" : "Download & Install"}
                     </button>
                     {hasUnsavedWork && (
                       <button
                         className="tb-btn primary"
+                        disabled={saving}
                         onClick={async () => {
-                          if (await onSaveFirst()) await handleInstall(status.update);
+                          setSaving(true);
+                          const saved = await onSaveFirst().finally(() => setSaving(false));
+                          if (saved) await handleInstall(status.update);
                         }}
                       >
                         <Download size={13} /> Save &amp; Install
