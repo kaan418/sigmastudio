@@ -23,6 +23,15 @@ export interface DatasetMetaDto {
   split_col: string | null;
   active_filter_label: string | null;
   variables: VariableMeta[];
+  /** Something to tell the user about the file just opened. */
+  notice?: string;
+}
+
+/** A worksheet with data in an Excel file. */
+export interface ExcelSheet {
+  name: string;
+  rows: number;
+  cols: number;
 }
 
 export interface GridCellDto {

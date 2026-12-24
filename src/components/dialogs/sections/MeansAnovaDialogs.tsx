@@ -292,7 +292,7 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
           <div className="modal-hint">Tests whether a sample mean differs from a hypothesized value (μ₀), reporting t, df, p-value, CI, and Cohen's d.</div>
           <div className="field-row">
             <div className="field"><label>Numeric Variable</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-            <div className="field"><label>Test Value (μ₀)</label><input type="number" step="any" value={mu0} onChange={(e) => setMu0(e.target.value)} /></div>
+            <div className="field"><label>Test Value (μ₀)</label><input type="number" step="any" value={mu0} placeholder="Enter the value to test" onChange={(e) => setMu0(e.target.value)} /></div>
           </div>
           <div className="field">
             <label>Alternative Hypothesis (H₁)</label>
@@ -392,7 +392,7 @@ export function MeansAnovaDialogs({ dialog, s }: { dialog: Exclude<DialogKind, n
           <div className="modal-hint">Tests whether a column's standard deviation differs from a hypothesized σ₀ using the Chi-Square variance test.</div>
           <div className="field-row">
             <div className="field"><label>Numeric Variable</label><select value={colA} onChange={(e) => setColA(e.target.value)}>{numNames.map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
-            <div className="field"><label>Hypothesized SD (σ₀)</label><input type="number" step="any" value={sigma0Str} onChange={(e) => setSigma0Str(e.target.value)} /></div>
+            <div className="field"><label>Hypothesized SD (σ₀)</label><input type="number" step="any" value={sigma0Str} placeholder="Enter the SD to test" onChange={(e) => setSigma0Str(e.target.value)} /></div>
           </div>
           <div className="field">
             <label>Alternative (H₁)</label>

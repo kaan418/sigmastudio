@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api, type ExternalFileInfo } from "../../api";
 import type { AnalysisResult, DatasetMetaDto, DialogKind, VariableMeta } from "../../types";
 import { DIALOGS_WITH_ALPHA } from "./catalog";
@@ -240,6 +240,8 @@ export interface DialogFormState {
   vlText: string;
   setVlText: Dispatch<SetStateAction<string>>;
 
+  /** Column and tested value of the last one-sample t / one-variance run. */
+  lastTest: { current: Record<string, { column: string; value: string }> };
   parsedAlpha: number | null;
   loadGroups: (gc: string) => Promise<void>;
   loadColGroups: (col: string) => Promise<void>;
@@ -272,9 +274,10 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
   const [g2, setG2] = useState("");
   const [succVal, setSuccVal] = useState("");
   const [alt, setAlt] = useState<"two-sided" | "greater" | "less">("two-sided");
-  const [mu0, setMu0] = useState("25000");
+  const [mu0, setMu0] = useState("");
   const [p0Str, setP0Str] = useState("0.5");
-  const [sigma0Str, setSigma0Str] = useState("4000");
+  const [sigma0Str, setSigma0Str] = useState("");
+  const lastTest = useRef<Record<string, { column: string; value: string }>>({});
   const [freqChart, setFreqChart] = useState<"bar" | "pie" | "histogram" | "none">("bar");
   const [freqDisplayTables, setFreqDisplayTables] = useState(true);
   const [descMetrics, setDescMetrics] = useState<string[]>(["min", "max", "mean", "std"]);
@@ -419,6 +422,20 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     }
   };
 
+  /**
+   * Starts a one-sample test from the column and value of its last run. Without one, only the
+   * built-in sample has a sensible value to suggest; with other data the user must enter it.
+   */
+  const recallTest = (kind: string, sampleValue: string, setValue: (v: string) => void) => {
+    const last = lastTest.current[kind];
+    if (last && numNames.includes(last.column)) {
+      setColA(last.column);
+      setValue(last.value);
+    } else {
+      setValue(numNames.includes("Claim_Amount") ? sampleValue : "");
+    }
+  };
+
   const clearActiveSelectCases = async () => {
     await api.setSelectCases(null, null, null);
     await onTransformed("Cleared active Select Cases filter");
@@ -451,6 +468,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setFreqStats([]);
     } else if (["normality", "graphical_summary", "imr_chart", "time_series", "one_variance", "g_histogram", "g_dotplot", "g_pp", "g_qq"].includes(dialog)) {
       setColA(defaultNum("Claim_Amount"));
+      if (dialog === "one_variance") recallTest("one_variance", "4000", setSigma0Str);
     } else if (dialog === "g_boxplot") {
       setColA(defaultNum("Claim_Amount"));
       setGrpCol(defaultCat("Gender"));
@@ -488,7 +506,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
       setGrpCol(defaultCat("Policy_Type", 1));
     } else if (dialog === "one_sample_t") {
       setColA(defaultNum("Claim_Amount"));
-      setMu0("25000");
+      recallTest("one_sample_t", "25000", setMu0);
     } else if (dialog === "two_sample_t" || dialog === "mann_whitney" || dialog === "two_variances") {
       setColA(defaultNum("Claim_Amount"));
       loadGroups(defaultCat("Gender"));
@@ -747,7 +765,7 @@ export function useDialogFormState(props: DialogProps): DialogFormState {
     sumType, setSumType, sumP, setSP, distName, setDistName, probMode, setProbMode,
     probVal, setProbVal, distP, setDP,
     vlMap, setVlMap, vlCode, setVlCode, vlText, setVlText,
-    parsedAlpha, loadGroups, loadColGroups, pickMergeFile, clearActiveSelectCases, clearActiveSplitFile,
+    lastTest, parsedAlpha, loadGroups, loadColGroups, pickMergeFile, clearActiveSelectCases, clearActiveSplitFile,
   };
 }
 
@@ -1196,7 +1214,15 @@ export async function submitDialogAction(
       default: return;
     }
 
+    if (Object.values(req).some((v) => typeof v === "number" && Number.isNaN(v))) {
+      const field = { one_sample_t: "the test value (μ₀)", one_variance: "the hypothesized SD (σ₀)", one_proportion: "the hypothesized proportion (p₀)" }[dialog as string];
+      notify(field ? `Enter ${field} first.` : "A number field is empty. Fill it in first.", true);
+      return;
+    }
+
     const res = await api.runAnalysis(req);
+    if (dialog === "one_sample_t") s.lastTest.current[dialog] = { column: colA, value: mu0 };
+    if (dialog === "one_variance") s.lastTest.current[dialog] = { column: colA, value: sigma0Str };
     onResult(res, req);
     onClose();
   } catch (e) {

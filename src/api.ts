@@ -9,6 +9,7 @@ import type {
   ClearScope,
   ColumnPeek,
   DatasetMetaDto,
+  ExcelSheet,
   GridSlice,
   OutputItem,
   RecipeCompatibility,
@@ -151,9 +152,11 @@ export const api = {
     isTauriRuntime()
       ? invoke<DatasetMetaDto>("load_sample_dataset", { preset })
       : (await getWasmApi()).loadSample(preset),
-  openDataFilePath: async (path: string) =>
+  /** Desktop only: the browser version cannot open Excel files. */
+  excelSheets: async (path: string) => invoke<ExcelSheet[]>("excel_sheets", { path }),
+  openDataFilePath: async (path: string, sheet: string | null = null) =>
     isTauriRuntime()
-      ? invoke<DatasetMetaDto>("open_data_file", { path })
+      ? invoke<DatasetMetaDto>("open_data_file", { path, sheet })
       : (await getWasmApi()).openDataFilePath(path),
   openSigmaProjectPath: async (path: string) =>
     isTauriRuntime()

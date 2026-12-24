@@ -17,7 +17,15 @@ import {
 import { api, isWebDemo, openBrowserFileObject, subscribeWasmLoad, type WasmLoadState } from "./api";
 import { isTauriRuntime } from "./runtime";
 import { AnalysisDialogModal, CommandPalette } from "./components/AnalysisDialogs";
-import { AboutModal, AddVariableModal, CloseConfirmModal } from "./components/AppModals";
+import {
+  AboutModal,
+  AddVariableModal,
+  CloseConfirmModal,
+  ConfirmModal,
+  SheetPickerModal,
+  type ConfirmRequest,
+  type SheetChoice,
+} from "./components/AppModals";
 import { DataGridPane, selectionBounds, type CellCoord, type CellEditing, type GridSelection } from "./components/DataGridPane";
 import { MenuBar } from "./components/MenuBar";
 import { OutputViewerPane } from "./components/OutputViewerPane";
@@ -65,6 +73,8 @@ export default function App() {
   const [plotStudioTarget, setPlotStudioTarget] = useState<{ outputId: string; chartIdx: number } | null>(null);
   const [addVarModal, setAddVarModal] = useState<{ isText: boolean; name: string } | null>(null);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+  const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
+  const [sheetChoice, setSheetChoice] = useState<SheetChoice | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [wasmLoad, setWasmLoad] = useState<WasmLoadState>({
@@ -171,7 +181,7 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
 
-  const notify = useCallback((msg: string, err = false) => {
+  const notify = useCallback((msg: string, err = false, ms = 3600) => {
     setToast({ msg, err });
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -179,7 +189,7 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 3600);
+    }, ms);
   }, []);
 
   const safeRun = useCallback(
@@ -237,25 +247,38 @@ export default function App() {
     refreshData(showLabels, false);
   }, [refreshData, showLabels]);
 
+  // Keep the open column summary in step with the data
+  useEffect(() => {
+    if (!peek) return;
+    const name = peek.name;
+    api.getColumnPeek(name).then(
+      (fresh) => setPeek((cur) => (cur?.name === name ? fresh : cur)),
+      () => setPeek((cur) => (cur?.name === name ? null : cur))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataRev]);
+
   useEffect(() => {
     document.body.classList.toggle("dark", dark);
   }, [dark]);
 
   const showOpened = useCallback(
-    async (name: string, projectOutputs: OutputItem[] | null) => {
+    async (name: string, projectOutputs: OutputItem[] | null, notice?: string) => {
       if (projectOutputs) setOutputs(projectOutputs);
       setPeek(null);
       await refreshData(showLabels, false);
-      setIsDirty(false);
+      // Analyses made before this data file was opened may still be unsaved.
+      if (projectOutputs || !hasOutputsRef.current) setIsDirty(false);
       setFileName(name);
-      notify(projectOutputs ? `Loaded project ${name} (${projectOutputs.length} analyses)` : `Loaded ${name}`);
+      if (notice) notify(`Loaded ${name}. ${notice}`, false, 9000);
+      else notify(projectOutputs ? `Loaded project ${name} (${projectOutputs.length} analyses)` : `Loaded ${name}`);
     },
     [refreshData, showLabels, notify]
   );
 
   /** Desktop: load `path` here if this window is empty, otherwise in a window of its own. */
   const openPath = useCallback(
-    async (path: string) => {
+    async (path: string, sheet: string | null = null) => {
       const lower = path.toLowerCase();
       const name = path.split(/[\\/]/).pop() ?? path;
       if (lower.endsWith(".sigmarecipe")) {
@@ -278,8 +301,16 @@ export default function App() {
           const proj = await api.openSigmaProjectPath(path);
           await showOpened(name, proj.outputs ?? []);
         } else {
-          await api.openDataFilePath(path);
-          await showOpened(name, null);
+          if (!sheet && /\.xlsx?$/.test(lower)) {
+            const sheets = await api.excelSheets(path);
+            if (sheets.length > 1) {
+              setSheetChoice({ path, fileName: name, sheets });
+              return;
+            }
+            sheet = sheets[0]?.name ?? null;
+          }
+          const opened = await api.openDataFilePath(path, sheet);
+          await showOpened(name, null, opened.notice);
         }
       } finally {
         openingRef.current = false;
@@ -305,7 +336,12 @@ export default function App() {
         setRecipeOpen(true);
         notify(`Loaded recipe "${opened.recipe.name}" (${opened.recipe.steps.length} steps)`);
       } else {
-        await showOpened(file.name, opened.kind === "project" ? opened.project.outputs ?? [] : null);
+        const isProject = opened.kind === "project";
+        await showOpened(
+          file.name,
+          isProject ? opened.project.outputs ?? [] : null,
+          isProject ? undefined : opened.meta.notice
+        );
       }
     },
     [showOpened, notify]
@@ -477,6 +513,8 @@ export default function App() {
       const keyLower = e.key.toLowerCase();
 
       if (e.key === "Escape") {
+        if (confirmReq) { setConfirmReq(null); return; }
+        if (sheetChoice) { setSheetChoice(null); return; }
         if (openMenu) { setOpenMenu(null); return; }
         if (paletteOpen) { setPaletteOpen(false); return; }
         if (wizardOpen) { setWizardOpen(false); return; }
@@ -488,7 +526,7 @@ export default function App() {
         if (closeConfirmOpen) { setCloseConfirmOpen(false); return; }
         if (dialog) { setDialog(null); return; }
       }
-      if (updaterOpen || closeConfirmOpen) return;
+      if (updaterOpen || closeConfirmOpen || confirmReq || sheetChoice) return;
       if (mod && keyLower === "k") {
         if (dialog || wizardOpen || plotStudioTarget || recipeOpen || syntaxOpen || aboutOpen || addVarModal) return;
         e.preventDefault();
@@ -647,12 +685,12 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, addVarModal, editing, selection, showLabels, getRowAt, meta, activeRows, activeCols, displayRows, displayCols, refreshData, clearSelected, notify, safeRun, rowVirtualizer]);
+  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, confirmReq, sheetChoice, addVarModal, editing, selection, showLabels, getRowAt, meta, activeRows, activeCols, displayRows, displayCols, refreshData, clearSelected, notify, safeRun, rowVirtualizer]);
 
   // Multi-cell Ctrl+V paste in Data View / Split View
   useEffect(() => {
     const onPaste = async (e: ClipboardEvent) => {
-      if ((view !== "data" && view !== "split") || openMenu || dialog || paletteOpen || wizardOpen || plotStudioTarget || recipeOpen || syntaxOpen || aboutOpen || updaterOpen || closeConfirmOpen || addVarModal || editing) return;
+      if ((view !== "data" && view !== "split") || openMenu || dialog || paletteOpen || wizardOpen || plotStudioTarget || recipeOpen || syntaxOpen || aboutOpen || updaterOpen || closeConfirmOpen || confirmReq || sheetChoice || addVarModal || editing) return;
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || targetEl?.closest?.(".output-layout")) return;
@@ -669,7 +707,7 @@ export default function App() {
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, addVarModal, editing, selection, refreshData, notify, safeRun]);
+  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, confirmReq, sheetChoice, addVarModal, editing, selection, refreshData, notify, safeRun]);
 
   const allVars = meta?.variables ?? [];
   const openDialog = (kind: DialogKind) => {
@@ -765,7 +803,7 @@ export default function App() {
         await api.loadSample(preset);
         setPeek(null);
         await refreshData(showLabels, false);
-        setIsDirty(false);
+        markDataReplaced();
         setFileName(label);
         notify(`Loaded ${label}`);
       } finally {
@@ -773,6 +811,24 @@ export default function App() {
       }
     });
   };
+
+  /** A new sheet replaced the data, but analyses still in the Output Viewer may be unsaved. */
+  const markDataReplaced = () => {
+    if (outputs.length === 0) setIsDirty(false);
+  };
+
+  const exportData = (ext: "sav" | "xlsx" | "csv") =>
+    safeRun(async () => {
+      const m = await api.saveFileDialog(ext);
+      if (!m) return;
+      // A data file has no room for analyses, so they still count as unsaved.
+      if (isDirty && outputs.length > 0) {
+        notify(`${m}. Your outputs are not in this file: use Save Project to keep them.`, false, 7000);
+      } else {
+        setIsDirty(false);
+        notify(m);
+      }
+    });
 
   const handleOpenAnyFile = () =>
     safeRun(async () => {
@@ -955,7 +1011,15 @@ export default function App() {
       showHints={showHints}
       defaultAlpha={defaultAlpha}
       isWebDemo={isWebDemo}
-      onClearOutputs={() => setOutputs([])}
+      onClearOutputs={() => {
+        if (outputs.length === 0) return;
+        setConfirmReq({
+          title: "Clear All Outputs",
+          text: `This removes ${outputs.length === 1 ? "the 1 analysis" : `all ${outputs.length} analyses`} in the Output Viewer. It cannot be undone.`,
+          action: "Clear Outputs",
+          onConfirm: () => setOutputs([]),
+        });
+      }}
       onRerunAll={rerunAllOutputs}
       onRerunOne={rerunOutput}
       onRemoveOutput={(id) => setOutputs((p) => p.filter((x) => x.id !== id))}
@@ -1078,22 +1142,14 @@ export default function App() {
               await api.newBlank();
               setPeek(null);
               await refreshData(showLabels, false);
-              setIsDirty(false);
+              markDataReplaced();
               setFileName(null);
               notify("Created blank dataset");
             })
           }
           onOpenFile={handleOpenAnyFile}
           onLoadSample={handleLoadSample}
-          onExportData={(ext) =>
-            safeRun(async () => {
-              const m = await api.saveFileDialog(ext);
-              if (m) {
-                setIsDirty(false);
-                notify(m);
-              }
-            })
-          }
+          onExportData={exportData}
           onSaveProject={() =>
             safeRun(async () => {
               const m = await api.saveProjectDialog(outputs);
@@ -1137,15 +1193,7 @@ export default function App() {
           view={view}
           hasRerunnableOutputs={outputs.some((o) => o.request)}
           onOpenFile={handleOpenAnyFile}
-          onExportData={(ext) =>
-            safeRun(async () => {
-              const m = await api.saveFileDialog(ext);
-              if (m) {
-                setIsDirty(false);
-                notify(m);
-              }
-            })
-          }
+          onExportData={exportData}
           onUndo={() =>
             safeRun(async () => {
               await api.undo();
@@ -1203,7 +1251,6 @@ export default function App() {
           {view === "variable" && (
             <VariableViewPane
               allVars={allVars}
-              dataRev={dataRev}
               onUpdateVariable={(idx, updated) =>
                 safeRun(async () => {
                   await api.updateVariable(idx, updated);
@@ -1444,6 +1491,17 @@ export default function App() {
       {!isWebDemo && (
         <UpdaterModal open={updaterOpen} currentVersion="0.3.6" onClose={() => setUpdaterOpen(false)} />
       )}
+
+      <ConfirmModal request={confirmReq} onClose={() => setConfirmReq(null)} />
+
+      <SheetPickerModal
+        choice={sheetChoice}
+        onClose={() => setSheetChoice(null)}
+        onPick={(choice, sheet) => {
+          setSheetChoice(null);
+          safeRun(() => openPath(choice.path, sheet));
+        }}
+      />
 
       <CloseConfirmModal
         open={closeConfirmOpen}

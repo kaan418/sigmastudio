@@ -11,6 +11,8 @@ Accuracy and everyday-use release. Statistical corrections were checked against 
 - **Several windows:** Open and drag & drop start a new window when data is already loaded, so nothing is overwritten; *File → New Window* opens an empty one. Each window has its own data, undo history and outputs, and shows its file name in the title bar. In the browser demo, Open asks before replacing unsaved data.
 - **Copy & paste everywhere:** `Ctrl+C` / `Ctrl+V` act on the whole value of a double-clicked cell and of Variable View fields; click a row number in Variable View to copy a variable's properties.
 - **Measurement-level warning** when the dependent variable of a mean- or rank-based test is set to Nominal.
+- **Excel worksheets:** a workbook with several sheets asks which one to open (it used to open the first one silently).
+- **Missing-value ranges:** `97 THRU 99`, `LO THRU 0` and `90 THRU HI` work next to single codes in Variable View.
 - **Output Tree** can be hidden, and result tables scroll inside their card in narrow windows.
 
 ### Changed
@@ -34,6 +36,14 @@ Accuracy and everyday-use release. Statistical corrections were checked against 
 - **Factorial DoE:** adjusted R² is no longer reported as 1 for saturated designs. **Cox:** clear message for text covariates.
 - **Display:** *p* below .001 reads `< .001`, small coefficients keep 4 significant digits, unavailable values are blank instead of 0, one-tailed tests are reported as such.
 - **R code:** generated scripts now reproduce the displayed numbers (direction, confidence level, group order, post-hoc choice, missing values).
+- **`.sav` missing values:** ranges such as 97–99 are read and written; they used to be ignored, so the codes counted as real data. Missing codes of text variables are read too.
+- **Undo** takes back only the last data change; a filter or split set after it stays on.
+- **Repeated column names** get a number (`score`, `score_2`) and a notice; choosing the second one used to analyse the first.
+- **Excel dates and times** are read as `2026-12-24` / `14:30` text instead of serial numbers.
+- **One-sample *t* and one-variance tests** no longer suggest the sample data's value for your own data; an empty value gives a clear message, and the last variable and value are remembered.
+- **Column summary** follows edits, undo and filters.
+- **Variable View** keeps what is typed right after a rename, and the Decimals field keeps the focus.
+- **Unsaved work:** exporting data no longer marks analyses as saved, and *Clear all outputs* asks first.
 - **Import:** Windows-1254 and UTF-16 text files, tab-separated files (`.tsv`, `.tab`, `.txt`), quoted delimiters, and `1.234.567` / `1.250` thousands grouping in decimal-comma columns.
 
 ## [0.3.5] - 2026-12-14

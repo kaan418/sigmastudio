@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import type { ExcelSheet } from "../types";
 import { SigmaLogo } from "./SigmaLogo";
 
 interface AddVariableModalProps {
@@ -125,6 +126,86 @@ export function CloseConfirmModal({ open, onCancel, onDiscard, onSaveAndClose }:
             <button className="tb-btn" onClick={onCancel}>Cancel</button>
             <button className="tb-btn" onClick={onDiscard}>Discard &amp; Close</button>
             <button className="tb-btn primary" onClick={onSaveAndClose}>Save &amp; Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface ConfirmRequest {
+  title: string;
+  text: string;
+  action: string;
+  onConfirm: () => void;
+}
+
+/** Asks before something that throws work away. */
+export function ConfirmModal({ request, onClose }: { request: ConfirmRequest | null; onClose: () => void }) {
+  if (!request) return null;
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 440 }} role="dialog" aria-modal="true" aria-labelledby="confirm-title" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <span id="confirm-title">{request.title}</span>
+          <button className="tb-btn ghost" onClick={onClose} aria-label="Cancel"><X size={15} /></button>
+        </div>
+        <div className="modal-body" style={{ fontSize: 13 }}>
+          <p style={{ margin: 0 }}>{request.text}</p>
+          <div className="modal-foot">
+            <button className="tb-btn" autoFocus onClick={onClose}>Cancel</button>
+            <button
+              className="tb-btn primary"
+              onClick={() => {
+                onClose();
+                request.onConfirm();
+              }}
+            >
+              {request.action}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface SheetChoice {
+  path: string;
+  fileName: string;
+  sheets: ExcelSheet[];
+}
+
+interface SheetPickerModalProps {
+  choice: SheetChoice | null;
+  onClose: () => void;
+  onPick: (choice: SheetChoice, sheet: string) => void;
+}
+
+export function SheetPickerModal({ choice, onClose, onPick }: SheetPickerModalProps) {
+  if (!choice) return null;
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 440 }} role="dialog" aria-modal="true" aria-labelledby="sheet-title" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <span id="sheet-title">Choose a Worksheet</span>
+          <button className="tb-btn ghost" onClick={onClose} aria-label="Cancel"><X size={15} /></button>
+        </div>
+        <div className="modal-body" style={{ fontSize: 13 }}>
+          <p style={{ margin: 0 }}>{choice.fileName} has {choice.sheets.length} worksheets with data. Which one do you want to open?</p>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: 3, maxHeight: 320, overflowY: "auto" }}>
+            {choice.sheets.map((sheet, i) => (
+              <button
+                key={sheet.name}
+                className="tb-btn"
+                autoFocus={i === 0}
+                style={{ justifyContent: "space-between", width: "100%", flexShrink: 0 }}
+                onClick={() => onPick(choice, sheet.name)}
+              >
+                <span>{sheet.name}</span>
+                <span className="status-mono">{sheet.rows} {sheet.rows === 1 ? "row" : "rows"} × {sheet.cols} {sheet.cols === 1 ? "column" : "columns"}</span>
+              </button>
+            ))}
           </div>
         </div>
       </div>

@@ -125,3 +125,118 @@ test("asks before a file replaces unsaved data in the browser tab", async ({ pag
   await expect(page.getByText("2 Rows × 2 Vars")).toBeVisible();
   await expect(page).toHaveTitle(/kucuk\.csv/);
 });
+
+const openText = async (page: Page, name: string, text: string) => {
+  await page.locator("button.menu-trigger", { hasText: "File" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator(".drop-btn", { hasText: "Open File" }).click();
+  await (await chooser).setFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+};
+const openTool = async (page: Page, query: string) => {
+  await page.keyboard.press("Control+k");
+  await expect(page.locator(".cmd-input")).toHaveValue("");
+  await page.keyboard.type(query);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".modal")).toBeVisible();
+};
+const run = (page: Page) => page.locator(".modal-foot button.primary").click();
+
+test("Undo takes back the edit but keeps a filter that was set after it", async ({ page }) => {
+  await openText(page, "notlar.csv", "ad,puan\nAli,10\nVeli,20\nCan,30\n");
+  await expect(page.getByText("3 Rows × 2 Vars")).toBeVisible();
+  await cell(page, 0, 1).click();
+  await page.keyboard.type("15");
+  await page.keyboard.press("Enter");
+  await expect(cell(page, 0, 1)).toHaveText("15.00");
+  await openTool(page, "Select Cases");
+  await page.locator(".modal select").first().selectOption("puan");
+  await page.locator(".modal select").nth(1).selectOption(">");
+  await page.locator(".modal input").last().fill("18");
+  await run(page);
+  await expect(page.getByText("2/3 Rows × 2 Vars")).toBeVisible();
+  await cell(page, 0, 0).click();
+  await page.keyboard.press("Control+z");
+  await expect(cell(page, 0, 1)).toHaveText("10.00");
+  await expect(page.getByText("2/3 Rows × 2 Vars")).toBeVisible();
+  await page.keyboard.press("Control+y");
+  await expect(cell(page, 0, 1)).toHaveText("15.00");
+  await expect(page.getByText("2/3 Rows × 2 Vars")).toBeVisible();
+});
+
+test("repeated column names are told apart and the column summary follows edits", async ({ page }) => {
+  await openText(page, "cift.csv", "puan,puan\n10,1\n20,2\n30,3\n");
+  await expect(page.locator(".toast")).toContainText("Repeated column names were renamed: puan_2");
+  await page.locator(".grid-header-row").getByText("puan_2", { exact: true }).click();
+  const peek = page.locator(".peek-bar, .quick-peek, [class*=peek]").first();
+  await expect(peek).toContainText("2.00");
+  await cell(page, 0, 1).click();
+  await page.keyboard.type("7");
+  await page.keyboard.press("Enter");
+  await expect(peek).toContainText("4.00");
+});
+
+test("outputs stay unsaved after a data export and are cleared only after asking", async ({ page }) => {
+  await page.locator(".toolbar button", { hasText: "t-Test" }).click();
+  await run(page);
+  await expect(page.locator(".out-card")).toHaveCount(1);
+  await page.locator("button.menu-trigger", { hasText: "File" }).click();
+  const download = page.waitForEvent("download");
+  await page.locator(".drop-btn", { hasText: ".csv" }).last().click();
+  await download;
+  await expect(page.locator(".toast")).toContainText("use Save Project to keep them");
+  await expect(page.getByText("• Unsaved")).toBeVisible();
+
+  await page.getByRole("button", { name: "Clear all outputs" }).click();
+  await expect(page.getByRole("dialog")).toContainText("removes the 1 analysis");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".out-card")).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear all outputs" }).click();
+  await page.getByRole("button", { name: "Clear Outputs", exact: true }).click();
+  await expect(page.locator(".out-card")).toHaveCount(0);
+});
+
+test("Variable View keeps what is typed right after a rename", async ({ page }) => {
+  await page.getByRole("button", { name: "Variable View" }).click();
+  await page.getByLabel("Name for variable 1", { exact: true }).fill("Police");
+  await page.getByLabel(/^Label for/).first().click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("Poliçe numarası", { delay: 40 });
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Label for Police")).toHaveValue("Poliçe numarası");
+  await expect(page.getByLabel("Name for variable 1", { exact: true })).toHaveValue("Police");
+
+  const decimals = page.getByLabel(/^Decimals for/).nth(2);
+  await decimals.click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("4");
+  await expect(decimals).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(decimals).toHaveValue("5");
+
+  const codes = page.getByLabel(/^Missing codes for/).nth(2);
+  await codes.fill("97-99");
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".toast")).toContainText("A range is written 97 THRU 99");
+  await expect(codes).toHaveValue("");
+  await codes.fill("97 thru 99, -1");
+  await page.keyboard.press("Tab");
+  await expect(codes).toHaveValue("97 thru 99, -1");
+});
+
+test("one-sample t needs a test value and remembers it with its variable", async ({ page }) => {
+  await openText(page, "notlar.csv", "vize,final\n40,50\n55,60\n70,80\n65,75\n");
+  await expect(page.getByText("4 Rows × 2 Vars")).toBeVisible();
+  const mu0 = page.getByPlaceholder("Enter the value to test");
+  await openTool(page, "One-Sample t");
+  await expect(mu0).toHaveValue("");
+  await run(page);
+  await expect(page.locator(".toast")).toContainText("Enter the test value");
+  await page.locator(".modal select").first().selectOption("final");
+  await mu0.fill("52.5");
+  await run(page);
+  await expect(page.locator(".out-card").first()).toContainText("52.5");
+  await expect(page.locator(".modal")).toHaveCount(0);
+  await openTool(page, "One-Sample t");
+  await expect(mu0).toHaveValue("52.5");
+  await expect(page.locator(".modal select").first()).toHaveValue("final");
+});

@@ -68,6 +68,7 @@ impl VariableMeta {
         None
     }
 
+    /// `raw` is a user-defined missing value: one of the listed codes or inside a listed range.
     pub fn is_missing_code(&self, raw: &str) -> bool {
         if self.missing_codes.is_empty() {
             return false;
@@ -80,11 +81,32 @@ impl VariableMeta {
             return self
                 .missing_codes
                 .iter()
-                .filter_map(|c| c.trim().parse::<f64>().ok())
-                .any(|mc| (mc - v).abs() < 1e-12);
+                .any(|c| match c.trim().parse::<f64>() {
+                    Ok(mc) => (mc - v).abs() < 1e-12,
+                    Err(_) => parse_missing_range(c).is_some_and(|(lo, hi)| lo <= v && v <= hi),
+                });
         }
         false
     }
+}
+
+/// Reads a missing-value range: `97 THRU 99`, `LO THRU 0` or `90 THRU HI`.
+pub fn parse_missing_range(code: &str) -> Option<(f64, f64)> {
+    let mut words = code.split_whitespace();
+    let (lo, thru, hi) = (words.next()?, words.next()?, words.next()?);
+    if !thru.eq_ignore_ascii_case("thru") || words.next().is_some() {
+        return None;
+    }
+    let bound = |s: &str, short: &str, long: &str, open: f64| {
+        if s.eq_ignore_ascii_case(short) || s.eq_ignore_ascii_case(long) {
+            Some(open)
+        } else {
+            Dataset::parse_number(s)
+        }
+    };
+    let lo = bound(lo, "lo", "lowest", f64::NEG_INFINITY)?;
+    let hi = bound(hi, "hi", "highest", f64::INFINITY)?;
+    (lo <= hi).then_some((lo, hi))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

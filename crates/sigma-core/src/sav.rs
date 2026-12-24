@@ -1,4 +1,4 @@
-use crate::dataset::{ColumnData, Dataset, Measure, VarType, VariableMeta};
+use crate::dataset::{parse_missing_range, ColumnData, Dataset, Measure, VarType, VariableMeta};
 use flate2::read::ZlibDecoder;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -6,6 +6,18 @@ use std::io::Read;
 use std::path::Path;
 
 const SYSMIS_F64: f64 = -f64::MAX;
+/// LOWEST in missing-value ranges: the double just above the system-missing value.
+const LOWEST_F64: f64 = f64::from_bits(0xFFEF_FFFF_FFFF_FFFE);
+/// Range ends beyond this stand for LOWEST / HIGHEST.
+const OPEN_RANGE: f64 = 1e300;
+
+fn missing_number(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e14 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
+}
 
 struct Cursor<'a> {
     buf: &'a [u8],
@@ -141,15 +153,28 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
 
                 let mut missing_codes = Vec::new();
                 let abs_miss = n_missing.unsigned_abs() as usize;
-                for _ in 0..abs_miss {
-                    let mv = cur.read_f64()?;
-                    if n_missing > 0 && mv.is_finite() {
-                        if mv.fract() == 0.0 {
-                            missing_codes.push(format!("{}", mv as i64));
-                        } else {
-                            missing_codes.push(format!("{mv}"));
+                if vtype > 0 {
+                    // Text variables store each missing value as 8 padded characters
+                    for _ in 0..abs_miss {
+                        let code = String::from_utf8_lossy(cur.read_bytes(8)?).trim().to_string();
+                        if !code.is_empty() {
+                            missing_codes.push(code);
                         }
                     }
+                } else {
+                    let mut values = Vec::new();
+                    for _ in 0..abs_miss {
+                        values.push(cur.read_f64()?);
+                    }
+                    // A negative count means a range (low, high), then at most one single code
+                    if n_missing < 0 && values.len() >= 2 {
+                        let hi = values.remove(1);
+                        let lo = values.remove(0);
+                        let lo = if lo <= -OPEN_RANGE { "LO".to_string() } else { missing_number(lo) };
+                        let hi = if hi >= OPEN_RANGE { "HI".to_string() } else { missing_number(hi) };
+                        missing_codes.push(format!("{lo} THRU {hi}"));
+                    }
+                    missing_codes.extend(values.into_iter().filter(|v| v.is_finite()).map(missing_number));
                 }
 
                 if vtype == -1 {
@@ -632,16 +657,26 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
         let is_num = wm.str_width == 0;
         let lbl_bytes = truncate_utf8_bytes(&meta.label, 255);
         let has_lbl = if lbl_bytes.is_empty() { 0 } else { 1 };
-        let missing_nums: Vec<f64> = if is_num {
-            meta.missing_codes
-                .iter()
-                .filter_map(|c| Dataset::parse_number(c))
-                .take(3)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let n_missing = missing_nums.len() as i32;
+        // The format holds three single codes, or one range plus one single code
+        let mut missing_slots: Vec<[u8; 8]> = Vec::new();
+        let mut n_missing = 0i32;
+        if is_num {
+            let range = meta.missing_codes.iter().find_map(|c| parse_missing_range(c));
+            if let Some((lo, hi)) = range {
+                missing_slots.push((if lo.is_finite() { lo } else { LOWEST_F64 }).to_le_bytes());
+                missing_slots.push((if hi.is_finite() { hi } else { f64::MAX }).to_le_bytes());
+            }
+            let singles = meta.missing_codes.iter().filter_map(|c| Dataset::parse_number(c));
+            missing_slots.extend(singles.take(if range.is_some() { 1 } else { 3 }).map(f64::to_le_bytes));
+            n_missing = missing_slots.len() as i32 * if range.is_some() { -1 } else { 1 };
+        } else if wm.str_width == 8 {
+            for code in meta.missing_codes.iter().filter(|c| c.len() <= 8).take(3) {
+                let mut slot = [b' '; 8];
+                slot[..code.len()].copy_from_slice(code.as_bytes());
+                missing_slots.push(slot);
+            }
+            n_missing = missing_slots.len() as i32;
+        }
         let fmt: i32 = if is_num {
             (5 << 16) | (10 << 8) | (meta.decimals as i32 & 0xFF)
         } else {
@@ -663,8 +698,8 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
             out.extend(std::iter::repeat_n(b' ', pad));
         }
 
-        for mv in missing_nums {
-            push_f64(&mut out, mv);
+        for slot in missing_slots {
+            out.extend_from_slice(&slot);
         }
 
         // String continuation slots
@@ -739,7 +774,7 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
     push_i32(&mut out, 3);
     push_f64(&mut out, SYSMIS_F64);
     push_f64(&mut out, f64::MAX);
-    push_f64(&mut out, -f64::MAX * 0.5);
+    push_f64(&mut out, LOWEST_F64);
 
     // 6. Display Parameters (type 7, subtype 11 — Measure)
     push_i32(&mut out, 7);

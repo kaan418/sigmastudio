@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use sigma_core::dataset::{ClearScope, Dataset, GridSlice, VarType, VariableMeta};
 use sigma_core::io::{
-    load_golden_grid_json, read_csv_file, read_project_file, read_xlsx_file, write_csv_file,
-    write_project_file, write_xlsx_file,
+    list_excel_sheets, load_golden_grid_json, read_csv_bytes_noted, read_project_file,
+    read_xlsx_file_noted, write_csv_file, write_project_file, write_xlsx_file, ExcelSheet,
 };
 use sigma_core::pipeline::{
     apply_saved_columns, apply_transform_request, execute_analysis_with_views, ActiveFilter,
@@ -20,6 +20,7 @@ use sigma_core::sav::{read_sav_file, write_sav_file};
 use sigma_core::stats::{column_quick_peek, AnalysisResult, ColumnPeek};
 use sigma_core::syntax::parse_syntax_script;
 use sigma_core::transform::{append_rows, filter_indices, merge_join};
+use sigma_core::workspace::{merge_views, ViewTuple};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -63,18 +64,11 @@ struct OpenedProjectDto {
 
 struct WorkspaceSnapshot {
     dataset: Dataset,
-    split_col: Option<String>,
-    active_filter: Option<ActiveFilter>,
-    transform_history: Vec<String>,
-    recipe_steps: Vec<RecipeStep>,
+    views: ViewTuple,
+    /// Views right after the change this snapshot takes back; `None` when that change replaced
+    /// the whole dataset, so nothing set on the new data carries over.
+    base: Option<ViewTuple>,
 }
-
-type ViewTuple = (
-    Option<String>,
-    Option<ActiveFilter>,
-    Vec<String>,
-    Vec<RecipeStep>,
-);
 
 struct AppState {
     dataset: RwLock<Dataset>,
@@ -109,16 +103,61 @@ impl AppState {
         )
     }
 
+    fn restore_views(&self, views: ViewTuple) {
+        *write_lock(&self.split_col) = views.0;
+        *write_lock(&self.active_filter) = views.1;
+        *write_lock(&self.transform_history) = views.2;
+        *write_lock(&self.recipe_steps) = views.3;
+    }
+
+    /// Goes back to `snap` and returns the snapshot that takes this step back again.
+    fn swap_in(&self, snap: WorkspaceSnapshot) -> WorkspaceSnapshot {
+        let before = self.capture_views();
+        let old = std::mem::replace(&mut *write_lock(&self.dataset), snap.dataset);
+        let restored = match snap.base {
+            Some(ref base) => {
+                merge_views(snap.views, base, before.clone(), &old, &read_lock(&self.dataset))
+            }
+            None => snap.views,
+        };
+        self.restore_views(restored.clone());
+        WorkspaceSnapshot {
+            dataset: old,
+            views: before,
+            base: snap.base.is_some().then_some(restored),
+        }
+    }
+
+    /// Call after the change is made, with the data and views from before it.
     fn push_undo_with_views(&self, dataset: Dataset, views: ViewTuple) {
-        let (split_col, active_filter, transform_history, recipe_steps) = views;
+        let base = Some(self.capture_views());
+        self.push_snapshot(WorkspaceSnapshot { dataset, views, base });
+    }
+
+    /// Like `push_undo_with_views`, for changes that replace the whole dataset.
+    fn push_undo_replaced(&self, dataset: Dataset, views: ViewTuple) {
+        self.push_snapshot(WorkspaceSnapshot { dataset, views, base: None });
+    }
+
+    fn undo(&self) {
+        let prev = write_lock(&self.undo_stack).pop();
+        if let Some(prev) = prev {
+            let back = self.swap_in(prev);
+            write_lock(&self.redo_stack).push(back);
+        }
+    }
+
+    fn redo(&self) {
+        let next = write_lock(&self.redo_stack).pop();
+        if let Some(next) = next {
+            let back = self.swap_in(next);
+            write_lock(&self.undo_stack).push(back);
+        }
+    }
+
+    fn push_snapshot(&self, snapshot: WorkspaceSnapshot) {
         let mut u = write_lock(&self.undo_stack);
-        u.push(WorkspaceSnapshot {
-            dataset,
-            split_col,
-            active_filter,
-            transform_history,
-            recipe_steps,
-        });
+        u.push(snapshot);
         if u.len() > 25 {
             u.remove(0);
         }
@@ -203,6 +242,9 @@ struct DatasetMetaDto {
     split_col: Option<String>,
     active_filter_label: Option<String>,
     variables: Vec<VariableMeta>,
+    /// Something the user should know about the file just opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
 }
 
 fn meta_dto(state: &AppState) -> DatasetMetaDto {
@@ -226,6 +268,7 @@ fn meta_dto(state: &AppState) -> DatasetMetaDto {
         split_col,
         active_filter_label,
         variables: ds.variables.clone(),
+        notice: None,
     }
 }
 
@@ -459,43 +502,13 @@ fn update_variable(
 
 #[tauri::command]
 fn undo_action(state: State<AppState>) -> DatasetMetaDto {
-    let prev = write_lock(&state.undo_stack).pop();
-    if let Some(p) = prev {
-        let cur_views = state.capture_views();
-        let cur_ds = std::mem::replace(&mut *write_lock(&state.dataset), p.dataset);
-        *write_lock(&state.split_col) = p.split_col;
-        *write_lock(&state.active_filter) = p.active_filter;
-        *write_lock(&state.transform_history) = p.transform_history;
-        *write_lock(&state.recipe_steps) = p.recipe_steps;
-        write_lock(&state.redo_stack).push(WorkspaceSnapshot {
-            dataset: cur_ds,
-            split_col: cur_views.0,
-            active_filter: cur_views.1,
-            transform_history: cur_views.2,
-            recipe_steps: cur_views.3,
-        });
-    }
+    state.undo();
     meta_dto(&state)
 }
 
 #[tauri::command]
 fn redo_action(state: State<AppState>) -> DatasetMetaDto {
-    let nxt = write_lock(&state.redo_stack).pop();
-    if let Some(n) = nxt {
-        let cur_views = state.capture_views();
-        let cur_ds = std::mem::replace(&mut *write_lock(&state.dataset), n.dataset);
-        *write_lock(&state.split_col) = n.split_col;
-        *write_lock(&state.active_filter) = n.active_filter;
-        *write_lock(&state.transform_history) = n.transform_history;
-        *write_lock(&state.recipe_steps) = n.recipe_steps;
-        write_lock(&state.undo_stack).push(WorkspaceSnapshot {
-            dataset: cur_ds,
-            split_col: cur_views.0,
-            active_filter: cur_views.1,
-            transform_history: cur_views.2,
-            recipe_steps: cur_views.3,
-        });
-    }
+    state.redo();
     meta_dto(&state)
 }
 
@@ -504,7 +517,7 @@ fn new_blank_dataset(state: State<AppState>) -> DatasetMetaDto {
     let prev_views = state.capture_views();
     state.clear_views();
     let old = std::mem::replace(&mut *write_lock(&state.dataset), Dataset::new_empty());
-    state.push_undo_with_views(old, prev_views);
+    state.push_undo_replaced(old, prev_views);
     meta_dto(&state)
 }
 
@@ -522,7 +535,7 @@ fn load_sample_dataset(
     let prev_views = state.capture_views();
     state.clear_views();
     let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
-    state.push_undo_with_views(old, prev_views);
+    state.push_undo_replaced(old, prev_views);
     Ok(meta_dto(&state))
 }
 
@@ -560,7 +573,7 @@ fn open_sigma_project(state: State<AppState>, path: String) -> Result<OpenedProj
         *write_lock(&state.recipe_steps) = proj.recipe_steps;
         state.sync_views_after_schema_change(&proj.dataset);
         let old = std::mem::replace(&mut *write_lock(&state.dataset), proj.dataset);
-        state.push_undo_with_views(old, prev_views);
+        state.push_undo_replaced(old, prev_views);
         return Ok(OpenedProjectDto {
             meta: meta_dto(&state),
             outputs: proj.outputs,
@@ -571,7 +584,7 @@ fn open_sigma_project(state: State<AppState>, path: String) -> Result<OpenedProj
     let ds = read_project_file(Path::new(&path))?;
     state.clear_views();
     let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
-    state.push_undo_with_views(old, prev_views);
+    state.push_undo_replaced(old, prev_views);
     Ok(OpenedProjectDto {
         meta: meta_dto(&state),
         outputs: Vec::new(),
@@ -580,18 +593,26 @@ fn open_sigma_project(state: State<AppState>, path: String) -> Result<OpenedProj
 }
 
 fn load_dataset_from_path(p: &Path) -> Result<Dataset, String> {
+    load_dataset_noted(p, None).map(|(ds, _)| ds)
+}
+
+/// Loads a data file (`sheet` picks the worksheet of an Excel file) with an optional note for the user.
+fn load_dataset_noted(p: &Path, sheet: Option<&str>) -> Result<(Dataset, Option<String>), String> {
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     match ext.as_str() {
-        "csv" | "txt" | "tsv" | "tab" => read_csv_file(p),
-        "xlsx" | "xls" => read_xlsx_file(p),
-        "sav" => read_sav_file(p),
+        "csv" | "txt" | "tsv" | "tab" => {
+            let bytes = std::fs::read(p).map_err(|e| format!("Failed to read CSV: {e}"))?;
+            read_csv_bytes_noted(&bytes)
+        }
+        "xlsx" | "xls" => read_xlsx_file_noted(p, sheet),
+        "sav" => Ok((read_sav_file(p)?, None)),
         "sigma" | "sigmastudio" | "json" => {
             if let Ok(raw) = std::fs::read_to_string(p) {
                 if let Ok(proj) = serde_json::from_str::<SigmaProject>(&raw) {
-                    return Ok(proj.dataset);
+                    return Ok((proj.dataset, None));
                 }
             }
-            read_project_file(p)
+            Ok((read_project_file(p)?, None))
         }
         _ => Err("Supported formats: .sigma, .sav, .csv, .tsv, .tab, .txt, .xlsx, .xls, .sigmastudio".into()),
     }
@@ -664,14 +685,24 @@ fn merge_external_file(
     })
 }
 
+/// Worksheets with data in an Excel file, so the user can pick one.
 #[tauri::command]
-fn open_data_file(state: State<AppState>, path: String) -> Result<DatasetMetaDto, String> {
-    let ds = load_dataset_from_path(Path::new(&path))?;
+fn excel_sheets(path: String) -> Result<Vec<ExcelSheet>, String> {
+    list_excel_sheets(Path::new(&path))
+}
+
+#[tauri::command]
+fn open_data_file(
+    state: State<AppState>,
+    path: String,
+    sheet: Option<String>,
+) -> Result<DatasetMetaDto, String> {
+    let (ds, notice) = load_dataset_noted(Path::new(&path), sheet.as_deref())?;
     let prev_views = state.capture_views();
     state.clear_views();
     let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
-    state.push_undo_with_views(old, prev_views);
-    Ok(meta_dto(&state))
+    state.push_undo_replaced(old, prev_views);
+    Ok(DatasetMetaDto { notice, ..meta_dto(&state) })
 }
 
 #[tauri::command]
@@ -998,7 +1029,11 @@ fn apply_recipe_cmd(
     }
 
     let old_ds = std::mem::replace(&mut *write_lock(&state.dataset), work_ds);
-    state.push_undo_with_views(old_ds, prev_views);
+    if is_external {
+        state.push_undo_replaced(old_ds, prev_views);
+    } else {
+        state.push_undo_with_views(old_ds, prev_views);
+    }
 
     Ok(ApplyRecipeDto {
         meta: meta_dto(&state),
@@ -1174,6 +1209,7 @@ pub fn run() {
             new_blank_dataset,
             load_sample_dataset,
             open_data_file,
+            excel_sheets,
             inspect_external_file,
             merge_external_file,
             save_data_file,
@@ -1202,6 +1238,33 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Edit a cell, then switch a filter on, then undo: the filter must stay.
+    #[test]
+    fn undo_keeps_a_filter_set_after_the_edit() {
+        let state = AppState::new();
+        let edit = |v: &str| {
+            let mut ds = read_lock(&state.dataset).clone();
+            ds.set_cell(0, 0, v).unwrap();
+            let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
+            state.push_undo(old);
+        };
+        edit("1");
+        edit("2");
+        let name = read_lock(&state.dataset).variables[0].name.clone();
+        let filter = ActiveFilter::new(name, "not_missing".into(), String::new());
+        *write_lock(&state.active_filter) = Some(filter.clone());
+        state.undo();
+        assert_eq!(read_lock(&state.dataset).columns[0].raw_string(0), "1");
+        assert_eq!(*read_lock(&state.active_filter), Some(filter.clone()));
+        state.redo();
+        assert_eq!(read_lock(&state.dataset).columns[0].raw_string(0), "2");
+        assert_eq!(*read_lock(&state.active_filter), Some(filter));
+        // The first edit created the variable: without it there is nothing to filter on.
+        state.undo();
+        state.undo();
+        assert_eq!(*read_lock(&state.active_filter), None);
+    }
 
     #[test]
     fn launch_args_give_file_and_position() {

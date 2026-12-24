@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sigma_core::dataset::{ClearScope, Dataset, VarType, VariableMeta};
-use sigma_core::io::{load_golden_grid_json, read_csv_bytes, write_csv_string};
+use sigma_core::io::{load_golden_grid_json, read_csv_bytes_noted, write_csv_string};
 use sigma_core::pipeline::{
     apply_saved_columns, apply_transform_request, execute_analysis_with_views, ActiveFilter,
     AnalysisRequest, TransformRequest,
@@ -17,6 +17,7 @@ use sigma_core::sav::{read_sav_bytes, write_sav_bytes};
 use sigma_core::stats::column_quick_peek;
 use sigma_core::syntax::parse_syntax_script;
 use sigma_core::transform::{append_rows, filter_indices, merge_join};
+use sigma_core::workspace::{merge_views, ViewTuple};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
@@ -62,6 +63,9 @@ struct DatasetMetaDto {
     split_col: Option<String>,
     active_filter_label: Option<String>,
     variables: Vec<VariableMeta>,
+    /// Something the user should know about the file just opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -86,18 +90,11 @@ struct ApplyRecipeDto {
 
 struct WorkspaceSnapshot {
     dataset: Dataset,
-    split_col: Option<String>,
-    active_filter: Option<ActiveFilter>,
-    transform_history: Vec<String>,
-    recipe_steps: Vec<RecipeStep>,
+    views: ViewTuple,
+    /// Views right after the change this snapshot takes back; `None` when that change replaced
+    /// the whole dataset, so nothing set on the new data carries over.
+    base: Option<ViewTuple>,
 }
-
-type ViewTuple = (
-    Option<String>,
-    Option<ActiveFilter>,
-    Vec<String>,
-    Vec<RecipeStep>,
-);
 
 fn to_js_err(msg: String) -> JsValue {
     JsValue::from_str(&msg)
@@ -128,6 +125,11 @@ fn file_basename(name: &str) -> &str {
 }
 
 fn load_dataset_from_bytes(file_name: &str, bytes: &[u8]) -> Result<Dataset, String> {
+    load_dataset_noted(file_name, bytes).map(|(ds, _)| ds)
+}
+
+/// Loads an uploaded data file with an optional note for the user.
+fn load_dataset_noted(file_name: &str, bytes: &[u8]) -> Result<(Dataset, Option<String>), String> {
     if bytes.len() > MAX_UPLOAD_BYTES {
         return Err(format!(
             "File size ({} bytes) exceeds the 50 MB browser demo limit.",
@@ -136,15 +138,16 @@ fn load_dataset_from_bytes(file_name: &str, bytes: &[u8]) -> Result<Dataset, Str
     }
     let ext = file_extension_lower(file_name);
     match ext.as_str() {
-        "csv" | "txt" | "tsv" | "tab" => read_csv_bytes(bytes),
-        "sav" => read_sav_bytes(bytes),
+        "csv" | "txt" | "tsv" | "tab" => read_csv_bytes_noted(bytes),
+        "sav" => Ok((read_sav_bytes(bytes)?, None)),
         "sigma" | "sigmastudio" | "json" => {
             let text = std::str::from_utf8(bytes)
                 .map_err(|_| "File is not valid UTF-8 JSON.".to_string())?;
             if let Ok(proj) = serde_json::from_str::<SigmaProject>(text) {
-                return Ok(proj.dataset);
+                return Ok((proj.dataset, None));
             }
             serde_json::from_str::<Dataset>(text)
+                .map(|ds| (ds, None))
                 .map_err(|e| format!("Invalid .sigmastudio file: {e}"))
         }
         "xlsx" | "xls" => Err(
@@ -184,15 +187,36 @@ impl WasmWorkspace {
         )
     }
 
+    /// Goes back to `snap` and returns the snapshot that takes this step back again.
+    fn swap_in(&mut self, snap: WorkspaceSnapshot) -> WorkspaceSnapshot {
+        let before = self.capture_views();
+        let old = std::mem::replace(&mut self.dataset, snap.dataset);
+        let restored = match snap.base {
+            Some(ref base) => merge_views(snap.views, base, before.clone(), &old, &self.dataset),
+            None => snap.views,
+        };
+        (self.split_col, self.active_filter, self.transform_history, self.recipe_steps) =
+            restored.clone();
+        WorkspaceSnapshot {
+            dataset: old,
+            views: before,
+            base: snap.base.is_some().then_some(restored),
+        }
+    }
+
+    /// Call after the change is made, with the data and views from before it.
     fn push_undo_with_views(&mut self, dataset: Dataset, views: ViewTuple) {
-        let (split_col, active_filter, transform_history, recipe_steps) = views;
-        self.undo_stack.push(WorkspaceSnapshot {
-            dataset,
-            split_col,
-            active_filter,
-            transform_history,
-            recipe_steps,
-        });
+        let base = Some(self.capture_views());
+        self.push_snapshot(WorkspaceSnapshot { dataset, views, base });
+    }
+
+    /// Like `push_undo_with_views`, for changes that replace the whole dataset.
+    fn push_undo_replaced(&mut self, dataset: Dataset, views: ViewTuple) {
+        self.push_snapshot(WorkspaceSnapshot { dataset, views, base: None });
+    }
+
+    fn push_snapshot(&mut self, snapshot: WorkspaceSnapshot) {
+        self.undo_stack.push(snapshot);
         if self.undo_stack.len() > 25 {
             self.undo_stack.remove(0);
         }
@@ -274,6 +298,7 @@ impl WasmWorkspace {
             split_col: self.split_col.clone(),
             active_filter_label,
             variables: self.dataset.variables.clone(),
+            notice: None,
         }
     }
 
@@ -501,39 +526,17 @@ impl WasmWorkspace {
     }
 
     pub fn inner_undo_action(&mut self) -> Result<String, String> {
-        if let Some(p) = self.undo_stack.pop() {
-            let cur_views = self.capture_views();
-            let cur_ds = std::mem::replace(&mut self.dataset, p.dataset);
-            self.split_col = p.split_col;
-            self.active_filter = p.active_filter;
-            self.transform_history = p.transform_history;
-            self.recipe_steps = p.recipe_steps;
-            self.redo_stack.push(WorkspaceSnapshot {
-                dataset: cur_ds,
-                split_col: cur_views.0,
-                active_filter: cur_views.1,
-                transform_history: cur_views.2,
-                recipe_steps: cur_views.3,
-            });
+        if let Some(prev) = self.undo_stack.pop() {
+            let back = self.swap_in(prev);
+            self.redo_stack.push(back);
         }
         to_json(&self.meta_dto())
     }
 
     pub fn inner_redo_action(&mut self) -> Result<String, String> {
-        if let Some(n) = self.redo_stack.pop() {
-            let cur_views = self.capture_views();
-            let cur_ds = std::mem::replace(&mut self.dataset, n.dataset);
-            self.split_col = n.split_col;
-            self.active_filter = n.active_filter;
-            self.transform_history = n.transform_history;
-            self.recipe_steps = n.recipe_steps;
-            self.undo_stack.push(WorkspaceSnapshot {
-                dataset: cur_ds,
-                split_col: cur_views.0,
-                active_filter: cur_views.1,
-                transform_history: cur_views.2,
-                recipe_steps: cur_views.3,
-            });
+        if let Some(next) = self.redo_stack.pop() {
+            let back = self.swap_in(next);
+            self.undo_stack.push(back);
         }
         to_json(&self.meta_dto())
     }
@@ -542,7 +545,7 @@ impl WasmWorkspace {
         let prev_views = self.capture_views();
         self.clear_views();
         let old = std::mem::replace(&mut self.dataset, Dataset::new_empty());
-        self.push_undo_with_views(old, prev_views);
+        self.push_undo_replaced(old, prev_views);
         to_json(&self.meta_dto())
     }
 
@@ -556,17 +559,17 @@ impl WasmWorkspace {
         let prev_views = self.capture_views();
         self.clear_views();
         let old = std::mem::replace(&mut self.dataset, ds);
-        self.push_undo_with_views(old, prev_views);
+        self.push_undo_replaced(old, prev_views);
         to_json(&self.meta_dto())
     }
 
     pub fn inner_open_data_bytes(&mut self, file_name: &str, bytes: &[u8]) -> Result<String, String> {
-        let ds = load_dataset_from_bytes(file_name, bytes)?;
+        let (ds, notice) = load_dataset_noted(file_name, bytes)?;
         let prev_views = self.capture_views();
         self.clear_views();
         let old = std::mem::replace(&mut self.dataset, ds);
-        self.push_undo_with_views(old, prev_views);
-        to_json(&self.meta_dto())
+        self.push_undo_replaced(old, prev_views);
+        to_json(&DatasetMetaDto { notice, ..self.meta_dto() })
     }
 
     pub fn inner_open_sigma_project_str(&mut self, raw: &str) -> Result<String, String> {
@@ -581,7 +584,7 @@ impl WasmWorkspace {
             self.recipe_steps = proj.recipe_steps;
             let old = std::mem::replace(&mut self.dataset, proj.dataset);
             self.sync_views_after_schema_change();
-            self.push_undo_with_views(old, prev_views);
+            self.push_undo_replaced(old, prev_views);
             return to_json(&OpenedProjectDto {
                 meta: self.meta_dto(),
                 outputs: proj.outputs,
@@ -592,7 +595,7 @@ impl WasmWorkspace {
             serde_json::from_str(raw).map_err(|e| format!("Invalid .sigmastudio file: {e}"))?;
         self.clear_views();
         let old = std::mem::replace(&mut self.dataset, ds);
-        self.push_undo_with_views(old, prev_views);
+        self.push_undo_replaced(old, prev_views);
         to_json(&OpenedProjectDto {
             meta: self.meta_dto(),
             outputs: Vec::new(),
@@ -960,7 +963,11 @@ impl WasmWorkspace {
         }
 
         let old_ds = std::mem::replace(&mut self.dataset, work_ds);
-        self.push_undo_with_views(old_ds, prev_views);
+        if is_external {
+            self.push_undo_replaced(old_ds, prev_views);
+        } else {
+            self.push_undo_with_views(old_ds, prev_views);
+        }
 
         to_json(&ApplyRecipeDto {
             meta: self.meta_dto(),

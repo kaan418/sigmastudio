@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
 import { Trash2 } from "lucide-react";
 import type { Measure, VarType, VariableMeta } from "../types";
 
 interface VariableViewPaneProps {
   allVars: VariableMeta[];
-  dataRev: number;
-  onUpdateVariable: (idx: number, updated: VariableMeta) => void;
+  onUpdateVariable: (idx: number, updated: VariableMeta) => void | Promise<void>;
   onOpenValueLabels: (idx: number) => void;
   onDeleteColumn: (idx: number, name: string) => void;
   onInsertVariableAt: (idx: number) => void;
@@ -22,9 +21,66 @@ const DEFAULT_VAR_META = (name: string): VariableMeta => ({
   measure: "Scale",
 });
 
+interface CellInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "value"> {
+  value: string;
+  onCommit: (text: string) => void | Promise<void>;
+}
+
+/** Text field that keeps what is being typed while the table refreshes, and saves it on leaving. */
+function CellInput({ value, onCommit, ...rest }: CellInputProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      {...rest}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+      onBlur={async () => {
+        if (draft === null) return;
+        if (draft !== value) await onCommit(draft);
+        // Show the saved value, unless the field was changed again meanwhile.
+        setDraft((cur) => (cur === draft ? null : cur));
+      }}
+    />
+  );
+}
+
+/** Decimals field: every valid number is saved at once, so the arrows show their effect. */
+function DecimalsInput({ value, onCommit, label }: { value: number; onCommit: (n: number) => void; label: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      aria-label={label}
+      min={0}
+      max={8}
+      value={draft ?? value}
+      onChange={(e) => {
+        const text = e.target.value;
+        setDraft(text);
+        const n = Number(text);
+        if (text !== "" && Number.isInteger(n) && n >= 0 && n <= 8 && n !== value) onCommit(n);
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  );
+}
+
+/** A missing code of a numeric variable: a number, or a range such as `97 THRU 99` or `LO THRU 0`. */
+function isNumericMissingCode(code: string): boolean {
+  const isNum = (s: string) => s !== "" && Number.isFinite(Number(s));
+  const range = /^(\S+)\s+thru\s+(\S+)$/i.exec(code);
+  if (!range) return isNum(code);
+  const [, lo, hi] = range;
+  const openLo = /^(lo|lowest)$/i.test(lo);
+  const openHi = /^(hi|highest)$/i.test(hi);
+  return (openLo || isNum(lo)) && (openHi || isNum(hi)) && (openLo || openHi || Number(lo) <= Number(hi));
+}
+
 export function VariableViewPane({
   allVars,
-  dataRev,
   onUpdateVariable,
   onOpenValueLabels,
   onDeleteColumn,
@@ -161,28 +217,23 @@ export function VariableViewPane({
             if (!v) {
               return (
                 <tr
-                  key={`passive-var-${idx}-${dataRev}`}
+                  key={idx}
                   className="passive"
                   onContextMenu={(e) => openCtxMenu(e, idx)}
                 >
                   {rowHeader(idx)}
                   <td>
-                    <input
+                    <CellInput
                       aria-label={`Name for new variable ${idx + 1}`}
                       placeholder="New variable..."
-                      defaultValue=""
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          (e.currentTarget as HTMLInputElement).blur();
-                        }
-                      }}
-                      onBlur={(e) => {
-                        const nextName = e.target.value.trim();
+                      value=""
+                      onCommit={(text) => {
+                        const nextName = text.trim();
                         if (!nextName) return;
                         if (idx >= displayCount - 5) {
                           setVarFloor((f) => Math.max(f, idx + 40));
                         }
-                        onUpdateVariable(idx, DEFAULT_VAR_META(nextName));
+                        return onUpdateVariable(idx, DEFAULT_VAR_META(nextName));
                       }}
                     />
                   </td>
@@ -199,21 +250,17 @@ export function VariableViewPane({
             const entries = Object.entries(v.value_labels);
             return (
               <tr
-                key={`${v.name}-${idx}-${dataRev}`}
+                key={idx}
                 onContextMenu={(e) => openCtxMenu(e, idx)}
               >
                 {rowHeader(idx)}
                 <td>
-                  <input
+                  <CellInput
                     aria-label={`Name for variable ${idx + 1}`}
-                    defaultValue={v.name}
-                    onBlur={(e) => {
-                      const nextName = e.target.value.trim();
-                      if (nextName && nextName !== v.name) {
-                        onUpdateVariable(idx, { ...v, name: nextName });
-                      } else {
-                        e.target.value = v.name;
-                      }
+                    value={v.name}
+                    onCommit={(text) => {
+                      const nextName = text.trim();
+                      if (nextName && nextName !== v.name) return onUpdateVariable(idx, { ...v, name: nextName });
                     }}
                   />
                 </td>
@@ -228,24 +275,17 @@ export function VariableViewPane({
                   </select>
                 </td>
                 <td>
-                  <input
-                    type="number"
-                    aria-label={`Decimals for ${v.name}`}
-                    min={0}
-                    max={8}
+                  <DecimalsInput
+                    label={`Decimals for ${v.name}`}
                     value={v.decimals}
-                    onChange={(e) => onUpdateVariable(idx, { ...v, decimals: parseInt(e.target.value, 10) || 0 })}
+                    onCommit={(n) => onUpdateVariable(idx, { ...v, decimals: n })}
                   />
                 </td>
                 <td>
-                  <input
+                  <CellInput
                     aria-label={`Label for ${v.name}`}
-                    defaultValue={v.label}
-                    onBlur={(e) => {
-                      if (e.target.value !== v.label) {
-                        onUpdateVariable(idx, { ...v, label: e.target.value });
-                      }
-                    }}
+                    value={v.label}
+                    onCommit={(text) => onUpdateVariable(idx, { ...v, label: text })}
                   />
                 </td>
                 <td>
@@ -259,15 +299,20 @@ export function VariableViewPane({
                   </button>
                 </td>
                 <td>
-                  <input
+                  <CellInput
                     aria-label={`Missing codes for ${v.name}`}
-                    defaultValue={v.missing_codes.join(", ")}
+                    value={v.missing_codes.join(", ")}
                     placeholder="e.g. 99, -1"
-                    onBlur={(e) => {
-                      const codes = e.target.value.split(",").map((s) => s.trim()).filter(Boolean);
-                      if (codes.join(",") !== v.missing_codes.join(",")) {
-                        onUpdateVariable(idx, { ...v, missing_codes: codes });
+                    title="Codes that count as missing, separated by commas. A range is written 97 THRU 99."
+                    onCommit={(text) => {
+                      const codes = text.split(",").map((s) => s.trim()).filter(Boolean);
+                      if (codes.join(",") === v.missing_codes.join(",")) return;
+                      const bad = v.var_type === "Numeric" && codes.find((c) => !isNumericMissingCode(c));
+                      if (bad) {
+                        onNotify(`'${bad}' is not a number. A range is written 97 THRU 99.`, true);
+                        return;
                       }
+                      return onUpdateVariable(idx, { ...v, missing_codes: codes });
                     }}
                   />
                 </td>
