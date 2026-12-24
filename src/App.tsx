@@ -58,6 +58,15 @@ const GRID_WINDOW_SIZE = 400;
 const GRID_WINDOW_BUFFER = 80;
 const PASSIVE_BLOCK = 40;
 
+/** Says so when a pasted first row became the column names. */
+function pasteMessage(before: DatasetMetaDto | null, after: DatasetMetaDto, r: number, c: number): string {
+  const name = after.variables[0]?.name ?? "";
+  const named = r === 0 && c === 0 && name !== before?.variables[0]?.name && !/^VAR\d+$/.test(name);
+  return named
+    ? "Pasted; the first row became the column names. If it is data, press Ctrl+Z and add a row of names above it"
+    : `Pasted clipboard block at R${r + 1}C${c + 1}`;
+}
+
 export default function App() {
   const [view, setView] = useState<ViewMode>("data");
   const [dark, setDark] = useState(false);
@@ -749,10 +758,10 @@ export default function App() {
       e.preventDefault();
       const b = selectionBounds(selection);
       await safeRun(async () => {
-        await api.pasteTsv(b.r1, b.c1, text);
+        const pasted = await api.pasteTsv(b.r1, b.c1, text);
         await refreshData();
         setIsDirty(true);
-        notify(`Pasted clipboard block at R${b.r1 + 1}C${b.c1 + 1}`);
+        notify(pasteMessage(meta, pasted, b.r1, b.c1));
       });
     };
     window.addEventListener("paste", onPaste);
@@ -1009,10 +1018,10 @@ export default function App() {
 
   const handlePasteText = (r: number, c: number, text: string) =>
     safeRun(async () => {
-      await api.pasteTsv(r, c, text);
+      const pasted = await api.pasteTsv(r, c, text);
       await refreshData();
       setIsDirty(true);
-      notify(`Pasted clipboard block at R${r + 1}C${c + 1}`);
+      notify(pasteMessage(meta, pasted, r, c));
     });
 
   const handleClearRange = (r1: number, c1: number, r2: number, c2: number) => {

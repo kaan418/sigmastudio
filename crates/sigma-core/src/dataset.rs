@@ -17,6 +17,9 @@ pub enum Measure {
 pub const MAX_GRID_ROWS: usize = 1_000_000;
 pub const MAX_GRID_COLS: usize = 5_000;
 
+/// Written in many files where a value is missing.
+pub const MISSING_WORDS: [&str; 9] = ["NA", "N/A", "n/a", "#N/A", "NaN", "nan", "NULL", "null", "."];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VariableMeta {
     pub name: String,
@@ -587,7 +590,13 @@ impl Dataset {
             return false;
         }
         let head: Vec<&str> = lines[0].split('\t').collect();
-        head.iter().all(|h| !h.trim().is_empty() && Self::parse_number(h).is_none())
+        // "NA" or "-" in a number column is a first case with a missing value, not a name
+        let is_name = |h: &str| {
+            Self::parse_number(h).is_none()
+                && h.contains(char::is_alphabetic)
+                && !MISSING_WORDS.iter().any(|w| w.eq_ignore_ascii_case(h.trim()))
+        };
+        head.iter().all(|h| is_name(h))
             && (0..head.len()).any(|c| {
                 let mut below = lines[1..].iter().filter_map(|l| l.split('\t').nth(c)).filter(|v| !v.trim().is_empty()).peekable();
                 below.peek().is_some() && below.all(|v| Self::parse_number(v).is_some())

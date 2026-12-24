@@ -1211,7 +1211,7 @@ pub fn execute_analysis_with_views(
         result.r_code = escape_names_for_r(&result.r_code, request);
         // Without na.strings, R would count blank text cells as an extra "" category.
         result.r_code = format!(
-            "# data <- read.csv(\"file.csv\", check.names = FALSE, na.strings = c(\"\", \"NA\"))\n{}",
+            "# data <- read.csv(\"file.csv\", check.names = FALSE, na.strings = c(\"\", \"NA\"))  # read.csv2 if the file has ; between columns\n{}",
             result.r_code
         );
     }
@@ -1758,6 +1758,11 @@ const FORMULA_BUILTINS: [&str; 7] = ["abs", "sqrt", "ln", "log", "log10", "exp",
 
 fn walk_formula_tokens(formula: &str, map: Option<&HashMap<String, String>>) -> (Vec<String>, String) {
     let chars: Vec<char> = formula.chars().collect();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let in_formula = |name: &str| {
+        let plain = name.chars().all(|c| is_word(c) || c == ' ') && name.starts_with(|c: char| c.is_alphabetic() || c == '_');
+        if plain { name.to_string() } else { format!("[{name}]") }
+    };
     let mut idents = Vec::new();
     let mut rewritten = String::with_capacity(formula.len());
     let mut i = 0;
@@ -1787,10 +1792,32 @@ fn walk_formula_tokens(formula: &str, map: Option<&HashMap<String, String>>) -> 
             for ch in &chars[start..i] {
                 rewritten.push(*ch);
             }
+        } else if let Some(len) = matches!(c, '[' | '`' | '"' | '\'')
+            .then(|| chars[i + 1..].iter().position(|&x| x == if c == '[' { ']' } else { c }))
+            .flatten()
+        {
+            let ident: String = chars[i + 1..i + 1 + len].iter().collect();
+            match map.and_then(|mp| mp.get(&ident)) {
+                Some(m) => rewritten.push_str(&in_formula(m)),
+                None => rewritten.extend(&chars[i..i + len + 2]),
+            }
+            if !idents.contains(&ident) {
+                idents.push(ident);
+            }
+            i += len + 2;
         } else if c.is_alphabetic() || c == '_' {
             let start = i;
-            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+            while i < chars.len() && is_word(chars[i]) {
                 i += 1;
+            }
+            // Words side by side are one name with spaces in it ("Exam Score 2")
+            loop {
+                let gap = chars[i..].iter().take_while(|&&x| x == ' ').count();
+                let word = chars[i + gap..].iter().take_while(|&&x| is_word(x)).count();
+                if gap == 0 || word == 0 {
+                    break;
+                }
+                i += gap + word;
             }
             let ident: String = chars[start..i].iter().collect();
             let mut look = i;
@@ -1806,7 +1833,7 @@ fn walk_formula_tokens(formula: &str, map: Option<&HashMap<String, String>>) -> 
                     idents.push(ident.clone());
                 }
                 if let Some(m) = map.and_then(|mp| mp.get(&ident)) {
-                    rewritten.push_str(m);
+                    rewritten.push_str(&in_formula(m));
                 } else {
                     rewritten.push_str(&ident);
                 }

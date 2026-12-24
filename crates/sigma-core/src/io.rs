@@ -1,4 +1,4 @@
-use crate::dataset::{ColumnData, Dataset, Measure, VariableMeta};
+use crate::dataset::{ColumnData, Dataset, Measure, VariableMeta, MISSING_WORDS};
 #[cfg(feature = "excel")]
 use calamine::{open_workbook_auto, Data, ExcelDateTime, Range, Reader, SheetType, SheetVisible};
 use encoding_rs::{Encoding, WINDOWS_1254};
@@ -46,15 +46,21 @@ fn rename_repeated_headers(headers: &mut [String]) -> Vec<String> {
 
 /// Turns the first row of a file into column names. Returns the names, whether that row is data
 /// after all (a file without names), and what the user should know about it.
-fn column_names(first_row: &[String], n_cols: usize) -> (Vec<String>, bool, Vec<String>) {
+fn column_names(first_row: &[String], second_row: &[String], n_cols: usize) -> (Vec<String>, bool, Vec<String>) {
     let auto_name = |i: usize| format!("VAR{:02}", i + 1);
     let filled: Vec<&String> = first_row.iter().filter(|h| !h.is_empty()).collect();
     let numbers: Vec<f64> = filled.iter().filter_map(|h| Dataset::parse_number(h)).collect();
     let mut notes = Vec::new();
     if !filled.is_empty() && numbers.len() == filled.len() {
-        // Numbers counting up by one (2024, 2025, 2026) are names; other numbers are data
+        // Numbers counting up by one (1, 2, 3) are names, and so are different years above values
+        // that are not years; other numbers are data
         let counting = numbers.len() > 1 && numbers.windows(2).all(|w| w[1] - w[0] == 1.0);
-        if !counting {
+        let is_year = |v: &f64| v.fract() == 0.0 && (1900.0..=2100.0).contains(v);
+        let below: Vec<f64> = second_row.iter().filter_map(|v| Dataset::parse_number(v)).collect();
+        let years = numbers.iter().enumerate().all(|(i, v)| is_year(v) && !numbers[..i].contains(v))
+            && !below.is_empty()
+            && !below.iter().all(is_year);
+        if !counting && !years {
             notes.push(format!(
                 "The first row holds only numbers, so it was kept as data and the columns were named {}...",
                 auto_name(0)
@@ -82,12 +88,11 @@ fn column_names(first_row: &[String], n_cols: usize) -> (Vec<String>, bool, Vec<
 /// Values such as "NA" in a text column are marked as missing codes, so they stay visible in the
 /// data but do not become a group of their own.
 fn mark_missing_words(ds: &mut Dataset) -> Option<String> {
-    const WORDS: [&str; 9] = ["NA", "N/A", "n/a", "#N/A", "NaN", "nan", "NULL", "null", "."];
     let mut marked = Vec::new();
     for (meta, col) in ds.variables.iter_mut().zip(&ds.columns) {
         if let ColumnData::Text(v) = col {
             let found: Vec<&str> =
-                WORDS.into_iter().filter(|w| v.iter().any(|c| c.as_deref() == Some(*w))).collect();
+                MISSING_WORDS.into_iter().filter(|w| v.iter().any(|c| c.as_deref() == Some(*w))).collect();
             if !found.is_empty() {
                 marked.push(format!("{} in {}", found.join(", "), meta.name));
                 meta.missing_codes.extend(found.into_iter().map(String::from));
@@ -224,7 +229,8 @@ fn read_csv_str_noted(raw: &str) -> Result<(Dataset, Option<String>), String> {
     let filled = |row: &Vec<String>| row.iter().rposition(|f| !f.is_empty()).map_or(0, |i| i + 1);
     let named = str_rows[0].len();
     let n_cols = str_rows.iter().map(filled).max().unwrap_or(0).max(named);
-    let (headers, first_is_data, mut notes) = column_names(&str_rows[0], n_cols);
+    let (headers, first_is_data, mut notes) =
+        column_names(&str_rows[0], str_rows.get(1).map_or(&[], Vec::as_slice), n_cols);
     if n_cols > named {
         let row = str_rows.iter().position(|r| filled(r) > named).unwrap_or(0) + 1;
         let delimiter_hint = if delimiter == b',' {
@@ -260,12 +266,22 @@ pub fn write_csv_string(ds: &Dataset) -> Result<String, String> {
 
 /// `decimal_comma` writes `3,5;4,25` as spreadsheets expect where a comma is the decimal sign.
 fn write_csv_with(ds: &Dataset, decimal_comma: bool) -> Result<String, String> {
-    let mut wtr = csv::WriterBuilder::new()
-        .delimiter(if decimal_comma { b';' } else { b',' })
-        .from_writer(Vec::new());
+    let delimiter = if decimal_comma { b';' } else { b',' };
     let headers: Vec<&str> = ds.variables.iter().map(|v| v.name.as_str()).collect();
-    wtr.write_record(&headers)
+    // A lone column called "Boy, cm" must not look like two columns when the file is opened again
+    let quote_name = headers.len() == 1 && headers[0].contains([',', ';', '\t']);
+    let mut head = csv::WriterBuilder::new()
+        .delimiter(delimiter)
+        .quote_style(if quote_name { csv::QuoteStyle::Always } else { csv::QuoteStyle::Necessary })
+        .from_writer(Vec::new());
+    head.write_record(&headers)
         .map_err(|e| format!("CSV write error: {e}"))?;
+    let head = head
+        .into_inner()
+        .map_err(|e| format!("CSV flush error: {e}"))?;
+    let mut wtr = csv::WriterBuilder::new()
+        .delimiter(delimiter)
+        .from_writer(head);
     for r in 0..ds.n_rows {
         let rec: Vec<String> = ds
             .columns
@@ -323,8 +339,8 @@ pub fn list_excel_sheets(path: &Path) -> Result<Vec<ExcelSheet>, String> {
         let range = wb.worksheet_range(&name).map_err(|e| format!("Failed to read sheet '{name}': {e}"))?;
         if !range.is_empty() {
             let (rows, cols) = range.get_size();
-            let first: Vec<String> = range.rows().next().unwrap_or(&[]).iter().map(cell_to_string).collect();
-            let has_names = !column_names(&first, cols).1;
+            let row = |i: usize| -> Vec<String> { range.rows().nth(i).unwrap_or(&[]).iter().map(cell_to_string).collect() };
+            let has_names = !column_names(&row(0), &row(1), cols).1;
             sheets.push(ExcelSheet { name, rows: rows - usize::from(has_names), cols });
         }
     }
@@ -365,7 +381,8 @@ fn dataset_from_range(range: &Range<Data>) -> Result<(Dataset, Option<String>), 
         .iter()
         .map(cell_to_string)
         .collect();
-    let (headers, first_is_data, mut notes) = column_names(&first, first.len());
+    let second: Vec<String> = range.rows().nth(1).unwrap_or(&[]).iter().map(cell_to_string).collect();
+    let (headers, first_is_data, mut notes) = column_names(&first, &second, first.len());
     if !first_is_data {
         rows_iter.next();
     }

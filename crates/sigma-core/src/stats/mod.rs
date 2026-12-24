@@ -426,6 +426,23 @@ pub(crate) fn norm_p_value(z: f64, alt: &str) -> f64 {
     }
 }
 
+/// Above this many groups a pairwise table has thousands of rows that nobody can read; the grouping
+/// variable is then usually an ID or a measurement.
+pub(crate) const MAX_POST_HOC_GROUPS: usize = 50;
+
+pub(crate) fn post_hoc_left_out(grp_col: &str, k: usize) -> AssumptionGuard {
+    AssumptionGuard {
+        severity: "warning".into(),
+        assumption: "Post-Hoc Tables Left Out".into(),
+        message: format!(
+            "'{grp_col}' has {k} different values, which would make {} pairs. Check that it is really the grouping variable.",
+            k * (k - 1) / 2
+        ),
+        action_label: None,
+        action_request: None,
+    }
+}
+
 /// Chi-square quantile by bracketing and bisection on the CDF. The library's own search stops early
 /// for large degrees of freedom (341.33 instead of 341.40 at df = 300, p = .95).
 pub(crate) fn chi2_quantile(p: f64, df: f64) -> f64 {

@@ -321,7 +321,8 @@ pub fn recode_column(
         Range(f64, f64, String),
     }
 
-    let number = |s: &str| Dataset::parse_number(s);
+    // `-inf..2` and `2..inf` are open-ended
+    let number = |s: &str| Dataset::parse_number(s).or_else(|| s.trim().parse::<f64>().ok().filter(|v| v.is_infinite()));
     let mut rules = Vec::new();
     let mut otherwise: Option<String> = None;
     for line in rules_text.lines() {

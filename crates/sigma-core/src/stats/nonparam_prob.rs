@@ -323,7 +323,8 @@ pub fn kruskal_wallis_with_opts(
         },
     ];
 
-    if show_dunn && k >= 3 {
+    let too_many = show_dunn && k > crate::stats::MAX_POST_HOC_GROUPS;
+    if show_dunn && k >= 3 && !too_many {
         let base_var = ((n * (n + 1.0) / 12.0) - tie / (12.0 * (n - 1.0))).max(1e-12);
         let mut pair_meta: Vec<(&str, &str, f64, f64)> = Vec::new();
         let mut raw_ps = Vec::new();
@@ -379,7 +380,8 @@ pub fn kruskal_wallis_with_opts(
         r_code: format!("kruskal.test(`{val_col}` ~ as.factor(`{grp_col}`), data = data)"),
         spss_syntax: format!("NPAR TESTS /K-W={val_col} BY {grp_col}(1 {k})."),
         save_columns: None,
-        guards: Vec::new(), sample_note: None })
+        guards: if too_many { vec![crate::stats::post_hoc_left_out(grp_col, k)] } else { Vec::new() },
+        sample_note: None })
 }
 
 pub fn friedman_test(ds: &Dataset, cols: &[String], alpha: f64) -> Result<AnalysisResult, String> {

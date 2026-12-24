@@ -577,7 +577,7 @@ fn levene_anova(groups: &[Vec<f64>], use_median: bool) -> Result<(f64, f64), Str
     Ok((lev_f, lev_p))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OneWayAnovaOptions {
     pub show_tukey: bool,
     pub show_bonferroni: bool,
@@ -812,6 +812,21 @@ pub fn one_way_anova_configured(
     groups.sort_by(|a, b| crate::dataset::compare_levels(&a.0, &b.0));
 
     let k = groups.len();
+    let without_pairs = OneWayAnovaOptions {
+        show_tukey: false,
+        show_bonferroni: false,
+        show_games_howell: false,
+        show_holm: false,
+        show_fdr: false,
+        show_lsd: false,
+        show_scheffe: false,
+        show_tamhane_t2: false,
+        show_dunnett: false,
+        show_duncan: false,
+        ..opts.clone()
+    };
+    let too_many = k > crate::stats::MAX_POST_HOC_GROUPS && *opts != without_pairs;
+    let opts = if too_many { &without_pairs } else { opts };
     let raw_groups: Vec<Vec<f64>> = groups.iter().map(|(_, g)| g.clone()).collect();
     let core = one_way_anova_core(&raw_groups)?;
     let n_total = core.df_between + core.df_within + 1;
@@ -1527,6 +1542,9 @@ pub fn one_way_anova_configured(
         save_columns: None,
         guards: {
             let mut guards = crate::stats::guards::check_one_way_anova(&groups, selected_lev_p, val_col, grp_col, alpha);
+            if too_many {
+                guards.push(crate::stats::post_hoc_left_out(grp_col, k));
+            }
             let unequal = opts.show_welch || opts.show_brown_forsythe || opts.show_games_howell || opts.show_tamhane_t2;
             if unequal && !(lone.is_empty() && flat.is_empty()) {
                 let mut why = Vec::new();

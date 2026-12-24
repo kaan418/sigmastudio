@@ -252,3 +252,58 @@ fn pasting_a_header_wider_than_the_sheet_is_refused_untouched() {
     assert!(ds.paste_tsv(0, 0, &format!("{}\n1", head.join("\t"))).is_err());
     assert_eq!(ds.columns.len(), 1);
 }
+#[test]
+fn year_headers_are_names_and_first_cases_are_not() {
+    let names = |csv: &str| data(csv).variables.iter().map(|v| v.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names("2024,2023,2022\n5,6,7\n8,9,10\n"), ["2024", "2023", "2022"]);
+    assert_eq!(names(",2018,2020\n1,5,6\n2,8,9\n"), ["VAR01", "2018", "2020"]);
+    // Birth years are data, and so are measurements
+    assert_eq!(names("1998,2001\n1999,2003\n"), ["VAR01", "VAR02"]);
+    assert_eq!(names("12.5,30\n13,31\n"), ["VAR01", "VAR02"]);
+
+    let paste = |t: &str| {
+        let mut ds = Dataset::new_blank(0, 0);
+        ds.paste_tsv(0, 0, t).unwrap();
+        (ds.n_rows, ds.variables[0].name.clone())
+    };
+    assert_eq!(paste("Ad\tPuan\nAli\t7\nCan\t8").0, 2);
+    for t in ["Ali\tNA\nVeli\t7\nCan\t8", "NA\n5\n7", "Kad\u{131}n\t-\nErkek\t12\nErkek\t13"] {
+        assert_eq!(paste(t), (3, "VAR01".into()), "{t}");
+    }
+}
+#[test]
+fn one_column_csv_with_a_comma_in_its_name() {
+    let mut ds = data("Boy\n180.5\n170.2\n");
+    ds.variables[0].name = "Boy, cm".into();
+    let path = std::env::temp_dir().join("sigma_boy_cm.csv");
+    for decimal_comma in [true, false] {
+        write_csv_file_for(&ds, &path, decimal_comma).unwrap();
+        let back = sigma_core::io::read_csv_file(&path).unwrap();
+        assert_eq!((back.variables.len(), back.variables[0].name.as_str()), (1, "Boy, cm"));
+        assert_eq!(num(&back, "Boy, cm"), [Some(180.5), Some(170.2)]);
+    }
+    std::fs::remove_file(path).ok();
+}
+#[test]
+fn an_id_as_group_gives_no_giant_pair_table() {
+    let rows: String = (0..60).map(|i| format!("k{i},{}\n", (i * 37) % 61)).collect();
+    let ds = data(&format!("id,x\n{rows}k0,3\nk1,9\n"));
+    for q in [r#"{"kind":"KruskalWallis","val_col":"x","grp_col":"id","show_dunn":true}"#, r#"{"kind":"OneWayAnova","val_col":"x","grp_col":"id","show_tukey":true}"#] {
+        let r = run(&ds, q);
+        assert!(r.tables.iter().all(|t| t.rows.len() <= 61), "{q}");
+        assert!(r.guards.iter().any(|g| g.assumption == "Post-Hoc Tables Left Out"), "{q}");
+    }
+}
+#[test]
+fn recode_open_ranges() {
+    let mut ds = data("x\n1\n2\n3\n");
+    transform(&mut ds, r#"{"kind":"Recode","src_col":"x","target_col":"y","rules_text":"-inf..2 -> 0\n2..inf -> 1"}"#).unwrap();
+    assert_eq!(num(&ds, "y"), [Some(0.0), Some(0.0), Some(1.0)]);
+}
+#[test]
+fn recipes_know_names_with_spaces() {
+    use sigma_core::pipeline::{formula_identifiers, remap_formula_identifiers};
+    assert_eq!(formula_identifiers("Exam Score 2*2 + sqrt([Pre-Test]) - log (x) + 1e-5"), ["Exam Score 2", "Pre-Test", "x"]);
+    let map = [("Exam Score", "Not"), ("Pre-Test", "\u{d6}n Test"), ("x", "Son-Test")].map(|(a, b)| (a.to_string(), b.to_string())).into();
+    assert_eq!(remap_formula_identifiers("Exam Score * 2 - [Pre-Test] + x/3", &map), "Not * 2 - \u{d6}n Test + [Son-Test]/3");
+}
