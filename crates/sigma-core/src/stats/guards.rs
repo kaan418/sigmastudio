@@ -1,4 +1,4 @@
-use crate::dataset::{Dataset, Measure};
+use crate::dataset::{ColumnData, Dataset, Measure};
 use crate::stats::descriptive::shapiro_wilk;
 use crate::stats::AssumptionGuard;
 
@@ -140,6 +140,32 @@ pub(crate) fn check_paired_t(
         }
     }
     out
+}
+
+/// Groups kept side by side (one column of scores per group) end up with a score column picked as
+/// the grouping variable: a number without labels, whose groups hold hardly more than one row each.
+pub(crate) fn check_scores_as_groups(
+    ds: &Dataset,
+    grp_idx: usize,
+    groups: &[(String, Vec<f64>)],
+) -> Option<AssumptionGuard> {
+    let meta = &ds.variables[grp_idx];
+    if !matches!(ds.columns[grp_idx], ColumnData::Numeric(_)) || !meta.value_labels.is_empty() {
+        return None;
+    }
+    let n: usize = groups.iter().map(|(_, g)| g.len()).sum();
+    let single = groups.iter().filter(|(_, g)| g.len() == 1).count();
+    (groups.len() >= 3 && 2 * single >= groups.len() && n < 3 * groups.len()).then(|| AssumptionGuard {
+        severity: "warning".into(),
+        assumption: "Grouping Variable".into(),
+        message: format!(
+            "'{0}' splits {n} rows into {1} groups, {single} of them with a single row, so it looks like scores rather than group names. If each column holds one group, run Data > Stack Columns first and group by the new column.",
+            meta.name,
+            groups.len()
+        ),
+        action_label: None,
+        action_request: None,
+    })
 }
 
 pub(crate) fn check_one_way_anova(

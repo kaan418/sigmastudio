@@ -164,3 +164,26 @@ test("copied cells carry real numbers for Excel", async ({ page }) => {
   expect(html).toContain("<td>2026-12-25</td>");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("007\t2.5\t2026-12-25\n1-2\t8.37\t2026-12-26");
 });
+
+test("a new result is shown even when an older one was being read", async ({ page }) => {
+  const cards = page.locator(".out-card");
+  for (const n of [1, 2, 3]) {
+    await openTool(page, "Descriptive Statistics");
+    await run(page).click();
+    await expect(cards).toHaveCount(n);
+  }
+  const main = page.locator(".output-main");
+  await main.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  // Closing or re-running an older result keeps the place
+  await cards.last().getByRole("button", { name: "Re-run" }).click();
+  await expect(page.locator(".toast")).toContainText("Re-ran");
+  expect(await main.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  await openTool(page, "Histogram");
+  await run(page).click();
+  await expect(cards).toHaveCount(4);
+  await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(cards.first()).toContainText("Histogram");
+  await page.waitForTimeout(500);
+  expect(await main.evaluate((el) => el.scrollTop)).toBe(0);
+});

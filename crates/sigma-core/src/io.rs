@@ -1,6 +1,6 @@
 use crate::dataset::{ColumnData, Dataset, Measure, VariableMeta, MISSING_WORDS};
 #[cfg(feature = "excel")]
-use calamine::{open_workbook_auto, Data, ExcelDateTime, Range, Reader, SheetType, SheetVisible};
+use calamine::{open_workbook_auto_from_rs, Data, ExcelDateTime, Range, Reader, SheetType, SheetVisible};
 use encoding_rs::{Encoding, WINDOWS_1254};
 #[cfg(feature = "excel")]
 use rust_xlsxwriter::Workbook;
@@ -327,7 +327,45 @@ pub struct ExcelSheet {
 /// Visible worksheets that hold data, in workbook order.
 #[cfg(feature = "excel")]
 pub fn list_excel_sheets(path: &Path) -> Result<Vec<ExcelSheet>, String> {
-    let mut wb = open_workbook_auto(path).map_err(|e| format!("Failed to open Excel: {e}"))?;
+    list_excel_sheets_bytes(&read_excel_file(path)?)
+}
+
+#[cfg(feature = "excel")]
+fn read_excel_file(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("Failed to open Excel: {e}"))
+}
+
+/// The text of a file that only carries an Excel ending: some programs save tab-separated text as
+/// `.xls` or `.xlsx`. `None` for a real workbook.
+#[cfg(feature = "excel")]
+fn text_named_excel(bytes: &[u8]) -> Result<Option<String>, String> {
+    const ZIP: &[u8] = b"PK\x03\x04";
+    const OLE: &[u8] = &[0xd0, 0xcf, 0x11, 0xe0];
+    if [ZIP, OLE].iter().any(|magic| bytes.starts_with(magic)) {
+        return Ok(None);
+    }
+    let text = decode_text_bytes(bytes);
+    let start = text.trim_start_matches('\u{feff}').trim_start();
+    if start.is_empty() {
+        return Err("This file is empty.".into());
+    }
+    if start.starts_with('<') {
+        return Err("This file has an Excel ending but holds a web page or XML. Open it in Excel and save it as .xlsx first.".into());
+    }
+    if text.contains('\0') {
+        return Err("This file has an Excel ending but is not an Excel workbook, or it is damaged.".into());
+    }
+    Ok(Some(text))
+}
+
+/// Like [`list_excel_sheets`], for a file already in memory. Empty for a text file with an Excel ending.
+#[cfg(feature = "excel")]
+pub fn list_excel_sheets_bytes(bytes: &[u8]) -> Result<Vec<ExcelSheet>, String> {
+    if text_named_excel(bytes)?.is_some() {
+        return Ok(Vec::new());
+    }
+    let mut wb = open_workbook_auto_from_rs(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("Failed to open Excel: {e}"))?;
     let names: Vec<String> = wb
         .sheets_metadata()
         .iter()
@@ -357,15 +395,28 @@ pub fn read_xlsx_file(path: &Path) -> Result<Dataset, String> {
 /// names had to change.
 #[cfg(feature = "excel")]
 pub fn read_xlsx_file_noted(path: &Path, sheet: Option<&str>) -> Result<(Dataset, Option<String>), String> {
+    read_xlsx_bytes_noted(&read_excel_file(path)?, sheet)
+}
+
+/// Like [`read_xlsx_file_noted`], for a file already in memory.
+#[cfg(feature = "excel")]
+pub fn read_xlsx_bytes_noted(bytes: &[u8], sheet: Option<&str>) -> Result<(Dataset, Option<String>), String> {
+    if let Some(text) = text_named_excel(bytes)? {
+        let (ds, note) = read_csv_str_noted(&text)?;
+        let mut notes = vec!["This file has an Excel ending but holds plain text, so it was read as text".to_string()];
+        notes.extend(note);
+        return Ok((ds, joined_notes(notes)));
+    }
     let sheet_name = match sheet {
         Some(name) => name.to_string(),
-        None => list_excel_sheets(path)?
+        None => list_excel_sheets_bytes(bytes)?
             .into_iter()
             .next()
             .map(|s| s.name)
             .ok_or_else(|| "Excel workbook has no sheet with data".to_string())?,
     };
-    let mut wb = open_workbook_auto(path).map_err(|e| format!("Failed to open Excel: {e}"))?;
+    let mut wb = open_workbook_auto_from_rs(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("Failed to open Excel: {e}"))?;
     let range = wb
         .worksheet_range(&sheet_name)
         .map_err(|e| format!("Failed to read sheet: {e}"))?;

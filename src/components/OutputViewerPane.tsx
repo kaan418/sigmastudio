@@ -1,5 +1,5 @@
 import { Compass, Copy, Download, FileText, PanelLeftClose, PanelLeftOpen, Palette, Printer, RotateCw, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { AnalysisResult, ChartSpec, DialogKind, OutputItem } from "../types";
 import { ANALYSIS_CATALOG } from "./dialogs/catalog";
 import { EChartBox, PLOT_THEMES } from "./EChartBox";
@@ -72,6 +72,14 @@ export function OutputViewerPane({
     }
   };
 
+  // A new result goes on top: show it, also when an older one was being read.
+  const mainRef = useRef<HTMLDivElement>(null);
+  const shownCount = useRef(outputs.length);
+  useLayoutEffect(() => {
+    if (outputs.length > shownCount.current) mainRef.current?.scrollTo(0, 0);
+    shownCount.current = outputs.length;
+  }, [outputs.length]);
+
   return (
     <div className="output-layout">
       {treeCollapsed ? (
@@ -124,7 +132,7 @@ export function OutputViewerPane({
           </div>
         </aside>
       )}
-      <div className="output-main" role="region" aria-label="Analysis Results">
+      <div className="output-main" ref={mainRef} role="region" aria-label="Analysis Results">
         {outputs.length === 0 && (
           <div className="welcome-card">
             <div style={{ display: "flex", justifyContent: "center" }}><SigmaLogo size={42} /></div>

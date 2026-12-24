@@ -1308,8 +1308,19 @@ fn compute_sample_note(ds: &Dataset, request: &AnalysisRequest) -> Option<String
         AnalysisRequest::SummarizedTest { .. }
         | AnalysisRequest::Probability { .. }
         | AnalysisRequest::PowerAnalysis { .. }
-        | AnalysisRequest::MissingPattern { .. }
-        | AnalysisRequest::Graph { .. } => None,
+        | AnalysisRequest::MissingPattern { .. } => None,
+
+        AnalysisRequest::Graph { graph_type, x_col, y_col, grp_col, .. } => {
+            let y = y_col.as_deref().filter(|s| !s.is_empty());
+            let grp = grp_col.as_deref().filter(|s| !s.is_empty());
+            let mut used = vec![(x_col.as_str(), !matches!(graph_type.as_str(), "bar" | "pareto"))];
+            match graph_type.as_str() {
+                "scatter" | "bar" => used.extend(y.map(|c| (c, true))),
+                "boxplot" | "interval_plot" => used.extend(grp.map(|c| (c, false))),
+                _ => {}
+            }
+            listwise_note(used)
+        }
 
         AnalysisRequest::Descriptives { columns, grp_col, .. } => {
             let mut min_n = usize::MAX;

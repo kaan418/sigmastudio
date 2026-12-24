@@ -828,7 +828,11 @@ pub fn one_way_anova_configured(
     let too_many = k > crate::stats::MAX_POST_HOC_GROUPS && *opts != without_pairs;
     let opts = if too_many { &without_pairs } else { opts };
     let raw_groups: Vec<Vec<f64>> = groups.iter().map(|(_, g)| g.clone()).collect();
-    let core = one_way_anova_core(&raw_groups)?;
+    let scores = crate::stats::guards::check_scores_as_groups(ds, g_idx, &groups);
+    let core = one_way_anova_core(&raw_groups).map_err(|e| match &scores {
+        Some(g) => g.message.clone(),
+        None => e,
+    })?;
     let n_total = core.df_between + core.df_within + 1;
     let ss_b = core.ss_between;
     let ss_w = core.ss_within;
@@ -1541,7 +1545,8 @@ pub fn one_way_anova_configured(
         ),
         save_columns: None,
         guards: {
-            let mut guards = crate::stats::guards::check_one_way_anova(&groups, selected_lev_p, val_col, grp_col, alpha);
+            let mut guards: Vec<_> = scores.into_iter().collect();
+            guards.extend(crate::stats::guards::check_one_way_anova(&groups, selected_lev_p, val_col, grp_col, alpha));
             if too_many {
                 guards.push(crate::stats::post_hoc_left_out(grp_col, k));
             }

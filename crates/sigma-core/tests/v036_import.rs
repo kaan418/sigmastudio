@@ -185,3 +185,32 @@ fn empty_and_tiny_inputs_do_not_panic() {
         let _ = read_csv_bytes(bytes).map(|ds| assert_eq!(ds.n_rows, 0));
     }
 }
+
+#[test]
+fn text_saved_with_an_excel_ending_opens_as_text() {
+    use sigma_core::io::{list_excel_sheets_bytes, read_xlsx_bytes_noted, write_xlsx_file};
+    for bytes in [utf16("62\t69\r\n68\t61\r\n", false), b"62\t69\r\n68\t61\r\n".to_vec()] {
+        assert!(list_excel_sheets_bytes(&bytes).unwrap().is_empty());
+        let (ds, note) = read_xlsx_bytes_noted(&bytes, None).unwrap();
+        assert_eq!((numbers(&ds, 0), numbers(&ds, 1)), (vec![62.0, 68.0], vec![69.0, 61.0]));
+        assert!(note.unwrap().starts_with("This file has an Excel ending but holds plain text"));
+    }
+    // "PK" alone is a column name, not a workbook
+    assert_eq!(names(&read_xlsx_bytes_noted(b"PK;Puan\n1;2\n", None).unwrap().0), ["PK", "Puan"]);
+    let refused = |bytes: &[u8], why: &str| {
+        let e = read_xlsx_bytes_noted(bytes, None).unwrap_err();
+        assert!(e.contains(why), "{e}");
+        assert_eq!(list_excel_sheets_bytes(bytes).unwrap_err(), e);
+    };
+    refused(b"", "empty");
+    refused(b"<html><table><tr><td>1</td></tr></table></html>", "web page");
+    refused(&[1, 0, 2, 0, 3, 0], "not an Excel workbook");
+    refused(b"PK\x03\x04broken", "Failed to open Excel");
+
+    let path = std::env::temp_dir().join(format!("sigma_real_{}.xlsx", std::process::id()));
+    write_xlsx_file(&read_csv_str("a,b\n1,2\n3,4\n").unwrap(), &path).unwrap();
+    let real = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(list_excel_sheets_bytes(&real).unwrap()[0].rows, 2);
+    assert_eq!(read_xlsx_bytes_noted(&real, None).unwrap().1, None);
+}

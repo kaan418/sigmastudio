@@ -200,10 +200,14 @@ pub fn standalone_graph(
             let mut lowers = Vec::new();
             let mut uppers = Vec::new();
             let mut rows = Vec::new();
+            let mut lone = Vec::new();
 
             for (lbl, sub) in ds.split_by_column(gc)? {
                 let vs = sub.numeric_values(x_col)?;
-                if vs.len() < 2 { continue; }
+                if vs.len() < 2 {
+                    if !vs.is_empty() { lone.push(lbl); }
+                    continue;
+                }
                 let n = vs.len();
                 let m = mean(&vs);
                 let sd = sample_var(&vs).sqrt();
@@ -227,9 +231,14 @@ pub fn standalone_graph(
                 ]);
             }
             if labels.is_empty() { return Err("Need groups with at least 2 numeric values.".into()); }
+            let left_out = if lone.is_empty() {
+                String::new()
+            } else {
+                format!(" Not shown, because one value gives no interval: {}.", lone.join(", "))
+            };
             Ok(AnalysisResult {
                 title: format!("Interval Plot ({pct}% CI) — {x_col} by {gc}"),
-                decision: format!("Computed {pct}% confidence intervals for group means of {x_col} across {} groups.", labels.len()),
+                decision: format!("Computed {pct}% confidence intervals for group means of {x_col} across {} groups.{left_out}", labels.len()),
                 apa: None, reject_h0: None, decision_tone: None,
                 tables: vec![StatTable {
                     caption: format!("Group Means & {pct}% Confidence Intervals"),

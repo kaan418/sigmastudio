@@ -380,7 +380,10 @@ pub fn kruskal_wallis_with_opts(
         r_code: format!("kruskal.test(`{val_col}` ~ as.factor(`{grp_col}`), data = data)"),
         spss_syntax: format!("NPAR TESTS /K-W={val_col} BY {grp_col}(1 {k})."),
         save_columns: None,
-        guards: if too_many { vec![crate::stats::post_hoc_left_out(grp_col, k)] } else { Vec::new() },
+        guards: crate::stats::guards::check_scores_as_groups(ds, gi, &groups)
+            .into_iter()
+            .chain(too_many.then(|| crate::stats::post_hoc_left_out(grp_col, k)))
+            .collect(),
         sample_note: None })
 }
 

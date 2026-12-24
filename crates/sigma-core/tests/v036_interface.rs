@@ -178,3 +178,61 @@ fn mixed_model_labels_information_criteria_by_method() {
         assert!((get(&format!("AIC ({name})")) - want).abs() < 1e-3);
     }
 }
+
+fn from_csv(text: &str) -> Dataset {
+    sigma_core::io::read_csv_str(text).unwrap()
+}
+
+#[test]
+fn charts_say_how_many_rows_are_left_out() {
+    let ds = from_csv("x,y,g\n1,2,a\n2,,a\n3,5,b\n,6,b\n5,9,\n6,11,b\n7,12,a\n");
+    let note = |g: &str, y: Option<&str>, grp: Option<&str>, x: &str| {
+        run(&ds, serde_json::json!({"kind": "Graph", "graph_type": g, "x_col": x, "y_col": y, "grp_col": grp})).sample_note.unwrap()
+    };
+    for g in ["histogram", "dotplot", "pp_plot", "qq_plot"] {
+        assert_eq!(note(g, None, None, "x"), "Sample: N = 6 (1 row excluded due to missing values)", "{g}");
+    }
+    assert!(note("boxplot", None, None, "x").contains("N = 6 (1 "));
+    assert!(note("boxplot", None, Some("g"), "x").contains("N = 5 (2 "));
+    assert!(note("interval_plot", None, Some("g"), "x").contains("N = 5 (2 "));
+    assert!(note("scatter", Some("y"), None, "x").contains("N = 5 (2 "));
+    assert!(note("bar", Some("y"), None, "g").contains("N = 5 (2 "));
+    assert!(note("bar", None, None, "g").contains("N = 6 (1 "));
+    assert!(note("pareto", None, None, "g").contains("N = 6 (1 "));
+    // The note and the chart count the same rows
+    let r = run(&ds, serde_json::json!({"kind": "Graph", "graph_type": "scatter", "x_col": "x", "y_col": "y"}));
+    assert!(r.decision.starts_with("N = 5 pairs"), "{}", r.decision);
+}
+
+#[test]
+fn interval_plot_names_groups_with_one_value() {
+    let ds = from_csv("x,g\n1,a\n2,a\n3,b\n4,c\n6,c\n");
+    let r = run(&ds, serde_json::json!({"kind": "Graph", "graph_type": "interval_plot", "x_col": "x", "grp_col": "g"}));
+    assert!(r.decision.ends_with("Not shown, because one value gives no interval: b."), "{}", r.decision);
+}
+
+#[test]
+fn a_score_column_as_group_is_flagged() {
+    let flagged = |csv: &str, kind: &str| {
+        run(&from_csv(csv), serde_json::json!({"kind": kind, "val_col": "A", "grp_col": "B"}))
+            .guards
+            .iter()
+            .any(|g| g.assumption == "Grouping Variable" && g.message.contains("Stack Columns"))
+    };
+    let scores = "A,B\n62,69\n68,61\n55,75\n71,69\n66,58\n74,61\n";
+    let codes = "A,B\n62,1\n68,1\n55,2\n71,2\n66,3\n74,3\n";
+    let doses = "A,B\n62,0.5\n68,0.5\n55,1\n71,1\n66,1\n74,2\n70,2\n61,2\n59,4\n";
+    let names = "A,B\n62,a\n68,b\n55,c\n71,d\n66,e\n74,e\n";
+    for kind in ["OneWayAnova", "KruskalWallis"] {
+        assert!(flagged(scores, kind), "{kind}");
+        for fine in [codes, doses, names] {
+            assert!(!flagged(fine, kind), "{kind}: {fine}");
+        }
+    }
+
+    // Every score different: ANOVA cannot run at all and says why
+    let ds = from_csv("A,B\n62,69\n68,61\n55,75\n71,64\n");
+    let req: AnalysisRequest = serde_json::from_value(serde_json::json!({"kind": "OneWayAnova", "val_col": "A", "grp_col": "B"})).unwrap();
+    let e = execute_analysis_with_views(&ds, &req, None, None).unwrap_err();
+    assert!(e.contains("Stack Columns"), "{e}");
+}
