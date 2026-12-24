@@ -124,6 +124,29 @@ export default function App() {
   const loadGenRef = useRef(0);
   const dragModeRef = useRef<null | "cell" | "row" | "col">(null);
   const headerDraggedRef = useRef(false);
+  const focusFromKeysRef = useRef(false);
+
+  useEffect(() => {
+    let keysLast = false;
+    const onPointer = () => {
+      keysLast = false;
+      focusFromKeysRef.current = false;
+    };
+    const onKey = () => {
+      keysLast = true;
+    };
+    const onFocus = () => {
+      focusFromKeysRef.current = keysLast;
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("focusin", onFocus);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("focusin", onFocus);
+    };
+  }, []);
 
   useEffect(() => {
     isDirtyRef.current = isDirty;
@@ -569,9 +592,9 @@ export default function App() {
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName?.toLowerCase();
       const inInput = tag === "input" || tag === "textarea" || tag === "select";
-      // A button reached with the keyboard keeps its own keys; one clicked with the mouse does not hold the sheet back.
-      const onButton = targetEl?.closest?.("button, a, summary")?.matches(":focus-visible") ?? false;
-      if (onButton && ["Enter", " ", "Tab"].includes(e.key)) return;
+      // A button reached with the keyboard keeps its own keys. After a mouse click on one, Enter belongs
+      // to the sheet: pressing it must not undo or run something a second time.
+      if (focusFromKeysRef.current && targetEl?.closest?.("button, a, summary") && ["Enter", " ", "Tab"].includes(e.key)) return;
       if (inInput || openMenu || dialog || paletteOpen || wizardOpen || plotStudioTarget || recipeOpen || syntaxOpen || aboutOpen || updaterOpen || addVarModal) return;
 
       // Global Undo / Redo

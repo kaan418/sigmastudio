@@ -132,6 +132,20 @@ test("keyboard focus stays with a button and AltGr characters start typing", asy
   await page.keyboard.press("Enter");
   await expect(page.locator(".modal")).toContainText("Descriptive");
   await expect(page.locator(".inline-input")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // After a mouse click on Undo, Enter opens the cell instead of undoing again
+  await cell(page, 0, 0).click();
+  for (const value of ["x", "y"]) {
+    await page.keyboard.type(value);
+    await page.keyboard.press("Enter");
+  }
+  await expect(cell(page, 1, 0)).toHaveText("y");
+  await page.locator(".toolbar button[title*=Undo]").click();
+  await expect(cell(page, 1, 0)).toHaveText("POL-1002");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".inline-input")).toHaveCount(1);
+  await expect(cell(page, 0, 0)).toHaveText("x");
 });
 
 test("copied cells carry real numbers for Excel", async ({ page }) => {
