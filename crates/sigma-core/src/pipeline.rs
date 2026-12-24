@@ -1208,6 +1208,7 @@ pub fn execute_analysis_with_views(
     }
     finalize_p_display(&mut result);
     if !result.r_code.is_empty() {
+        result.r_code = escape_names_for_r(&result.r_code, request);
         // Without na.strings, R would count blank text cells as an extra "" category.
         result.r_code = format!(
             "# data <- read.csv(\"file.csv\", check.names = FALSE, na.strings = c(\"\", \"NA\"))\n{}",
@@ -1216,6 +1217,32 @@ pub fn execute_analysis_with_views(
     }
 
     Ok((result, filter_idxs))
+}
+
+/// A quote, backslash or backtick inside a variable or group name would end the R string early.
+fn escape_names_for_r(code: &str, request: &AnalysisRequest) -> String {
+    fn names(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(s) if s.contains(['"', '\\', '`']) => out.push(s.clone()),
+            serde_json::Value::Array(a) => a.iter().for_each(|x| names(x, out)),
+            serde_json::Value::Object(o) => o.iter().for_each(|(k, x)| {
+                names(&serde_json::Value::String(k.clone()), out);
+                names(x, out);
+            }),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    if let Ok(v) = serde_json::to_value(request) {
+        names(&v, &mut found);
+    }
+    found.sort();
+    found.dedup();
+    found.iter().fold(code.to_string(), |code, n| {
+        let slashes = n.replace('\\', "\\\\");
+        code.replace(&format!("\"{n}\""), &format!("\"{}\"", slashes.replace('"', "\\\"")))
+            .replace(&format!("`{n}`"), &format!("`{}`", slashes.replace('`', "\\`")))
+    })
 }
 
 fn fmt_excl_word(excl: usize) -> &'static str {
@@ -1516,23 +1543,7 @@ fn compute_sample_note(ds: &Dataset, request: &AnalysisRequest) -> Option<String
 
         AnalysisRequest::OneWayAnova { val_col, grp_col, .. }
         | AnalysisRequest::KruskalWallis { val_col, grp_col, .. } => {
-            let vi = ds.col_index(val_col)?;
-            let gi = ds.col_index(grp_col)?;
-            let mut grp_counts: std::collections::HashMap<String, usize> =
-                std::collections::HashMap::new();
-            for r in 0..total {
-                if ds.valid_numeric_at(vi, r).is_some() {
-                    if let Some(g) = ds.valid_text_at(gi, r) {
-                        *grp_counts.entry(g).or_insert(0) += 1;
-                    }
-                }
-            }
-            let used: usize = grp_counts.values().filter(|&&c| c >= 2).sum();
-            let excluded = total.saturating_sub(used);
-            Some(format!(
-                "Sample: N = {used} ({excluded} {} excluded due to missing values or singleton groups; {total} active rows)",
-                fmt_excl_word(excluded)
-            ))
+            listwise_note(vec![(val_col.as_str(), true), (grp_col.as_str(), false)])
         }
 
         AnalysisRequest::Means { val_col, grp_col } => {

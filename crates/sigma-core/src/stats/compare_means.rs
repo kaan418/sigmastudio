@@ -497,11 +497,11 @@ pub struct OneWayAnovaCore {
 /// High-precision One-Way ANOVA core using compensated within-group and between-group
 /// sums of squares (resilient to stiffness / many constant leading digits such as NIST AtmWtAg).
 pub fn one_way_anova_core(groups: &[Vec<f64>]) -> Result<OneWayAnovaCore, String> {
-    if groups.len() < 2 || groups.iter().any(|g| g.len() < 2) {
-        return Err("One-Way ANOVA requires at least 2 groups with ≥ 2 observations each.".into());
-    }
     let k = groups.len();
     let n_total: usize = groups.iter().map(|g| g.len()).sum();
+    if k < 2 || groups.iter().any(|g| g.is_empty()) || n_total <= k {
+        return Err("One-Way ANOVA requires at least 2 groups, and at least one of them with 2 or more observations.".into());
+    }
     let all_vals: Vec<f64> = groups.iter().flat_map(|g| g.iter().copied()).collect();
     let grand = mean(&all_vals);
 
@@ -808,11 +808,8 @@ pub fn one_way_anova_configured(
             map.entry(gl).or_default().push(v);
         }
     }
-    let mut groups: Vec<(String, Vec<f64>)> = map.into_iter().filter(|(_, v)| v.len() >= 2).collect();
+    let mut groups: Vec<(String, Vec<f64>)> = map.into_iter().collect();
     groups.sort_by(|a, b| crate::dataset::compare_levels(&a.0, &b.0));
-    if groups.len() < 2 {
-        return Err("One-Way ANOVA requires at least 2 groups with ≥ 2 observations each.".into());
-    }
 
     let k = groups.len();
     let raw_groups: Vec<Vec<f64>> = groups.iter().map(|(_, g)| g.clone()).collect();
@@ -843,8 +840,16 @@ pub fn one_way_anova_configured(
         lev_mean_p
     };
 
+    // Welch and Brown-Forsythe weigh every group by its own variance, so each group needs one.
+    let lone: Vec<&str> = groups.iter().filter(|(_, g)| g.len() < 2).map(|(n, _)| n.as_str()).collect();
+    let flat: Vec<&str> = groups
+        .iter()
+        .filter(|(_, g)| g.len() >= 2 && sample_var(g) <= 0.0)
+        .map(|(n, _)| n.as_str())
+        .collect();
+
     // Welch ANOVA
-    let ws: Vec<f64> = groups.iter().map(|(_, g)| g.len() as f64 / sample_var(g).max(1e-12)).collect();
+    let ws: Vec<f64> = groups.iter().map(|(_, g)| g.len() as f64 / sample_var(g)).collect();
     let w_sum: f64 = ws.iter().sum();
     let x_w: f64 = groups.iter().zip(ws.iter()).map(|((_, g), w)| w * mean(g)).sum::<f64>() / w_sum;
     let f_w_num: f64 = groups.iter().zip(ws.iter()).map(|((_, g), w)| w * (mean(g) - x_w).powi(2)).sum::<f64>() / df_b;
@@ -852,7 +857,11 @@ pub fn one_way_anova_configured(
     let kf = k as f64;
     let f_welch = f_w_num / (1.0 + (2.0 * (kf - 2.0) / (kf * kf - 1.0)) * lam);
     let df2_w = if lam > 0.0 { (kf * kf - 1.0) / (3.0 * lam) } else { df_w };
-    let p_welch = 1.0 - FisherSnedecor::new(df_b, df2_w).map_err(|e| e.to_string())?.cdf(f_welch);
+    let (f_welch, df2_w, p_welch) = if lone.is_empty() && flat.is_empty() {
+        (f_welch, df2_w, 1.0 - FisherSnedecor::new(df_b, df2_w).map_err(|e| e.to_string())?.cdf(f_welch))
+    } else {
+        (f64::NAN, f64::NAN, f64::NAN)
+    };
 
     // Brown-Forsythe Robust ANOVA (F*)
     let n_tot_f = n_total as f64;
@@ -872,10 +881,12 @@ pub fn one_way_anova_configured(
         0.0
     };
     let df2_bf = if bf_df2_inv > 0.0 { 1.0 / bf_df2_inv } else { df_w };
-    let p_bf = if f_bf.is_finite() && df2_bf > 0.0 {
-        1.0 - FisherSnedecor::new(df_b, df2_bf).map_err(|e| e.to_string())?.cdf(f_bf)
+    let (f_bf, df2_bf, p_bf) = if !lone.is_empty() {
+        (f64::NAN, f64::NAN, f64::NAN)
+    } else if f_bf.is_finite() && df2_bf > 0.0 {
+        (f_bf, df2_bf, 1.0 - FisherSnedecor::new(df_b, df2_bf).map_err(|e| e.to_string())?.cdf(f_bf))
     } else {
-        1.0
+        (f_bf, df2_bf, 1.0)
     };
 
     let mut tables = Vec::new();
@@ -884,7 +895,7 @@ pub fn one_way_anova_configured(
             caption: "Group Descriptives".into(),
             headers: vec!["Group", "N", "Mean", "SD", "SE Mean"].into_iter().map(String::from).collect(),
             rows: groups.iter().map(|(name, g)| {
-                let sd = sample_var(g).sqrt();
+                let sd = if g.len() > 1 { sample_var(g).sqrt() } else { f64::NAN };
                 vec![serde_json::json!(name), serde_json::json!(g.len()), serde_json::json!(round4(mean(g))), serde_json::json!(round4(sd)), serde_json::json!(round4(sd / (g.len() as f64).sqrt()))]
             }).collect(),
         });
@@ -980,6 +991,11 @@ pub fn one_way_anova_configured(
                 let (n1, g1) = &groups[i];
                 let (n2, g2) = &groups[j];
                 let diff = mean(g1) - mean(g2);
+                if g1.len() < 2 || g2.len() < 2 {
+                    let none = || serde_json::json!("");
+                    gh_rows.push(vec![serde_json::json!(n1), serde_json::json!(n2), serde_json::json!(round4(diff)), none(), none(), none(), serde_json::json!("—")]);
+                    continue;
+                }
                 let v1 = sample_var(g1);
                 let v2 = sample_var(g2);
                 let nn1 = g1.len() as f64;
@@ -1162,6 +1178,11 @@ pub fn one_way_anova_configured(
                 let (n1, g1) = &groups[i];
                 let (n2, g2) = &groups[j];
                 let diff = mean(g1) - mean(g2);
+                if g1.len() < 2 || g2.len() < 2 {
+                    let none = || serde_json::json!("");
+                    rows.push(vec![serde_json::json!(n1), serde_json::json!(n2), serde_json::json!(round4(diff)), none(), none(), none(), none(), serde_json::json!("—")]);
+                    continue;
+                }
                 let v1 = sample_var(g1);
                 let v2 = sample_var(g2);
                 let nn1 = g1.len() as f64;
@@ -1504,7 +1525,30 @@ pub fn one_way_anova_configured(
             "ONEWAY {val_col} BY {grp_col}{stats_line}{plot_line}\n  /MISSING={missing_syntax}{posthoc_line}."
         ),
         save_columns: None,
-        guards: crate::stats::guards::check_one_way_anova(&groups, selected_lev_p, val_col, grp_col, alpha),
+        guards: {
+            let mut guards = crate::stats::guards::check_one_way_anova(&groups, selected_lev_p, val_col, grp_col, alpha);
+            let unequal = opts.show_welch || opts.show_brown_forsythe || opts.show_games_howell || opts.show_tamhane_t2;
+            if unequal && !(lone.is_empty() && flat.is_empty()) {
+                let mut why = Vec::new();
+                if !lone.is_empty() {
+                    why.push(format!("only one value in '{}'", lone.join("', '")));
+                }
+                if !flat.is_empty() {
+                    why.push(format!("identical values in '{}'", flat.join("', '")));
+                }
+                guards.push(crate::stats::AssumptionGuard {
+                    severity: "info".into(),
+                    assumption: "Tests for Unequal Variances".into(),
+                    message: format!(
+                        "Tests that need a variance from every group are left blank: {}. The main ANOVA table uses all groups.",
+                        why.join("; ")
+                    ),
+                    action_label: None,
+                    action_request: None,
+                });
+            }
+            guards
+        },
         sample_note: None,
     })
 }

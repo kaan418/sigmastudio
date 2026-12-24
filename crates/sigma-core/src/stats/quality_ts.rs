@@ -4,7 +4,7 @@ use crate::stats::{
     sample_var, AnalysisResult, ChartSpec, StatTable,
 };
 use statrs::distribution::{
-    ChiSquared, Continuous, ContinuousCDF, FisherSnedecor, Normal, StudentsT,
+    Continuous, ContinuousCDF, FisherSnedecor, Normal, StudentsT,
 };
 use std::collections::BTreeMap;
 
@@ -169,10 +169,10 @@ pub fn power_analysis_with_opts(
             "chi_square" => {
                 let df_f = chi_df as f64;
                 let ncp = n_unit * eff * eff;
-                let Ok(cd) = ChiSquared::new(df_f) else {
+                let chi_crit = crate::stats::chi2_quantile(1.0 - alpha, df_f);
+                if !chi_crit.is_finite() {
                     return 0.0;
-                };
-                let chi_crit = cd.inverse_cdf(1.0 - alpha);
+                }
                 (1.0 - noncentral_chi2_cdf(chi_crit, df_f, ncp)).clamp(0.0, 1.0)
             }
             "two_proportions" => {
@@ -475,15 +475,42 @@ pub fn power_analysis_with_opts(
         guards: Vec::new(), sample_note: None })
 }
 
-pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, String> {
-    let vals = ds.numeric_values(col)?;
-    if vals.len() < 4 {
-        return Err("I-MR Control Chart requires at least 4 numeric observations.".into());
+/// Moving ranges between neighbours in time. An empty cell in between breaks the pair.
+fn moving_ranges(series: &[Option<f64>]) -> Vec<Option<f64>> {
+    series.windows(2).map(|w| Some((w[1]? - w[0]?).abs())).collect()
+}
+
+/// Full subgroups of `size` consecutive rows; one with an empty cell is `None`.
+/// Also returns how many values are left over after the last full subgroup.
+fn subgroups(series: &[Option<f64>], size: usize) -> (Vec<Option<Vec<f64>>>, usize) {
+    let chunks = series.chunks_exact(size);
+    let rest = chunks.remainder().iter().flatten().count();
+    (chunks.map(|c| c.iter().copied().collect()).collect(), rest)
+}
+
+fn left_out_note(incomplete: usize, rest: usize) -> String {
+    let mut note = String::new();
+    if incomplete > 0 {
+        note += &format!("; {incomplete} subgroup{} with an empty cell left out", if incomplete == 1 { "" } else { "s" });
     }
-    let n = vals.len();
+    if rest > 0 {
+        note += &format!("; {rest} trailing obs omitted");
+    }
+    note
+}
+
+pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, String> {
+    let series = ds.numeric_series(col)?;
+    let vals: Vec<f64> = series.iter().copied().flatten().collect();
+    let mrs = moving_ranges(&series);
+    let mr_vals: Vec<f64> = mrs.iter().copied().flatten().collect();
+    if vals.len() < 4 || mr_vals.is_empty() {
+        return Err("I-MR Control Chart requires at least 4 numeric observations, some of them in consecutive rows.".into());
+    }
+    let n = series.len();
+    let has_gap = vals.len() < n;
     let x_bar = mean(&vals);
-    let mrs: Vec<f64> = vals.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
-    let mr_bar = mean(&mrs);
+    let mr_bar = mean(&mr_vals);
 
     // Minitab standard constants for subgroup size n = 2: d2 = 1.128, D4 = 3.267, D3 = 0
     let sigma_est = mr_bar / 1.128;
@@ -492,16 +519,16 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
     let ucl_mr = 3.267 * mr_bar;
     let lcl_mr = 0.0;
 
-    let ooc_i: Vec<usize> = vals
+    let ooc_i: Vec<usize> = series
         .iter()
         .enumerate()
-        .filter(|(_, &v)| v > ucl_i + 1e-12 || v < lcl_i - 1e-12)
+        .filter(|(_, v)| v.is_some_and(|v| v > ucl_i + 1e-12 || v < lcl_i - 1e-12))
         .map(|(i, _)| i + 1)
         .collect();
     let ooc_mr: Vec<usize> = mrs
         .iter()
         .enumerate()
-        .filter(|(_, &v)| v > ucl_mr + 1e-12)
+        .filter(|(_, v)| v.is_some_and(|v| v > ucl_mr + 1e-12))
         .map(|(i, _)| i + 2)
         .collect();
 
@@ -539,7 +566,7 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
                 chart_type: "control_chart".into(),
                 payload: serde_json::json!({
                     "x": idx_i,
-                    "y": vals.iter().map(|&v| round4(v)).collect::<Vec<_>>(),
+                    "y": series.iter().map(|v| v.map(round4)).collect::<Vec<_>>(),
                     "cl": round4(x_bar),
                     "ucl": round4(ucl_i),
                     "lcl": round4(lcl_i),
@@ -551,7 +578,7 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
                 chart_type: "control_chart".into(),
                 payload: serde_json::json!({
                     "x": idx_mr,
-                    "y": mrs.iter().map(|&v| round4(v)).collect::<Vec<_>>(),
+                    "y": mrs.iter().map(|v| v.map(round4)).collect::<Vec<_>>(),
                     "cl": round4(mr_bar),
                     "ucl": round4(ucl_mr),
                     "lcl": 0.0,
@@ -559,7 +586,11 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
                 }),
             },
         ],
-        r_code: format!("qcc::qcc(na.omit(data[[\"{col}\"]]), type = \"xbar.one\")"),
+        r_code: if has_gap {
+            format!("x <- data[[\"{col}\"]]; m <- mean(x, na.rm = TRUE)\nmr <- abs(diff(x)); s <- mean(mr, na.rm = TRUE) / 1.128  # empty cells keep their place\nc(LCL = m - 3 * s, CL = m, UCL = m + 3 * s); c(CL = mean(mr, na.rm = TRUE), UCL = 3.267 * mean(mr, na.rm = TRUE))")
+        } else {
+            format!("qcc::qcc(na.omit(data[[\"{col}\"]]), type = \"xbar.one\")")
+        },
         spss_syntax: format!("SPCHART /IR={col}."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
@@ -571,7 +602,11 @@ pub fn time_series_analysis(
     ma_window: usize,
     forecast_steps: usize,
 ) -> Result<AnalysisResult, String> {
-    let ys = ds.numeric_values(col)?;
+    let series = ds.numeric_series(col)?;
+    let periods = series.len();
+    // Period t is the row in the sequence, so an empty cell does not pull later values forward.
+    let (ts, ys): (Vec<f64>, Vec<f64>) =
+        series.iter().enumerate().filter_map(|(i, v)| v.map(|v| ((i + 1) as f64, v))).unzip();
     let n = ys.len();
     if n < 5 {
         return Err("Time Series analysis requires at least 5 numeric observations.".into());
@@ -579,7 +614,6 @@ pub fn time_series_analysis(
     let w = ma_window.max(2).min(n - 1);
     let h = forecast_steps.clamp(1, 50);
 
-    let ts: Vec<f64> = (1..=n).map(|i| i as f64).collect();
     let t_bar = mean(&ts);
     let y_bar = mean(&ys);
     let sxx: f64 = ts.iter().map(|t| (t - t_bar).powi(2)).sum();
@@ -594,7 +628,8 @@ pub fn time_series_analysis(
 
     // Slope t-test p-value
     let se_slope = ((ss_res / (n - 2) as f64) / sxx).sqrt();
-    let t_stat = if se_slope > 0.0 { slope / se_slope } else { 0.0 };
+    // Every point exactly on a rising or falling line: the slope is certain.
+    let t_stat = if se_slope > 0.0 { slope / se_slope } else if slope != 0.0 { f64::INFINITY } else { 0.0 };
     let p_val = StudentsT::new(0.0, 1.0, (n - 2) as f64)
         .map(|d| 2.0 * (1.0 - d.cdf(t_stat.abs())))
         .unwrap_or(1.0);
@@ -611,33 +646,37 @@ pub fn time_series_analysis(
     let mape = if mape_terms.is_empty() { 0.0 } else { mean(&mape_terms) };
 
     // Simple Moving Average
-    let mut ma_vals: Vec<Option<f64>> = vec![None; n];
-    for i in (w - 1)..n {
-        let s: f64 = ys[(i + 1 - w)..=i].iter().sum();
-        ma_vals[i] = Some(round4(s / w as f64));
+    let mut ma_vals: Vec<Option<f64>> = vec![None; periods];
+    for i in (w - 1)..periods {
+        let s: Option<f64> = series[(i + 1 - w)..=i].iter().copied().sum();
+        ma_vals[i] = s.map(|s| round4(s / w as f64));
     }
 
     // Lag-1..5 Autocorrelation (ACF)
-    let var_y = sample_var(&ys) * (n - 1) as f64;
+    // With empty cells: pairs that are both present, weighted as R's acf(na.action = na.pass).
+    let var_y = sample_var(&ys) * (n - 1) as f64 / n as f64;
     let max_lag = 5.min(n / 3);
     let mut acf_rows = Vec::new();
     for lag in 1..=max_lag {
-        let cov: f64 = (0..(n - lag)).map(|i| (ys[i] - y_bar) * (ys[i + lag] - y_bar)).sum();
+        let pairs: Vec<f64> = (0..(periods - lag))
+            .filter_map(|i| Some((series[i]? - y_bar) * (series[i + lag]? - y_bar)))
+            .collect();
+        let cov = pairs.iter().sum::<f64>() / (pairs.len() + lag) as f64;
         let acf = if var_y > 0.0 { cov / var_y } else { 0.0 };
         acf_rows.push(vec![serde_json::json!(lag), serde_json::json!(round4(acf))]);
     }
 
     // Forecasts
     let mut fc_rows = Vec::new();
-    let mut x_all: Vec<String> = (1..=n).map(|i| i.to_string()).collect();
-    let mut obs_s: Vec<Option<f64>> = ys.iter().map(|&v| Some(round4(v))).collect();
-    let mut tr_s: Vec<Option<f64>> = trend.iter().map(|&v| Some(round4(v))).collect();
-    let mut fc_s: Vec<Option<f64>> = vec![None; n];
+    let mut x_all: Vec<String> = (1..=periods).map(|i| i.to_string()).collect();
+    let mut obs_s: Vec<Option<f64>> = series.iter().map(|v| v.map(round4)).collect();
+    let mut tr_s: Vec<Option<f64>> = (1..=periods).map(|t| Some(round4(intercept + slope * t as f64))).collect();
+    let mut fc_s: Vec<Option<f64>> = vec![None; periods];
     for step in 1..=h {
-        let t_fut = (n + step) as f64;
+        let t_fut = (periods + step) as f64;
         let y_fut = intercept + slope * t_fut;
-        fc_rows.push(vec![serde_json::json!(n + step), serde_json::json!(round4(y_fut))]);
-        x_all.push((n + step).to_string());
+        fc_rows.push(vec![serde_json::json!(periods + step), serde_json::json!(round4(y_fut))]);
+        x_all.push((periods + step).to_string());
         obs_s.push(None);
         tr_s.push(None);
         ma_vals.push(None);
@@ -698,7 +737,7 @@ pub fn time_series_analysis(
                 "y_name": col
             }),
         }],
-        r_code: format!("y <- na.omit(data[[\"{col}\"]]); t <- seq_along(y)\nfit <- lm(y ~ t); summary(fit)\npredict(fit, newdata = data.frame(t = (length(y)+1):(length(y)+{h})))"),
+        r_code: format!("y <- data[[\"{col}\"]]; y <- y[seq_len(max(which(!is.na(y))))]; t <- seq_along(y)\nfit <- lm(y ~ t); summary(fit)\npredict(fit, newdata = data.frame(t = (length(y)+1):(length(y)+{h})))"),
         spss_syntax: format!("CURVEFIT /VARIABLES={col} /MODEL=LINEAR /PREDICT."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
@@ -731,7 +770,8 @@ pub fn process_capability(
     target: Option<f64>,
     subgroup_size: usize,
 ) -> Result<AnalysisResult, String> {
-    let vals = ds.numeric_values(col)?;
+    let series = ds.numeric_series(col)?;
+    let vals: Vec<f64> = series.iter().copied().flatten().collect();
     if vals.len() < 4 {
         return Err("Process Capability requires at least 4 numeric observations.".into());
     }
@@ -758,8 +798,9 @@ pub fn process_capability(
     let (sd_within, within_method) = if subgroup_size >= 2 {
         let (_, _, _, d2) = spc_constants(subgroup_size)
             .ok_or_else(|| "Subgroup size must be between 1 (Individuals) and 10.".to_string())?;
-        let n_groups = n / subgroup_size;
-        let rem = n % subgroup_size;
+        let (blocks, rem) = subgroups(&series, subgroup_size);
+        let full: Vec<&Vec<f64>> = blocks.iter().flatten().collect();
+        let n_groups = full.len();
         if n_groups < 2 {
             return Err(format!(
                 "Need at least {} observations for subgroup size {subgroup_size} (at least 2 full subgroups).",
@@ -767,11 +808,10 @@ pub fn process_capability(
             ));
         }
         let mut ranges = Vec::with_capacity(n_groups);
-        for g in 0..n_groups {
-            let chunk = &vals[g * subgroup_size..(g + 1) * subgroup_size];
+        for chunk in &full {
             let mut mn = f64::INFINITY;
             let mut mx = f64::NEG_INFINITY;
-            for &v in chunk {
+            for &v in chunk.iter() {
                 if v < mn { mn = v; }
                 if v > mx { mx = v; }
             }
@@ -782,10 +822,13 @@ pub fn process_capability(
         if sw <= 1e-15 {
             return Err("Within-subgroup range is zero; cannot compute within-subgroup capability.".into());
         }
-        let rem_note = if rem > 0 { format!(", {rem} trailing obs omitted") } else { String::new() };
+        let rem_note = left_out_note(blocks.len() - n_groups, rem);
         (sw, format!("R̄/d₂ (Subgroup n = {subgroup_size}, k = {n_groups}{rem_note})"))
     } else {
-        let mrs: Vec<f64> = vals.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+        let mrs: Vec<f64> = moving_ranges(&series).into_iter().flatten().collect();
+        if mrs.is_empty() {
+            return Err("Process Capability needs at least two values in consecutive rows.".into());
+        }
         let mr_bar = mean(&mrs);
         let sw = mr_bar / std::f64::consts::FRAC_2_SQRT_PI;
         if sw <= 1e-15 {
@@ -928,7 +971,7 @@ pub fn process_capability(
     let r_target = target.map(|t| format!(", target = {t}")).unwrap_or_default();
     let r_code = if subgroup_size >= 2 {
         format!(
-            "x <- na.omit(data[[\"{col}\"]]); m <- matrix(x[1:(floor(length(x)/{subgroup_size})*{subgroup_size})], ncol = {subgroup_size}, byrow = TRUE)\nq <- qcc::qcc(m, type = \"xbar\", plot = FALSE)\nqcc::process.capability(q, spec.limits = c({lsl_r}, {usl_r}){r_target})"
+            "x <- data[[\"{col}\"]]; m <- na.omit(matrix(x[1:(floor(length(x)/{subgroup_size})*{subgroup_size})], ncol = {subgroup_size}, byrow = TRUE))\nq <- qcc::qcc(m, type = \"xbar\", plot = FALSE)\nqcc::process.capability(q, spec.limits = c({lsl_r}, {usl_r}){r_target})"
         )
     } else {
         format!(
@@ -1026,9 +1069,8 @@ pub fn xbar_r_control_chart(
 ) -> Result<AnalysisResult, String> {
     let (a2, d3, d4, d2) = spc_constants(subgroup_size)
         .ok_or_else(|| "Xbar-R Control Chart requires subgroup size n between 2 and 10.".to_string())?;
-    let vals = ds.numeric_values(col)?;
-    let n_groups = vals.len() / subgroup_size;
-    let rem = vals.len() % subgroup_size;
+    let (blocks, rem) = subgroups(&ds.numeric_series(col)?, subgroup_size);
+    let n_groups = blocks.iter().flatten().count();
     if n_groups < 2 {
         return Err(format!(
             "Xbar-R requires at least {} observations (2 full subgroups of size {subgroup_size}).",
@@ -1036,22 +1078,20 @@ pub fn xbar_r_control_chart(
         ));
     }
 
-    let mut xbars = Vec::with_capacity(n_groups);
-    let mut ranges = Vec::with_capacity(n_groups);
-    for g in 0..n_groups {
-        let chunk = &vals[g * subgroup_size..(g + 1) * subgroup_size];
-        xbars.push(mean(chunk));
-        let mut mn = f64::INFINITY;
-        let mut mx = f64::NEG_INFINITY;
-        for &v in chunk {
-            if v < mn { mn = v; }
-            if v > mx { mx = v; }
-        }
-        ranges.push(mx - mn);
-    }
+    let xbars: Vec<Option<f64>> = blocks.iter().map(|b| b.as_ref().map(|c| mean(c))).collect();
+    let ranges: Vec<Option<f64>> = blocks
+        .iter()
+        .map(|b| {
+            b.as_ref().map(|c| {
+                let mn = c.iter().copied().fold(f64::INFINITY, f64::min);
+                let mx = c.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                mx - mn
+            })
+        })
+        .collect();
 
-    let x_dbar = mean(&xbars);
-    let r_bar = mean(&ranges);
+    let x_dbar = mean(&xbars.iter().copied().flatten().collect::<Vec<_>>());
+    let r_bar = mean(&ranges.iter().copied().flatten().collect::<Vec<_>>());
     let sigma_w = r_bar / d2;
 
     let ucl_x = x_dbar + a2 * r_bar;
@@ -1062,13 +1102,13 @@ pub fn xbar_r_control_chart(
     let ooc_x: Vec<usize> = xbars
         .iter()
         .enumerate()
-        .filter(|(_, &v)| v > ucl_x + 1e-12 || v < lcl_x - 1e-12)
+        .filter(|(_, v)| v.is_some_and(|v| v > ucl_x + 1e-12 || v < lcl_x - 1e-12))
         .map(|(i, _)| i + 1)
         .collect();
     let ooc_r: Vec<usize> = ranges
         .iter()
         .enumerate()
-        .filter(|(_, &v)| v > ucl_r + 1e-12 || v < lcl_r - 1e-12)
+        .filter(|(_, v)| v.is_some_and(|v| v > ucl_r + 1e-12 || v < lcl_r - 1e-12))
         .map(|(i, _)| i + 1)
         .collect();
 
@@ -1076,14 +1116,10 @@ pub fn xbar_r_control_chart(
     let fmt_pts = |pts: &[usize]| -> String {
         if pts.is_empty() { "None".into() } else { format!("{pts:?}") }
     };
-    let idx: Vec<usize> = (1..=n_groups).collect();
-    let xbars_r: Vec<f64> = xbars.iter().map(|&v| round4(v)).collect();
-    let ranges_r: Vec<f64> = ranges.iter().map(|&v| round4(v)).collect();
-    let rem_note = if rem > 0 {
-        format!("; {rem} trailing obs omitted")
-    } else {
-        String::new()
-    };
+    let idx: Vec<usize> = (1..=blocks.len()).collect();
+    let xbars_r: Vec<Option<f64>> = xbars.iter().map(|v| v.map(round4)).collect();
+    let ranges_r: Vec<Option<f64>> = ranges.iter().map(|v| v.map(round4)).collect();
+    let rem_note = left_out_note(blocks.len() - n_groups, rem);
 
     Ok(AnalysisResult {
         title: format!("Xbar-R Control Chart — {col} (n = {subgroup_size})"),
@@ -1123,7 +1159,7 @@ pub fn xbar_r_control_chart(
                 payload: serde_json::json!({ "x": idx, "y": ranges_r, "cl": round4(r_bar), "ucl": round4(ucl_r), "lcl": round4(lcl_r), "ooc": ooc_r }),
             },
         ],
-        r_code: format!("x <- na.omit(data[[\"{col}\"]]); m <- matrix(x[1:(floor(length(x)/{subgroup_size})*{subgroup_size})], ncol = {subgroup_size}, byrow = TRUE)\nqcc::qcc(m, type = \"xbar\"); qcc::qcc(m, type = \"R\")"),
+        r_code: format!("x <- data[[\"{col}\"]]; m <- na.omit(matrix(x[1:(floor(length(x)/{subgroup_size})*{subgroup_size})], ncol = {subgroup_size}, byrow = TRUE))\nqcc::qcc(m, type = \"xbar\"); qcc::qcc(m, type = \"R\")"),
         spss_syntax: format!("* Command equivalent: XBARCHART '{col}' {subgroup_size}; RCHART '{col}' {subgroup_size}.\n* Alternative (requires subgroup index variable): SPCHART /XR={col} BY Subgroup."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

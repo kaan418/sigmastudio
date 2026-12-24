@@ -86,7 +86,13 @@ pub fn logistic_regression_with_opts(
         let col_v: Vec<f64> = x_rows.iter().map(|r| r[j]).collect();
         x_means[j] = mean(&col_v);
         let sd = sample_var(&col_v).sqrt();
-        x_sds[j] = if sd > 1e-12 { sd } else { 1.0 };
+        if sd <= 0.0 {
+            return Err(format!(
+                "Predictor '{}' has the same value in every row used, so it cannot explain anything. Remove it and run again.",
+                x_names[j]
+            ));
+        }
+        x_sds[j] = sd;
     }
 
     let mut xm_flat = Vec::with_capacity(n * p);
@@ -97,6 +103,10 @@ pub fn logistic_regression_with_opts(
         }
     }
     let xs_mat = DMatrix::from_row_slice(n, p, &xm_flat);
+    let sv = xs_mat.clone().svd(false, false).singular_values;
+    if sv.min() <= sv.max() * n as f64 * 1e-14 {
+        return Err("Predictors are collinear: one of them can be computed from the others. Remove it and run again.".into());
+    }
     let yv = DVector::from_column_slice(&ys);
 
     let mut beta_s = DVector::zeros(p);
@@ -104,6 +114,7 @@ pub fn logistic_regression_with_opts(
     beta_s[0] = (p_bar / (1.0 - p_bar)).ln();
 
     // IRLS / Newton-Raphson
+    let mut converged = false;
     for _ in 0..50 {
         let eta = &xs_mat * &beta_s;
         let mut probs = DVector::zeros(n);
@@ -127,17 +138,12 @@ pub fn logistic_regression_with_opts(
         let norm = step.norm();
         beta_s += &step;
         if norm < 1e-8 {
+            converged = true;
             break;
         }
     }
 
     // Compute log-likelihoods, probabilities, accuracy, and unscaled covariance
-    let mut x_orig_flat = Vec::with_capacity(n * p);
-    for r in &x_rows {
-        x_orig_flat.push(1.0);
-        x_orig_flat.extend_from_slice(r);
-    }
-    let x_orig = DMatrix::from_row_slice(n, p, &x_orig_flat);
     let mut beta = DVector::zeros(p);
     let mut intercept = beta_s[0];
     for j in 0..k {
@@ -147,16 +153,16 @@ pub fn logistic_regression_with_opts(
     }
     beta[0] = intercept;
 
-    let eta = &x_orig * &beta;
+    let eta = &xs_mat * &beta_s;
     let mut ll_model = 0.0;
-    let mut xtwx_orig = DMatrix::zeros(p, p);
+    let mut xtwx = DMatrix::zeros(p, p);
     let (mut tp, mut tn, mut fp, mut fn_) = (0usize, 0usize, 0usize, 0usize);
     for i in 0..n {
         let pr = (1.0 / (1.0 + (-eta[i].clamp(-30.0, 30.0)).exp())).clamp(1e-12, 1.0 - 1e-12);
         ll_model += ys[i] * pr.ln() + (1.0 - ys[i]) * (1.0 - pr).ln();
         let w = (pr * (1.0 - pr)).max(1e-12);
-        let row = x_orig.row(i);
-        xtwx_orig += (row.transpose() * row) * w;
+        let row = xs_mat.row(i);
+        xtwx += (row.transpose() * row) * w;
         let pred = pr >= 0.5;
         let act = ys[i] > 0.5;
         match (act, pred) {
@@ -166,7 +172,15 @@ pub fn logistic_regression_with_opts(
             (true, false) => fn_ += 1,
         }
     }
-    let cov = xtwx_orig.try_inverse().ok_or_else(|| "Failed to invert information matrix.".to_string())?;
+    let cov = xtwx.try_inverse().ok_or_else(|| "Failed to invert information matrix.".to_string())?;
+    // Standard errors back in the units of the data; row 0 undoes the centering for the intercept.
+    let std_err = |j: usize| -> f64 {
+        if j > 0 {
+            return cov[(j, j)].max(0.0).sqrt() / x_sds[j - 1];
+        }
+        let undo = DVector::from_fn(p, |i, _| if i == 0 { 1.0 } else { -x_means[i - 1] / x_sds[i - 1] });
+        (undo.transpose() * &cov * &undo)[(0, 0)].max(0.0).sqrt()
+    };
     let ll_null = n as f64 * (p_bar * p_bar.ln() + (1.0 - p_bar) * (1.0 - p_bar).ln());
     let lr_chi2 = (2.0 * (ll_model - ll_null)).max(0.0);
     let lr_p = 1.0 - ChiSquared::new(k as f64).map_err(|e| e.to_string())?.cdf(lr_chi2);
@@ -179,7 +193,7 @@ pub fn logistic_regression_with_opts(
     for j in 0..p {
         let name = if j == 0 { "(Intercept)".to_string() } else { x_names[j - 1].clone() };
         let b = beta[j];
-        let se = cov[(j, j)].max(1e-12).sqrt();
+        let se = std_err(j);
         let wald = (b / se).powi(2);
         let pv = 1.0 - chi1.cdf(wald);
         let or_val = b.clamp(-20.0, 20.0).exp();
@@ -244,7 +258,20 @@ pub fn logistic_regression_with_opts(
         r_code: format!("fit <- glm(factor(`{y_col}`) ~ {}, data = data, family = binomial)\nsummary(fit); exp(cbind(OR = coef(fit), confint.default(fit, level = {})))", expanded.r_terms.join(" + "), round4(1.0 - alpha)),
         spss_syntax: format!("LOGISTIC REGRESSION VARIABLES {y_col}\n  /METHOD=ENTER {}{cat_syntax} /PRINT=CI({}).", x_cols.join(" "), crate::stats::ci_level(alpha)),
         save_columns: None,
-        guards: crate::stats::guards::check_categorical_coding_info(&expanded.coded_summary),
+        guards: {
+            let mut guards = Vec::new();
+            if !converged {
+                guards.push(crate::stats::AssumptionGuard {
+                    severity: "warning".into(),
+                    assumption: "Perfect Separation".into(),
+                    message: "The predictors split the two outcomes exactly, or almost exactly, so the odds ratios have no finite estimate. Do not report B, SE, Wald, p or OR from this table. Drop or merge the predictor that separates them, or collect more cases.".into(),
+                    action_label: None,
+                    action_request: None,
+                });
+            }
+            guards.extend(crate::stats::guards::check_categorical_coding_info(&expanded.coded_summary));
+            guards
+        },
         sample_note: None,
     })
 }

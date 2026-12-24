@@ -683,7 +683,7 @@ pub fn kmeans_clustering(
             .filter(|&c| c != ci && b_cnts[c] > 0)
             .map(|c| b_sums[c] / b_cnts[c] as f64)
             .fold(f64::INFINITY, f64::min);
-        let s = if b_val.is_finite() && a_val.max(b_val) > 0.0 {
+        let s = if a_cnt > 0 && b_val.is_finite() && a_val.max(b_val) > 0.0 {
             (b_val - a_val) / a_val.max(b_val)
         } else {
             0.0

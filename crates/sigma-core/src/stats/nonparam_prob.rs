@@ -283,7 +283,7 @@ pub fn kruskal_wallis_with_opts(
             map.entry(gl).or_default().push(v);
         }
     }
-    let mut groups: Vec<(String, Vec<f64>)> = map.into_iter().filter(|(_, v)| v.len() >= 2).collect();
+    let mut groups: Vec<(String, Vec<f64>)> = map.into_iter().collect();
     groups.sort_by(|a, b| crate::dataset::compare_levels(&a.0, &b.0));
     if groups.len() < 2 {
         return Err("Kruskal-Wallis requires at least 2 groups.".into());
@@ -529,7 +529,16 @@ pub fn probability_calc(
     if mode != "cdf" && !(0.0 < value && value < 1.0) {
         return Err("Probability must be strictly between 0 and 1 (e.g., 0.05 or 0.95).".into());
     }
-    let f = |k: &str, def: f64| p.get(k).and_then(|v| v.as_f64()).unwrap_or(def);
+    // A box left empty arrives as null: ask for it instead of quietly using a default.
+    let f = |k: &str, label: &str, def: f64| -> Result<f64, String> {
+        match p.get(k) {
+            None => Ok(def),
+            Some(v) => v
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| format!("Enter a number for {label}.")),
+        }
+    };
     let mut rows = Vec::new();
     let mut xs: Vec<f64> = Vec::new();
     let mut ys: Vec<f64> = Vec::new();
@@ -538,8 +547,8 @@ pub fn probability_calc(
 
     match dist_name {
         "normal" => {
-            let mu = f("mu", 0.0);
-            let sigma = f("sigma", 1.0);
+            let mu = f("mu", "Mean (μ)", 0.0)?;
+            let sigma = f("sigma", "SD (σ)", 1.0)?;
             if sigma <= 0.0 { return Err("σ must be > 0.".into()); }
             let d = Normal::new(mu, sigma).map_err(|e| e.to_string())?;
             if mode == "cdf" {
@@ -562,7 +571,7 @@ pub fn probability_calc(
             }
         }
         "t" => {
-            let df = f("df", 10.0);
+            let df = f("df", "df", 10.0)?;
             let d = StudentsT::new(0.0, 1.0, df).map_err(|e| e.to_string())?;
             if mode == "cdf" {
                 x_mark = value;
@@ -582,20 +591,20 @@ pub fn probability_calc(
             }
         }
         "chi2" => {
-            let df = f("df", 5.0);
+            let df = f("df", "df", 5.0)?;
             let d = ChiSquared::new(df).map_err(|e| e.to_string())?;
             if mode == "cdf" {
                 x_mark = value;
                 rows.push(vec![serde_json::json!(format!("P(χ² ≤ {value}) — CDF")), serde_json::json!(round4(d.cdf(value)))]);
                 rows.push(vec![serde_json::json!(format!("P(χ² > {value}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(value)))]);
             } else {
-                let ql = d.inverse_cdf(value);
-                let qr = d.inverse_cdf(1.0 - value);
+                let ql = crate::stats::chi2_quantile(value, df);
+                let qr = crate::stats::chi2_quantile(1.0 - value, df);
                 x_mark = ql;
                 rows.push(vec![serde_json::json!(format!("Left Critical (p = {value})")), serde_json::json!(round4(ql))]);
                 rows.push(vec![serde_json::json!(format!("Right Critical (p = {value})")), serde_json::json!(round4(qr))]);
             }
-            let hi = d.inverse_cdf(0.995).max(5.0);
+            let hi = crate::stats::chi2_quantile(0.995, df).max(5.0);
             for i in 1..=100 {
                 let x = hi * (i as f64 / 100.0);
                 xs.push(round4(x));
@@ -603,8 +612,8 @@ pub fn probability_calc(
             }
         }
         "f" => {
-            let df1 = f("df1", 3.0);
-            let df2 = f("df2", 20.0);
+            let df1 = f("df1", "df₁", 3.0)?;
+            let df2 = f("df2", "df₂", 20.0)?;
             let d = FisherSnedecor::new(df1, df2).map_err(|e| e.to_string())?;
             if mode == "cdf" {
                 x_mark = value;
@@ -626,15 +635,22 @@ pub fn probability_calc(
         }
         "binom" => {
             is_discrete = true;
-            let n = f("n", 10.0) as u64;
-            let pr = f("p", 0.5);
+            let trials = f("n", "Trials (n)", 10.0)?;
+            if trials < 1.0 || trials.fract() != 0.0 || trials > 1e6 {
+                return Err("Trials (n) must be a whole number between 1 and 1,000,000.".into());
+            }
+            let n = trials as u64;
+            let pr = f("p", "Prob (p)", 0.5)?;
             let d = Binomial::new(pr, n).map_err(|e| e.to_string())?;
             if mode == "cdf" {
-                let k = value.round().max(0.0) as u64;
-                x_mark = k as f64;
-                rows.push(vec![serde_json::json!(format!("P(X ≤ {k}) — CDF")), serde_json::json!(round4(d.cdf(k)))]);
-                rows.push(vec![serde_json::json!(format!("P(X > {k}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(k)))]);
-                rows.push(vec![serde_json::json!(format!("P(X = {k}) — PMF")), serde_json::json!(round4(d.pmf(k)))]);
+                // Counts below 0 or between two whole numbers have no probability of their own.
+                let k = value.floor();
+                x_mark = k;
+                let at_most = if k < 0.0 { 0.0 } else { d.cdf(k as u64) };
+                let exactly = if k < 0.0 || k != value { 0.0 } else { d.pmf(k as u64) };
+                rows.push(vec![serde_json::json!(format!("P(X ≤ {value}) — CDF")), serde_json::json!(round4(at_most))]);
+                rows.push(vec![serde_json::json!(format!("P(X > {value}) — Right Tail")), serde_json::json!(round4(1.0 - at_most))]);
+                rows.push(vec![serde_json::json!(format!("P(X = {value}) — PMF")), serde_json::json!(round4(exactly))]);
             } else {
                 let q = discrete_quantile(value, |k| d.cdf(k));
                 x_mark = q as f64;
@@ -647,14 +663,17 @@ pub fn probability_calc(
         }
         "poisson" => {
             is_discrete = true;
-            let lam = f("lam", 4.0);
+            let lam = f("lam", "Rate (λ)", 4.0)?;
             let d = Poisson::new(lam).map_err(|e| e.to_string())?;
             if mode == "cdf" {
-                let k = value.round().max(0.0) as u64;
-                x_mark = k as f64;
-                rows.push(vec![serde_json::json!(format!("P(X ≤ {k}) — CDF")), serde_json::json!(round4(d.cdf(k)))]);
-                rows.push(vec![serde_json::json!(format!("P(X > {k}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(k)))]);
-                rows.push(vec![serde_json::json!(format!("P(X = {k}) — PMF")), serde_json::json!(round4(d.pmf(k)))]);
+                // Counts below 0 or between two whole numbers have no probability of their own.
+                let k = value.floor();
+                x_mark = k;
+                let at_most = if k < 0.0 { 0.0 } else { d.cdf(k as u64) };
+                let exactly = if k < 0.0 || k != value { 0.0 } else { d.pmf(k as u64) };
+                rows.push(vec![serde_json::json!(format!("P(X ≤ {value}) — CDF")), serde_json::json!(round4(at_most))]);
+                rows.push(vec![serde_json::json!(format!("P(X > {value}) — Right Tail")), serde_json::json!(round4(1.0 - at_most))]);
+                rows.push(vec![serde_json::json!(format!("P(X = {value}) — PMF")), serde_json::json!(round4(exactly))]);
             } else {
                 let q = discrete_quantile(value, |k| d.cdf(k));
                 x_mark = q as f64;
@@ -669,15 +688,36 @@ pub fn probability_calc(
         other => return Err(format!("Unsupported distribution: {other}")),
     }
 
+    let used = |k: &str, def: f64| p.get(k).and_then(|v| v.as_f64()).unwrap_or(def);
+    let (shape, r_name, r_args) = match dist_name {
+        "normal" => (format!("Normal (μ = {}, σ = {})", used("mu", 0.0), used("sigma", 1.0)), "norm", format!("mean = {}, sd = {}", used("mu", 0.0), used("sigma", 1.0))),
+        "t" => (format!("Student's t (df = {})", used("df", 10.0)), "t", format!("df = {}", used("df", 10.0))),
+        "chi2" => (format!("Chi-Square (df = {})", used("df", 5.0)), "chisq", format!("df = {}", used("df", 5.0))),
+        "f" => (format!("F (df₁ = {}, df₂ = {})", used("df1", 3.0), used("df2", 20.0)), "f", format!("df1 = {}, df2 = {}", used("df1", 3.0), used("df2", 20.0))),
+        "binom" => (format!("Binomial (n = {}, p = {})", used("n", 10.0), used("p", 0.5)), "binom", format!("size = {}, prob = {}", used("n", 10.0), used("p", 0.5))),
+        _ => (format!("Poisson (λ = {})", used("lam", 4.0)), "pois", format!("lambda = {}", used("lam", 4.0))),
+    };
+    let r_code = if mode == "cdf" {
+        format!("p{r_name}({value}, {r_args})                      # P(X <= {value})\np{r_name}({value}, {r_args}, lower.tail = FALSE)  # P(X > {value})\nd{r_name}({value}, {r_args})")
+    } else {
+        format!("q{r_name}({value}, {r_args})                      # left tail\nq{r_name}({value}, {r_args}, lower.tail = FALSE)  # right tail")
+    };
+
     Ok(AnalysisResult {
         title: format!("Probability Calculator ({})", dist_name.to_uppercase()),
-        decision: format!("Computed {} distribution ({mode}) at {value}.", dist_name.to_uppercase()),
+        decision: format!(
+            "{shape}: {}.",
+            rows.iter()
+                .map(|r| format!("{} = {}", r[0].as_str().unwrap_or("").split(" — ").next().unwrap_or(""), r[1]))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         apa: None,
         reject_h0: None,
         decision_tone: None,
-        tables: vec![StatTable { caption: "Distribution Results".into(), headers: vec!["Calculation".into(), "Value".into()], rows }],
+        tables: vec![StatTable { caption: format!("Distribution Results — {shape}"), headers: vec!["Calculation".into(), "Value".into()], rows }],
         charts: vec![ChartSpec {
-            title: format!("{} Distribution", dist_name.to_uppercase()),
+            title: shape.clone(),
             chart_type: if is_discrete { "bar".into() } else { "dist_curve".into() },
             payload: if is_discrete {
                 serde_json::json!({ "labels": xs.iter().map(|v| format!("{}", *v as i64)).collect::<Vec<_>>(), "values": ys })
@@ -685,7 +725,7 @@ pub fn probability_calc(
                 serde_json::json!({ "x": xs, "y": ys, "mark": x_mark })
             },
         }],
-        r_code: format!("# {dist_name} distribution ({mode}, value = {value})"),
+        r_code,
         spss_syntax: String::new(),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

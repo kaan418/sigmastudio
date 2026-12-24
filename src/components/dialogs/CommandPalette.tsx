@@ -1,3 +1,4 @@
+import { searchCommands } from "./search";
 import { useEffect, useState } from "react";
 import type { DialogKind } from "../../types";
 import { ANALYSIS_CATALOG } from "./catalog";
@@ -62,15 +63,7 @@ export function CommandPalette({ open, onClose, onSelect }: PaletteProps) {
   }, [open]);
 
   if (!open) return null;
-  const q = query.trim().toLowerCase();
-  const filtered = q
-    ? ANALYSIS_CATALOG.filter(
-        (it) =>
-          it.label.toLowerCase().includes(q) ||
-          it.category.toLowerCase().includes(q) ||
-          it.keywords.toLowerCase().includes(q)
-      )
-    : ANALYSIS_CATALOG;
+  const filtered = searchCommands(query);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>

@@ -627,9 +627,10 @@ fn singleton_group_anova_sample_note_matches_n() {
     )
     .expect("anova with singleton");
     let df_total = res.tables[1].rows[2][2].as_u64().unwrap();
-    assert_eq!(df_total + 1, 6);
+    // A group with a single value still counts, as in R's aov().
+    assert_eq!(df_total + 1, 7);
     assert_eq!(
         res.sample_note.as_deref(),
-        Some("Sample: N = 6 (1 row excluded due to missing values or singleton groups; 7 active rows)")
+        Some("Sample: N = 7 (0 excluded)")
     );
 }

@@ -426,6 +426,34 @@ pub(crate) fn norm_p_value(z: f64, alt: &str) -> f64 {
     }
 }
 
+/// Chi-square quantile by bracketing and bisection on the CDF. The library's own search stops early
+/// for large degrees of freedom (341.33 instead of 341.40 at df = 300, p = .95).
+pub(crate) fn chi2_quantile(p: f64, df: f64) -> f64 {
+    let Ok(d) = statrs::distribution::ChiSquared::new(df) else {
+        return f64::NAN;
+    };
+    if !(p > 0.0 && p < 1.0) {
+        return if p == 0.0 { 0.0 } else if p == 1.0 { f64::INFINITY } else { f64::NAN };
+    }
+    let mut hi = df.max(1.0);
+    while d.cdf(hi) < p {
+        hi *= 2.0;
+    }
+    let mut lo = hi / 2.0;
+    while lo > 0.0 && d.cdf(lo) > p {
+        hi = lo;
+        lo /= 2.0;
+    }
+    for _ in 0..200 {
+        let mid = 0.5 * (lo + hi);
+        if mid <= lo || mid >= hi {
+            break;
+        }
+        if d.cdf(mid) < p { lo = mid } else { hi = mid }
+    }
+    0.5 * (lo + hi)
+}
+
 /// Studentized range survival function P(Q_{k, df} > q) via numerical quadrature.
 /// Matches scipy.stats.studentized_range.sf to ~1e-4 for Tukey HSD & Games-Howell.
 pub(crate) fn studentized_range_sf(q: f64, k: usize, df: f64) -> f64 {
@@ -450,7 +478,7 @@ pub(crate) fn studentized_range_sf(q: f64, k: usize, df: f64) -> f64 {
         (kf * sum * h).clamp(0.0, 1.0)
     };
 
-    if df > 400.0 {
+    if df > 1e6 {
         return (1.0 - range_cdf(q)).clamp(0.0, 1.0);
     }
 
@@ -510,13 +538,10 @@ pub(crate) fn noncentral_t_cdf(t: f64, df: f64, ncp: f64) -> f64 {
     let (s_lo, s_hi) = if df > 400.0 {
         let s_std = 1.0 / (2.0 * df).sqrt();
         ((1.0 - 6.0 * s_std).max(1e-4), 1.0 + 6.0 * s_std)
-    } else if let Ok(chi) = statrs::distribution::ChiSquared::new(df) {
-        let lo = (chi.inverse_cdf(1e-12) / df).max(1e-12).sqrt();
-        let hi = (chi.inverse_cdf(1.0 - 1e-12) / df).max(lo + 1e-6).sqrt();
-        (lo, hi)
     } else {
-        let s_std = 1.0 / (2.0 * df).sqrt();
-        ((1.0 - 6.0 * s_std).max(1e-4), 1.0 + 6.0 * s_std)
+        let lo = (chi2_quantile(1e-12, df) / df).max(1e-12).sqrt();
+        let hi = (chi2_quantile(1.0 - 1e-12, df) / df).max(lo + 1e-6).sqrt();
+        (lo, hi)
     };
 
     let half_df = 0.5 * df;

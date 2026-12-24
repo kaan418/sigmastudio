@@ -29,7 +29,10 @@ pub fn standalone_graph(
                 let bi = (((v - min) / step).floor() as usize).min(bins - 1);
                 counts[bi] += 1;
             }
-            let labels: Vec<String> = (0..bins).map(|i| format!("{:.1}", min + (i as f64 + 0.5) * step)).collect();
+            let labels: Vec<String> = {
+                let digits = (1.0 - step.log10().floor()).clamp(1.0, 8.0) as usize;
+                (0..bins).map(|i| format!("{:.digits$}", min + (i as f64 + 0.5) * step)).collect()
+            };
             let curve: Vec<f64> = (0..bins)
                 .map(|i| {
                     let cx = min + (i as f64 + 0.5) * step;
@@ -113,14 +116,9 @@ pub fn standalone_graph(
             let mut xs = Vec::new();
             let mut ys = Vec::new();
             for r in 0..ds.n_rows {
-                if let (Ok(xv), Ok(yv)) = (
-                    ds.columns[xi].raw_string(r).replace(',', ".").parse::<f64>(),
-                    ds.columns[yi].raw_string(r).replace(',', ".").parse::<f64>(),
-                ) {
-                    if xv.is_finite() && yv.is_finite() {
-                        xs.push(xv);
-                        ys.push(yv);
-                    }
+                if let (Some(xv), Some(yv)) = (ds.valid_numeric_at(xi, r), ds.valid_numeric_at(yi, r)) {
+                    xs.push(xv);
+                    ys.push(yv);
                 }
             }
             if xs.len() < 2 { return Err("Need at least 2 complete (X, Y) pairs.".into()); }
@@ -338,7 +336,7 @@ pub fn standalone_graph(
                 charts: vec![ChartSpec {
                     title: format!("Normal P-P Plot of {x_col}"),
                     chart_type: "qq".into(),
-                    payload: serde_json::json!({ "x": obs_p, "y": exp_p, "line": obs_p }),
+                    payload: serde_json::json!({ "x": obs_p, "y": exp_p, "line": obs_p, "x_name": "Observed Cumulative Probability", "y_name": "Expected Cumulative Probability" }),
                 }],
                 r_code: format!("# Normal P-P Plot for {x_col}"),
                 spss_syntax: format!("PPLOT /VARIABLES={x_col} /TYPE=P-P /DIST=NORMAL."),

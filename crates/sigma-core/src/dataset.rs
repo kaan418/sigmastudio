@@ -549,6 +549,21 @@ impl Dataset {
         Some(meta.format_label(&raw).unwrap_or(&raw).to_string())
     }
 
+    /// A block pasted into an empty sheet has names on top when its first row is all words and some
+    /// column below it is all numbers.
+    fn looks_like_header(&self, lines: &[&str]) -> bool {
+        let empty = self.columns.iter().all(|c| (0..self.n_rows).all(|r| c.raw_string(r).is_empty()));
+        if !empty || lines.len() < 2 {
+            return false;
+        }
+        let head: Vec<&str> = lines[0].split('\t').collect();
+        head.iter().all(|h| !h.trim().is_empty() && Self::parse_number(h).is_none())
+            && (0..head.len()).any(|c| {
+                let mut below = lines[1..].iter().filter_map(|l| l.split('\t').nth(c)).filter(|v| !v.trim().is_empty()).peekable();
+                below.peek().is_some() && below.all(|v| Self::parse_number(v).is_some())
+            })
+    }
+
     pub fn paste_tsv(&mut self, start_row: usize, start_col: usize, tsv: &str) -> Result<usize, String> {
         let trimmed = tsv.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
@@ -557,6 +572,27 @@ impl Dataset {
         let lines: Vec<&str> = trimmed.split('\n').map(|l| l.trim_end_matches('\r')).collect();
         if start_row.saturating_add(lines.len()) > MAX_GRID_ROWS {
             return Err(format!("Paste exceeds maximum row limit ({MAX_GRID_ROWS})."));
+        }
+        let mut lines = lines;
+        if start_row == 0 && start_col == 0 && self.looks_like_header(&lines) {
+            let names: Vec<String> = lines.remove(0).split('\t').map(|h| h.trim().to_string()).collect();
+            while self.columns.len() < names.len() {
+                let next = self.next_auto_var_name();
+                self.add_column(next, VarType::Numeric)?;
+            }
+            for (i, name) in names.iter().enumerate() {
+                let taken = |s: &str| {
+                    names[..i].iter().chain(names.get(i + 1..).unwrap_or(&[])).any(|n| n == s)
+                        || self.variables.iter().enumerate().any(|(k, v)| k != i && (k < i || k >= names.len()) && v.name == s)
+                };
+                let first = !names[..i].contains(name)
+                    && !self.variables.iter().skip(names.len()).any(|v| v.name == *name);
+                self.variables[i].name = if first {
+                    name.clone()
+                } else {
+                    (2..).map(|n| format!("{name}_{n}")).find(|c| !taken(c)).unwrap_or_default()
+                };
+            }
         }
         let mut count = 0usize;
         for (dr, line) in lines.iter().enumerate() {
@@ -963,6 +999,17 @@ impl Dataset {
                 out.push(v);
             }
         }
+        Ok(out)
+    }
+
+    /// The column as a sequence in row order: an empty cell keeps its place, empty cells after the
+    /// last value are dropped. For control charts and trends, where the position matters.
+    pub fn numeric_series(&self, col_name: &str) -> Result<Vec<Option<f64>>, String> {
+        let idx = self
+            .col_index(col_name)
+            .ok_or_else(|| format!("Column not found: {col_name}"))?;
+        let mut out: Vec<Option<f64>> = (0..self.n_rows).map(|r| self.valid_numeric_at(idx, r)).collect();
+        out.truncate(out.iter().rposition(|v| v.is_some()).map_or(0, |i| i + 1));
         Ok(out)
     }
 

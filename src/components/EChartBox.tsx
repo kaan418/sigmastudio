@@ -242,7 +242,8 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
     const isGrayscale = themePalette[0] === "#1f2937";
     const boxFill = isGrayscale ? "#e5e7eb" : dark ? "#1e3a8a" : "#eff6ff";
     const boxBorder = themePalette[0] ?? "#3b82f6";
-    const boxData = groups.map((g) => {
+    const outliers: [number, number][] = [];
+    const boxData = groups.map((g, gi) => {
       const s = [...g.values].sort((a, b) => a - b);
       const q = (prob: number) => {
         const pos = prob * (s.length - 1);
@@ -250,13 +251,21 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
         const hi = Math.ceil(pos);
         return s[lo] * (1 - (pos - lo)) + s[hi] * (pos - lo);
       };
-      return [s[0], q(0.25), q(0.5), q(0.75), s[s.length - 1]];
+      const q1 = q(0.25);
+      const q3 = q(0.75);
+      const reach = 1.5 * (q3 - q1);
+      const inside = s.filter((v) => v >= q1 - reach && v <= q3 + reach);
+      s.filter((v) => v < q1 - reach || v > q3 + reach).forEach((v) => outliers.push([gi, v]));
+      return [Math.min(inside[0] ?? q1, q1), q1, q(0.5), q3, Math.max(inside[inside.length - 1] ?? q3, q3)];
     });
     return {
       ...base,
       xAxis: { type: "category", data: groups.map((g) => g.name), axisLabel: { color: fg } },
-      yAxis: { type: "value", axisLabel: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
-      series: [{ type: "boxplot", data: boxData, itemStyle: { color: boxFill, borderColor: boxBorder } }],
+      yAxis: { type: "value", scale: true, axisLabel: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      series: [
+        { type: "boxplot", data: boxData, itemStyle: { color: boxFill, borderColor: boxBorder } },
+        { type: "scatter", name: "Outlier", data: outliers, symbol: "emptyCircle", symbolSize: 8, itemStyle: { color: isGrayscale ? "#1f2937" : "#dc2626" } },
+      ],
     };
   }
 
@@ -271,8 +280,8 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
     const linePts = x.map((xv, i) => [xv, line[i]]);
     return {
       ...base,
-      xAxis: { type: "value", name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
-      yAxis: { type: "value", name: yName, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      xAxis: { type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      yAxis: { type: "value", scale: true, name: yName, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
       series: [
         { type: "scatter", name: yName, data: pts, symbolSize: 6, itemStyle: { color: themePalette[0] ?? "#2563eb" } },
         { type: "line", name: lineName, data: linePts, showSymbol: false, lineStyle: { color: "#ef4444", width: 2 } },
@@ -386,8 +395,8 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
     }
     return {
       ...base,
-      xAxis: { type: "value", name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
-      yAxis: { type: "value", name: yName, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      xAxis: { type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      yAxis: { type: "value", scale: true, name: yName, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
       series,
     };
   }
@@ -697,7 +706,7 @@ function buildRawOption(spec: ChartSpec, dark: boolean, themePalette: string[] =
     const xName = (p.x_name as string) || "Value";
     return {
       ...base,
-      xAxis: { type: "value", name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
+      xAxis: { type: "value", scale: true, name: xName, nameLocation: "middle", nameGap: 26, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
       yAxis: { type: "value", name: "Count", minInterval: 1, axisLabel: { color: fg }, nameTextStyle: { color: fg }, splitLine: { lineStyle: { color: gridLine } } },
       series: [{ type: "scatter", data: points, symbolSize: 9, itemStyle: { color: "#2563eb" } }],
     };

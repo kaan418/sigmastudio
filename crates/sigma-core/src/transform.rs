@@ -463,21 +463,10 @@ pub fn standardize_columns(ds: &mut Dataset, cols: &[String]) -> Result<Vec<Stri
         }
         let m = mean(&vals);
         let sd = sample_var(&vals).sqrt();
-        if sd <= 1e-12 {
+        if sd <= 0.0 {
             return Err(format!("Variable '{col}' has zero standard deviation."));
         }
-        let meta = ds.variables[ci].clone();
-        let mut z_vals = Vec::with_capacity(ds.n_rows);
-        for r in 0..ds.n_rows {
-            let raw = ds.columns[ci].raw_string(r);
-            if raw.is_empty() || meta.is_missing_code(&raw) {
-                z_vals.push(None);
-            } else if let Ok(v) = raw.replace(',', ".").parse::<f64>() {
-                z_vals.push(Some(((v - m) / sd * 10000.0).round() / 10000.0));
-            } else {
-                z_vals.push(None);
-            }
-        }
+        let z_vals = (0..ds.n_rows).map(|r| ds.valid_numeric_at(ci, r).map(|v| (v - m) / sd)).collect();
         let z_name = format!("Z_{col}");
         ds.set_numeric_column(z_name.clone(), z_vals);
         created.push(z_name);
@@ -515,7 +504,7 @@ pub fn impute_missing(
             for slot in vec.iter_mut().take(ds.n_rows) {
                 let raw = slot.map(|x| format!("{x}")).unwrap_or_default();
                 if slot.is_none() || meta.is_missing_code(&raw) {
-                    *slot = Some((fill * 10000.0).round() / 10000.0);
+                    *slot = Some(fill);
                     total_filled += 1;
                 }
             }
@@ -699,7 +688,7 @@ pub fn math_transform(ds: &mut Dataset, cols: &[String], op: &str) -> Result<Vec
                     "sqrt" => if v >= 0.0 { v.sqrt() } else { f64::NAN },
                     _ => f64::NAN,
                 };
-                if t.is_finite() { Some((t * 10000.0).round() / 10000.0) } else { None }
+                t.is_finite().then_some(t)
             });
             out.push(val);
         }
@@ -749,7 +738,9 @@ pub fn unstack_column(ds: &mut Dataset, val_col: &str, grp_col: &str) -> Result<
     let mut col_vecs: Vec<(String, Vec<Option<f64>>)> = Vec::new();
     let mut max_len = 0usize;
     for (lbl, sub) in groups {
-        let vs: Vec<Option<f64>> = sub.numeric_values(val_col)?.into_iter().map(Some).collect();
+        // Empty cells keep their place, so rows of the new columns still belong together.
+        let vi = sub.col_index(val_col).ok_or_else(|| format!("Column not found: {val_col}"))?;
+        let vs: Vec<Option<f64>> = (0..sub.n_rows).map(|r| sub.valid_numeric_at(vi, r)).collect();
         max_len = max_len.max(vs.len());
         col_vecs.push((format!("{val_col}_{lbl}"), vs));
     }
@@ -777,33 +768,33 @@ pub fn aggregate_by_group(
         return Err("Select at least 1 numeric column to aggregate.".into());
     }
     let groups = ds.split_by_column(grp_col)?;
-    let mut grp_labels: Vec<Option<String>> = Vec::new();
-    let mut n_col: Vec<Option<f64>> = Vec::new();
-    let mut mean_cols: Vec<Vec<Option<f64>>> = vec![Vec::new(); val_cols.len()];
-    let mut sd_cols: Vec<Vec<Option<f64>>> = vec![Vec::new(); val_cols.len()];
-
-    for (lbl, sub) in &groups {
-        grp_labels.push(Some(lbl.clone()));
-        n_col.push(Some(sub.n_rows as f64));
-        for (j, vc) in val_cols.iter().enumerate() {
-            let vs = sub.numeric_values(vc).unwrap_or_default();
-            if vs.is_empty() {
-                mean_cols[j].push(None);
-                sd_cols[j].push(None);
-            } else {
-                mean_cols[j].push(Some((mean(&vs) * 10000.0).round() / 10000.0));
-                sd_cols[j].push(Some((sample_var(&vs).sqrt() * 10000.0).round() / 10000.0));
-            }
-        }
-    }
     let k = groups.len();
-    let mut variables = vec![VariableMeta::text(grp_col), VariableMeta::numeric("N")];
-    let mut columns = vec![ColumnData::Text(grp_labels), ColumnData::Numeric(n_col)];
+    // N is the number of values behind each mean, so rows without a value do not count.
+    let values: Vec<Vec<Vec<f64>>> = val_cols
+        .iter()
+        .map(|vc| groups.iter().map(|(_, sub)| sub.numeric_values(vc).unwrap_or_default()).collect())
+        .collect();
+    let counts: Vec<Vec<Option<f64>>> =
+        values.iter().map(|col| col.iter().map(|vs| Some(vs.len() as f64)).collect()).collect();
+    let same_n = counts.iter().all(|c| *c == counts[0]);
+
+    let mut variables = vec![VariableMeta::text(grp_col)];
+    let mut columns = vec![ColumnData::Text(groups.iter().map(|(lbl, _)| Some(lbl.clone())).collect())];
+    let mut add = |name: String, decimals: u8, data: Vec<Option<f64>>| {
+        let mut meta = VariableMeta::numeric(name);
+        meta.decimals = decimals;
+        variables.push(meta);
+        columns.push(ColumnData::Numeric(data));
+    };
+    if same_n {
+        add("N".into(), 0, counts[0].clone());
+    }
     for (j, vc) in val_cols.iter().enumerate() {
-        variables.push(VariableMeta::numeric(format!("{vc}_Mean")));
-        columns.push(ColumnData::Numeric(mean_cols[j].clone()));
-        variables.push(VariableMeta::numeric(format!("{vc}_SD")));
-        columns.push(ColumnData::Numeric(sd_cols[j].clone()));
+        if !same_n {
+            add(format!("{vc}_N"), 0, counts[j].clone());
+        }
+        add(format!("{vc}_Mean"), 4, values[j].iter().map(|vs| (!vs.is_empty()).then(|| mean(vs))).collect());
+        add(format!("{vc}_SD"), 4, values[j].iter().map(|vs| (vs.len() > 1).then(|| sample_var(vs).sqrt())).collect());
     }
     *ds = Dataset { variables, columns, n_rows: k };
     Ok(k)

@@ -421,7 +421,10 @@ pub fn repeated_measures_anova_with_opts(
     let ms_cond = ss_cond / df1;
     let ms_subj = ss_subj / df_subj;
     let ms_err = ss_err / df2;
-    if ms_err <= 1e-15 {
+    // Zero means zero next to the size of the values, so data in small units still works.
+    let largest = matrix.iter().flatten().fold(0.0_f64, |a, v| a.max(v.abs()));
+    let tiny = largest * 1e-13;
+    if ms_err.sqrt() <= tiny {
         return Err("Within-subjects error variance is zero; F statistic is undefined.".into());
     }
     let f_stat = ms_cond / ms_err;
@@ -458,7 +461,7 @@ pub fn repeated_measures_anova_with_opts(
             sum_c2 += c_ab * c_ab;
         }
     }
-    let gg_eps = if k <= 2 || sum_c2 <= 1e-18 {
+    let gg_eps = if k <= 2 || sum_c2 <= 0.0 {
         1.0
     } else {
         ((trace_c * trace_c) / (df1 * sum_c2)).clamp(1.0 / df1, 1.0)
@@ -506,14 +509,14 @@ pub fn repeated_measures_anova_with_opts(
             let md = mean(&diffs);
             let sd_d = sample_var(&diffs).sqrt();
             let se_d = sd_d / nf.sqrt();
-            let (t_cell, p_raw) = if se_d > 1e-15 {
+            let (t_cell, p_raw) = if se_d > tiny {
                 let tv = md / se_d;
                 let pr = match &t_dist {
                     Ok(d) => (2.0 * (1.0 - d.cdf(tv.abs()))).clamp(0.0, 1.0),
                     Err(_) => 1.0,
                 };
                 (serde_json::json!(round4(tv)), pr)
-            } else if md.abs() > 1e-15 {
+            } else if md.abs() > tiny {
                 (serde_json::json!(if md > 0.0 { "∞" } else { "-∞" }), 0.0)
             } else {
                 (serde_json::json!(0.0), 1.0)

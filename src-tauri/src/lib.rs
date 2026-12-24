@@ -793,11 +793,20 @@ fn run_transform(
     })
 }
 
-#[tauri::command]
+/// Runs beside the window, so a long analysis does not freeze it.
+#[tauri::command(async)]
 fn run_analysis(
-    state: State<AppState>,
+    state: State<'_, AppState>,
     request: AnalysisRequest,
 ) -> Result<AnalysisResult, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| analyse(&state, request)))
+        .unwrap_or_else(|_| Err(COULD_NOT_FINISH.into()))
+}
+
+const COULD_NOT_FINISH: &str =
+    "This calculation could not be completed with these values. Your data is unchanged.";
+
+fn analyse(state: &AppState, request: AnalysisRequest) -> Result<AnalysisResult, String> {
     let is_calculator = matches!(
         request,
         AnalysisRequest::SummarizedTest { .. }
@@ -1162,6 +1171,19 @@ fn open_in_new_window(window: tauri::Window, path: Option<String>) -> Result<(),
     Ok(())
 }
 
+/// A panic inside a command becomes an error message instead of closing the program.
+fn keep_alive<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let resolver = invoke.resolver.clone();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(invoke))).unwrap_or_else(|_| {
+            resolver.reject(COULD_NOT_FINISH);
+            true
+        })
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let (file, position) = parse_launch_args(std::env::args().skip(1));
@@ -1185,7 +1207,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(keep_alive(tauri::generate_handler![
             get_dataset_meta,
             get_grid_slice,
             set_split_file,
@@ -1228,7 +1250,7 @@ pub fn run() {
             inspect_recipe_compatibility,
             apply_recipe_cmd,
             run_syntax_script_cmd,
-        ])
+        ]))
         .run(tauri::generate_context!())
     {
         eprintln!("Fatal error while running SigmaStudio: {err}");

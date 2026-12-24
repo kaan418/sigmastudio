@@ -872,8 +872,27 @@ export default function App() {
   };
 
   const copyTableTsv = (headers: string[], rows: (string | number | null)[][]) => {
+    // Word gets a real table; Excel gets the true numbers whatever its decimal separator is.
     const tsv = [headers.join("\t"), ...rows.map((r) => r.map((v) => v ?? "").join("\t"))].join("\n");
-    copyText(tsv, "Table (TSV)");
+    const esc = (v: unknown) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const cell = (v: string | number | null) => {
+      const isNum = v !== null && String(v).trim() !== "" && Number.isFinite(Number(v));
+      const dec = isNum && !/e/i.test(String(v)) ? (String(v).split(".")[1]?.length ?? 0) : 0;
+      return isNum
+        ? `<td align="right" x:num="${v}" style="mso-number-format:'${/e/i.test(String(v)) ? "0.00E+00" : `0${dec ? "." + "0".repeat(dec) : ""}`}'">${esc(v)}</td>`
+        : `<td style="mso-number-format:'\\@'">${esc(v)}</td>`;
+    };
+    const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><meta charset="utf-8"><body><table style="border-collapse:collapse;border-top:1.5pt solid;border-bottom:1.5pt solid"><tr>${headers.map((h) => `<th align="left" style="border-bottom:.75pt solid">${esc(h)}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map(cell).join("")}</tr>`).join("")}</table></body></html>`;
+    const onCopy = (e: ClipboardEvent) => {
+      e.preventDefault();
+      e.clipboardData?.setData("text/plain", tsv);
+      e.clipboardData?.setData("text/html", html);
+    };
+    document.addEventListener("copy", onCopy, { once: true });
+    const ok = document.execCommand("copy");
+    document.removeEventListener("copy", onCopy);
+    if (ok) notify("Table copied for Word and Excel");
+    else copyText(tsv, "Table (TSV)");
   };
 
   const exportMarkdown = (item: OutputItem) => {

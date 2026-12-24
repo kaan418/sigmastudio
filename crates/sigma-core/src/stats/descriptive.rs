@@ -3,7 +3,7 @@ use crate::stats::{
     fmt_p_apa, kurtosis_unbiased, mean, quantile, round2, round4, sample_var, skewness_unbiased,
     AnalysisResult, ChartSpec, StatTable,
 };
-use statrs::distribution::{Binomial, DiscreteCDF, ChiSquared, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
+use statrs::distribution::{Binomial, DiscreteCDF, ContinuousCDF, FisherSnedecor, Normal, StudentsT};
 use std::collections::{BTreeMap, HashMap};
 
 pub fn descriptives(ds: &Dataset, cols: &[String]) -> Result<AnalysisResult, String> {
@@ -317,6 +317,9 @@ pub fn normality(ds: &Dataset, col: &str, alpha: f64) -> Result<AnalysisResult, 
     let mut sorted = xs.clone();
     sorted.sort_by(|a, b| a.total_cmp(b));
     let n = sorted.len();
+    if sorted[0] == sorted[n - 1] {
+        return Err(format!("Every value of '{col}' is the same, so normality cannot be tested."));
+    }
     let (sw_w, sw_p) = shapiro_wilk(&sorted);
     let (ad_a2, ad_p) = anderson_darling_norm(&sorted);
     let (ks_d, ks_p) = ks_norm(&sorted);
@@ -394,6 +397,9 @@ pub fn graphical_summary(ds: &Dataset, col: &str, alpha: f64) -> Result<Analysis
     let q1 = quantile(&sorted, 0.25);
     let med = quantile(&sorted, 0.5);
     let q3 = quantile(&sorted, 0.75);
+    if sorted[0] == sorted[n - 1] {
+        return Err(format!("Every value of '{col}' is the same, so there is no distribution to summarize."));
+    }
     let skew = skewness_unbiased(&sorted).unwrap_or(0.0);
     let kurt = kurtosis_unbiased(&sorted).unwrap_or(0.0);
     let (ad_a2, ad_p) = anderson_darling_norm(&sorted);
@@ -402,9 +408,8 @@ pub fn graphical_summary(ds: &Dataset, col: &str, alpha: f64) -> Result<Analysis
     let tc = t_dist.inverse_cdf(1.0 - alpha / 2.0);
     let mean_ci = (m - tc * se, m + tc * se);
 
-    let chi = ChiSquared::new((n - 1) as f64).map_err(|e| e.to_string())?;
-    let c_lo = chi.inverse_cdf(alpha / 2.0);
-    let c_hi = chi.inverse_cdf(1.0 - alpha / 2.0);
+    let c_lo = crate::stats::chi2_quantile(alpha / 2.0, (n - 1) as f64);
+    let c_hi = crate::stats::chi2_quantile(1.0 - alpha / 2.0, (n - 1) as f64);
     let sd_ci = ((((n - 1) as f64 * var) / c_hi).sqrt(), (((n - 1) as f64 * var) / c_lo).sqrt());
 
     // Distribution-free median CI: the narrowest symmetric order statistics with coverage ≥ 1 − α.
@@ -472,14 +477,12 @@ pub fn ratio_stats(
     let mut groups: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
     let mut all_pairs: Vec<(f64, f64)> = Vec::new();
     for r in 0..ds.n_rows {
-        let nr = ds.columns[n_idx].raw_string(r);
-        let dr = ds.columns[d_idx].raw_string(r);
-        if let (Ok(nv), Ok(dv)) = (nr.replace(',', ".").parse::<f64>(), dr.replace(',', ".").parse::<f64>()) {
-            if nv.is_finite() && dv.is_finite() && dv != 0.0 {
+        if let (Some(nv), Some(dv)) = (ds.valid_numeric_at(n_idx, r), ds.valid_numeric_at(d_idx, r)) {
+            if dv != 0.0 {
                 all_pairs.push((nv, dv));
                 if let Some(gi) = g_idx {
                     let gr = ds.columns[gi].raw_string(r);
-                    if !gr.is_empty() {
+                    if !gr.is_empty() && !ds.variables[gi].is_missing_code(&gr) {
                         let gl = ds.variables[gi].format_label(&gr).unwrap_or(&gr).to_string();
                         groups.entry(gl).or_default().push((nv, dv));
                     }
@@ -556,16 +559,13 @@ pub fn means_report(ds: &Dataset, val_col: &str, grp_col: &str) -> Result<Analys
     let mut all_vals = Vec::new();
     for r in 0..ds.n_rows {
         let gr = ds.columns[g_idx].raw_string(r);
-        let vr = ds.columns[v_idx].raw_string(r);
-        if gr.is_empty() || vr.is_empty() {
+        if gr.is_empty() || ds.variables[g_idx].is_missing_code(&gr) {
             continue;
         }
-        if let Ok(v) = vr.replace(',', ".").parse::<f64>() {
-            if v.is_finite() {
-                let gl = ds.variables[g_idx].format_label(&gr).unwrap_or(&gr).to_string();
-                groups.entry(gl).or_default().push(v);
-                all_vals.push(v);
-            }
+        if let Some(v) = ds.valid_numeric_at(v_idx, r) {
+            let gl = ds.variables[g_idx].format_label(&gr).unwrap_or(&gr).to_string();
+            groups.entry(gl).or_default().push(v);
+            all_vals.push(v);
         }
     }
     if all_vals.len() < 2 || groups.is_empty() {
@@ -588,7 +588,7 @@ pub fn means_report(ds: &Dataset, val_col: &str, grp_col: &str) -> Result<Analys
             serde_json::json!(name),
             serde_json::json!(vals.len()),
             serde_json::json!(round4(m)),
-            serde_json::json!(round4(sd)),
+            serde_json::json!((vals.len() > 1).then(|| round4(sd))),
             serde_json::json!(round4(quantile(&s, 0.5))),
         ]);
     }
@@ -1139,12 +1139,12 @@ pub fn missing_value_pattern(ds: &Dataset, cols: &[String]) -> Result<AnalysisRe
         })
         .collect();
 
-    // Sort patterns descending by row count, tie-break by fewest missing cols
+    // Sort patterns descending by row count, tie-break by fewest missing cols, then by column order
     let mut patterns_vec: Vec<(Vec<bool>, usize)> = pattern_counts.into_iter().collect();
     patterns_vec.sort_by(|a, b| {
         let ma: usize = a.0.iter().filter(|&&m| m).count();
         let mb: usize = b.0.iter().filter(|&&m| m).count();
-        b.1.cmp(&a.1).then_with(|| ma.cmp(&mb))
+        b.1.cmp(&a.1).then_with(|| ma.cmp(&mb)).then_with(|| b.0.cmp(&a.0))
     });
 
     let col_names: Vec<String> = col_indices

@@ -19,7 +19,7 @@ fn pearson_r_p(x: &[f64], y: &[f64]) -> (f64, f64) {
     let dx: f64 = x.iter().map(|a| (a - mx).powi(2)).sum();
     let dy: f64 = y.iter().map(|b| (b - my).powi(2)).sum();
     if dx <= 0.0 || dy <= 0.0 {
-        return (0.0, 1.0);
+        return (f64::NAN, f64::NAN);
     }
     let r = (num / (dx * dy).sqrt()).clamp(-1.0, 1.0);
     if (1.0 - r * r).abs() < 1e-14 {
@@ -85,7 +85,7 @@ fn kendall_tau_b(x: &[f64], y: &[f64]) -> (f64, f64) {
     }
     let denom = (((c + d + tx) as f64) * ((c + d + ty) as f64)).sqrt();
     if denom <= 0.0 {
-        return (0.0, 1.0);
+        return (f64::NAN, f64::NAN);
     }
     let tau = (c - d) as f64 / denom;
     let nf = n as f64;
@@ -165,9 +165,13 @@ pub fn correlation_matrix_with_opts(
                     "kendall" => kendall_tau_b(&xs, &ys),
                     _ => pearson_r_p(&xs, &ys),
                 };
-                pair_map.insert((i, j), Some((r_val, p_val, xs.len())));
-                valid_keys.push((i, j));
-                raw_ps.push(p_val);
+                if r_val.is_finite() {
+                    pair_map.insert((i, j), Some((r_val, p_val, xs.len())));
+                    valid_keys.push((i, j));
+                    raw_ps.push(p_val);
+                } else {
+                    pair_map.insert((i, j), None);
+                }
             }
         }
     }
@@ -198,7 +202,7 @@ pub fn correlation_matrix_with_opts(
             match pair_map.get(&key).and_then(|v| *v) {
                 None => {
                     row.push(serde_json::json!("—"));
-                    z_row.push(0.0);
+                    z_row.push(f64::NAN);
                 }
                 Some((r_val, p_raw, n_pair)) => {
                     let p_disp = if adj_method == "none" {
@@ -254,7 +258,7 @@ pub fn correlation_matrix_with_opts(
         z_mat.push(z_row);
     }
 
-    let corr_guards = if method == "pearson" {
+    let mut corr_guards = if method == "pearson" {
         let col_vals: Vec<(String, Vec<f64>)> = cols
             .iter()
             .zip(idxs.iter())
@@ -272,6 +276,24 @@ pub fn correlation_matrix_with_opts(
     } else {
         Vec::new()
     };
+
+    let constant: Vec<&str> = cols
+        .iter()
+        .filter(|c| ds.numeric_values(c).is_ok_and(|v| v.len() > 1 && v.iter().all(|x| *x == v[0])))
+        .map(|c| c.as_str())
+        .collect();
+    if !constant.is_empty() {
+        corr_guards.push(crate::stats::AssumptionGuard {
+            severity: "warning".into(),
+            assumption: "Constant Variable".into(),
+            message: format!(
+                "Every value of '{}' is the same, so its correlations are undefined and shown as —.",
+                constant.join("', '")
+            ),
+            action_label: None,
+            action_request: None,
+        });
+    }
 
     let matrix_caption = if adj_method == "none" {
         format!("Correlations ({method})")
@@ -423,6 +445,17 @@ pub fn partial_correlation(
     let (r_zero, p_zero) = pearson_r_p(&xs, &ys);
     let rx = ols_residuals(&xs, &zs)?;
     let ry = ols_residuals(&ys, &zs)?;
+    for (name, vals, resid) in [(x_col, &xs, &rx), (y_col, &ys, &ry)] {
+        let spread = sample_var(vals).sqrt();
+        if spread <= 0.0 {
+            return Err(format!("Every value of '{name}' is the same, so its partial correlation is undefined."));
+        }
+        if sample_var(resid).sqrt() <= spread * 1e-10 {
+            return Err(format!(
+                "'{name}' is completely determined by the control variables, so its partial correlation is undefined."
+            ));
+        }
+    }
     let (r_part, _) = pearson_r_p(&rx, &ry);
     let df = (n - 2 - control_cols.len()) as f64;
     let t = r_part * (df / (1.0 - r_part * r_part).max(1e-12)).sqrt();
@@ -823,7 +856,7 @@ fn build_residual_qq_chart(std_resids: &[f64], title: &str) -> ChartSpec {
     let norm = Normal::standard();
     let mut qq_x = Vec::with_capacity(n);
     for i in 0..n {
-        let prob = ((i as f64) + 0.375) / ((n as f64) + 0.25);
+        let prob = ((i as f64) + 0.625) / ((n as f64) + 0.25);
         qq_x.push(round4(norm.inverse_cdf(prob)));
     }
     let q_line: Vec<f64> = qq_x.clone();
