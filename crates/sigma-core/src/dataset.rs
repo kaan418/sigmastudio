@@ -430,6 +430,36 @@ impl Dataset {
         }) && rest > 0
     }
 
+    /// Makes a dataset read from a project file safe to use: every column gets the same number of
+    /// rows. A file whose columns and variables do not match cannot be used.
+    pub fn checked(mut self) -> Result<Self, String> {
+        if self.variables.len() != self.columns.len() {
+            return Err(format!(
+                "This file is damaged: it has {} variables but {} columns of data.",
+                self.variables.len(),
+                self.columns.len()
+            ));
+        }
+        let len = |c: &ColumnData| match c {
+            ColumnData::Numeric(v) => v.len(),
+            ColumnData::Text(v) => v.len(),
+        };
+        self.n_rows = self.columns.iter().map(len).max().unwrap_or(self.n_rows);
+        for (meta, col) in self.variables.iter_mut().zip(&mut self.columns) {
+            match col {
+                ColumnData::Numeric(v) => {
+                    v.resize(self.n_rows, None);
+                    meta.var_type = VarType::Numeric;
+                }
+                ColumnData::Text(v) => {
+                    v.resize(self.n_rows, None);
+                    meta.var_type = VarType::Text;
+                }
+            }
+        }
+        Ok(self)
+    }
+
     pub fn infer_column_comma_is_thousands<'a, I: IntoIterator<Item = &'a str>>(cells: I) -> Option<bool> {
         let mut us_evidence = false;
         let mut eu_evidence = false;

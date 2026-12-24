@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
-use sigma_core::dataset::{ClearScope, Dataset, GridSlice, VarType, VariableMeta};
+use sigma_core::dataset::{ClearScope, ColumnData, Dataset, GridSlice, VarType, VariableMeta};
 use sigma_core::io::{
     list_excel_sheets, load_golden_grid_json, read_csv_bytes_noted, read_project_file,
-    read_xlsx_file_noted, write_csv_file, write_project_file, write_xlsx_file, ExcelSheet,
+    read_xlsx_file_noted, write_csv_file_for, write_project_file, write_xlsx_file, ExcelSheet,
 };
 use sigma_core::pipeline::{
     apply_saved_columns, apply_transform_request, execute_analysis_with_views, ActiveFilter,
@@ -16,10 +16,10 @@ use sigma_core::report::{
     export_report_docx_rich, export_report_html_rich, save_chart_png_base64, save_chart_svg,
     ReportItem,
 };
-use sigma_core::sav::{read_sav_file, write_sav_file};
-use sigma_core::stats::{column_quick_peek, AnalysisResult, ColumnPeek};
+use sigma_core::sav::{read_sav_file, sav_losses, write_sav_file};
+use sigma_core::stats::{column_quick_peek, AnalysisResult, AssumptionGuard, ColumnPeek};
 use sigma_core::syntax::parse_syntax_script;
-use sigma_core::transform::{append_rows, filter_indices, merge_join};
+use sigma_core::transform::{append_rows_noted, filter_indices, merge_join};
 use sigma_core::workspace::{merge_views, ViewTuple};
 use std::collections::HashMap;
 use std::path::Path;
@@ -566,7 +566,8 @@ fn open_sigma_project(state: State<AppState>, path: String) -> Result<OpenedProj
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| format!("Failed to read project file: {e}"))?;
     let prev_views = state.capture_views();
-    if let Ok(proj) = serde_json::from_str::<SigmaProject>(&raw) {
+    if let Ok(mut proj) = serde_json::from_str::<SigmaProject>(&raw) {
+        proj.dataset = proj.dataset.checked()?;
         *write_lock(&state.split_col) = proj.split_col;
         *write_lock(&state.active_filter) = proj.active_filter;
         *write_lock(&state.transform_history) = proj.transform_history.clone();
@@ -609,7 +610,7 @@ fn load_dataset_noted(p: &Path, sheet: Option<&str>) -> Result<(Dataset, Option<
         "sigma" | "sigmastudio" | "json" => {
             if let Ok(raw) = std::fs::read_to_string(p) {
                 if let Ok(proj) = serde_json::from_str::<SigmaProject>(&raw) {
-                    return Ok((proj.dataset, None));
+                    return Ok((proj.dataset.checked()?, None));
                 }
             }
             Ok((read_project_file(p)?, None))
@@ -655,8 +656,12 @@ fn merge_external_file(
     let mut ds = read_lock(&state.dataset).clone();
     let msg = match mode.as_str() {
         "append" => {
-            let (added_rows, added_cols) = append_rows(&mut ds, &other)?;
-            format!("Appended {added_rows} rows ({added_cols} new column(s) added)")
+            let (added_rows, added_cols, notes) = append_rows_noted(&mut ds, &other)?;
+            let mut msg = format!("Appended {added_rows} rows ({added_cols} new column(s) added)");
+            if !notes.is_empty() {
+                msg.push_str(&format!(". Check: {}", notes.join("; ")));
+            }
+            msg
         }
         "left_join" | "inner_join" => {
             let lk = left_key
@@ -705,17 +710,44 @@ fn open_data_file(
     Ok(DatasetMetaDto { notice, ..meta_dto(&state) })
 }
 
+/// Whether numbers are written with a comma on this computer (3,5), as in Turkey: spreadsheet
+/// programs then expect `;` between the columns of a CSV file.
+#[cfg(windows)]
+fn uses_decimal_comma() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLocaleInfoEx(name: *const u16, kind: u32, data: *mut u16, len: i32) -> i32;
+    }
+    const LOCALE_SDECIMAL: u32 = 0x0E;
+    let mut buf = [0u16; 8];
+    // SAFETY: a null name means the user's regional settings; the buffer length is passed along.
+    let n = unsafe { GetLocaleInfoEx(std::ptr::null(), LOCALE_SDECIMAL, buf.as_mut_ptr(), buf.len() as i32) };
+    n > 1 && buf[0] == u16::from(b',')
+}
+
+#[cfg(not(windows))]
+fn uses_decimal_comma() -> bool {
+    false
+}
+
 #[tauri::command]
 fn save_data_file(state: State<AppState>, path: String) -> Result<String, String> {
     let ds = read_lock(&state.dataset);
     let p = Path::new(&path);
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let mut notes = Vec::new();
     match ext.as_str() {
-        "csv" => write_csv_file(&ds, p)?,
+        "csv" => write_csv_file_for(&ds, p, uses_decimal_comma())?,
         "xlsx" => write_xlsx_file(&ds, p)?,
-        "sav" => write_sav_file(&ds, p)?,
+        "sav" => {
+            write_sav_file(&ds, p)?;
+            notes = sav_losses(&ds);
+        }
         "sigmastudio" | "json" => write_project_file(&ds, p)?,
         _ => return Err("Supported export formats: .sav, .csv, .xlsx, .sigmastudio".into()),
+    }
+    if !notes.is_empty() {
+        return Ok(format!("Saved to {path}. Note: {}", notes.join("; ")));
     }
     Ok(format!("Saved to {path}"))
 }
@@ -806,6 +838,19 @@ fn run_analysis(
 const COULD_NOT_FINISH: &str =
     "This calculation could not be completed with these values. Your data is unchanged.";
 
+/// Whether an analysis that ran beside the window still belongs to the data on screen.
+fn same_data(a: &Dataset, b: &Dataset) -> bool {
+    let bits = |v: &Option<f64>| v.map(f64::to_bits);
+    a.n_rows == b.n_rows
+        && a.variables.len() == b.variables.len()
+        && a.variables.iter().zip(&b.variables).all(|(x, y)| x.name == y.name && x.missing_codes == y.missing_codes)
+        && a.columns.iter().zip(&b.columns).all(|(x, y)| match (x, y) {
+            (ColumnData::Numeric(x), ColumnData::Numeric(y)) => x.iter().map(bits).eq(y.iter().map(bits)),
+            (ColumnData::Text(x), ColumnData::Text(y)) => x == y,
+            _ => false,
+        })
+}
+
 fn analyse(state: &AppState, request: AnalysisRequest) -> Result<AnalysisResult, String> {
     let is_calculator = matches!(
         request,
@@ -830,15 +875,26 @@ fn analyse(state: &AppState, request: AnalysisRequest) -> Result<AnalysisResult,
         active_filter.as_ref(),
     )?;
 
-    if let Some(cols) = result.save_columns.clone() {
-        if !cols.is_empty() {
-            let mut ds = read_lock(&state.dataset).clone();
-            if apply_saved_columns(&mut ds, &cols, filter_idxs.as_deref()) {
-                let old = std::mem::replace(&mut *write_lock(&state.dataset), ds);
+    if let Some(cols) = result.save_columns.clone().filter(|c| !c.is_empty()) {
+        let mut with_columns = ds_snapshot.clone();
+        if apply_saved_columns(&mut with_columns, &cols, filter_idxs.as_deref()) {
+            let mut current = write_lock(&state.dataset);
+            if same_data(&current, &ds_snapshot) {
+                let old = std::mem::replace(&mut *current, with_columns);
+                drop(current);
                 state.push_undo(old);
             } else {
                 result.save_columns = None;
+                result.guards.push(AssumptionGuard {
+                    severity: "warning".into(),
+                    assumption: "New Columns Not Added".into(),
+                    message: "The data changed while this analysis ran, so its new columns were not added. Run it again to add them.".into(),
+                    action_label: None,
+                    action_request: None,
+                });
             }
+        } else {
+            result.save_columns = None;
         }
     }
 

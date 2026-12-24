@@ -631,6 +631,6 @@ fn singleton_group_anova_sample_note_matches_n() {
     assert_eq!(df_total + 1, 7);
     assert_eq!(
         res.sample_note.as_deref(),
-        Some("Sample: N = 7 (0 excluded)")
+        Some("Sample: N = 7 (0 rows excluded due to missing values)")
     );
 }

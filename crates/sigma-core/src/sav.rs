@@ -1,4 +1,5 @@
 use crate::dataset::{parse_missing_range, ColumnData, Dataset, Measure, VarType, VariableMeta};
+use encoding_rs::{Encoding, UTF_8, WINDOWS_1254};
 use flate2::read::ZlibDecoder;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -73,17 +74,135 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Text longer than 255 bytes is stored in pieces: each holds 255 bytes, but only 252 count
+/// towards the declared width.
+const PIECE: usize = 255;
+const PIECE_WIDTH: usize = 252;
+const MAX_TEXT: usize = 32767;
+
+fn piece_count(width: usize) -> usize {
+    if width <= PIECE { 1 } else { width.div_ceil(PIECE_WIDTH) }
+}
+
+/// The letters of a .sav file: a name such as `windows-1254` (record 7/20), or a code page number
+/// (record 7/3) in older files. `None` when the file does not say.
+fn declared_encoding(bytes: &[u8], big_endian: bool) -> Option<&'static Encoding> {
+    let mut cur = Cursor { buf: bytes, pos: 176, big_endian };
+    let mut found = None;
+    loop {
+        match cur.read_i32().ok()? {
+            2 => {
+                cur.skip(4).ok()?;
+                let has_label = cur.read_i32().ok()?;
+                let n_missing = cur.read_i32().ok()?;
+                cur.skip(16).ok()?;
+                if has_label == 1 {
+                    let len = cur.read_i32().ok()?.max(0) as usize;
+                    cur.skip(len.div_ceil(4) * 4).ok()?;
+                }
+                cur.skip(n_missing.unsigned_abs() as usize * 8).ok()?;
+            }
+            3 => {
+                for _ in 0..cur.read_i32().ok()?.max(0) {
+                    cur.skip(8).ok()?;
+                    let len = cur.read_bytes(1).ok()?[0] as usize;
+                    cur.skip((1 + len).div_ceil(8) * 8 - 1).ok()?;
+                }
+            }
+            4 => {
+                let n = cur.read_i32().ok()?.max(0) as usize;
+                cur.skip(n * 4).ok()?;
+            }
+            6 => {
+                let n = cur.read_i32().ok()?.max(0) as usize;
+                cur.skip(n * 80).ok()?;
+            }
+            7 => {
+                let subtype = cur.read_i32().ok()?;
+                let size = cur.read_i32().ok()?.max(0) as usize;
+                let count = cur.read_i32().ok()?.max(0) as usize;
+                let payload = cur.read_bytes(size.checked_mul(count)?).ok()?;
+                if subtype == 20 {
+                    if let Some(e) = Encoding::for_label(payload.trim_ascii()) {
+                        return Some(e);
+                    }
+                } else if subtype == 3 && payload.len() >= 32 {
+                    let b: [u8; 4] = payload[28..32].try_into().ok()?;
+                    let page = if big_endian { i32::from_be_bytes(b) } else { i32::from_le_bytes(b) };
+                    let label = match page {
+                        65001 => "utf-8".to_string(),
+                        874 | 1250..=1258 => format!("windows-{page}"),
+                        28591..=28605 => format!("iso-8859-{}", page - 28590),
+                        932 => "shift_jis".to_string(),
+                        936 => "gbk".to_string(),
+                        949 => "euc-kr".to_string(),
+                        950 => "big5".to_string(),
+                        _ => String::new(),
+                    };
+                    found = Encoding::for_label(label.as_bytes());
+                }
+            }
+            _ => return found,
+        }
+    }
+}
+
+/// Date formats hold seconds since 14 October 1582; shown like the dates of an Excel file.
+fn date_text(format: u8, seconds: f64) -> Option<String> {
+    let has_time = matches!(format, 22 | 41);
+    let days = (seconds / 86400.0).floor();
+    if !seconds.is_finite() || !(0.0..4_000_000.0).contains(&days) {
+        return None;
+    }
+    // Civil date from days (Howard Hinnant), counted from 0000-03-01
+    let z = days as i64 - 141_428 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    let secs = (seconds - days * 86400.0).floor() as i64;
+    if !has_time || secs == 0 {
+        return Some(date);
+    }
+    let (h, m, sec) = (secs / 3600, secs / 60 % 60, secs % 60);
+    Some(if sec == 0 { format!("{date} {h:02}:{m:02}") } else { format!("{date} {h:02}:{m:02}:{sec:02}") })
+}
+
+fn is_date_format(format: u8) -> bool {
+    matches!(format, 20 | 22..=24 | 28..=30 | 38 | 39 | 41)
+}
+
 #[derive(Clone)]
 struct SavVarSlot {
     short_name: String,
     long_name: String,
     var_type: i32, // 0 = numeric, >0 = string width in bytes
     width_slots: usize,
+    format: u8,
     decimals: u8,
     label: String,
     value_labels: BTreeMap<String, String>,
     missing_codes: Vec<String>,
     measure: Measure,
+}
+
+impl SavVarSlot {
+    /// The stored bytes of one text cell, joined across pieces and cut at the declared width.
+    fn text_bytes(&self, raw: &[u8]) -> Vec<u8> {
+        let width = self.var_type.max(0) as usize;
+        if width <= PIECE {
+            return raw[..raw.len().min(width)].to_vec();
+        }
+        let mut joined: Vec<u8> =
+            raw.chunks(PIECE + 1).flat_map(|c| c[..c.len().min(PIECE)].iter().copied()).collect();
+        joined.truncate(width);
+        joined
+    }
 }
 
 pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
@@ -112,6 +231,17 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
         return Err(format!("Unsupported .sav layout code: {raw_layout}"));
     }
 
+    let encoding = declared_encoding(bytes, cur.big_endian);
+    // Files that do not name their encoding, or name it wrongly, fall back to UTF-8 or Turkish.
+    let text = |b: &[u8]| -> String {
+        let decoded = match (encoding, std::str::from_utf8(b)) {
+            (Some(e), _) if e != UTF_8 => e.decode_without_bom_handling(b).0.into_owned(),
+            (_, Ok(t)) => t.to_string(),
+            (_, Err(_)) => WINDOWS_1254.decode_without_bom_handling(b).0.into_owned(),
+        };
+        decoded.trim_end_matches('\0').to_string()
+    };
+
     let nominal_case_size = cur.read_i32()? as usize;
     let compression = cur.read_i32()?;
     let _weight_index = cur.read_i32()?;
@@ -123,6 +253,9 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
     let mut slot_to_var: HashMap<i32, usize> = HashMap::new();
     let mut current_slot: i32 = 0;
     let mut sysmis_val = SYSMIS_F64;
+    let mut long_widths: Vec<(String, usize)> = Vec::new();
+    let mut long_labels: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    let mut long_missing: Vec<(String, Vec<String>)> = Vec::new();
 
     loop {
         if cur.remaining() < 4 {
@@ -139,14 +272,14 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
                 let print_fmt = cur.read_i32()?;
                 let _write_fmt = cur.read_i32()?;
                 let name_raw = cur.read_bytes(8)?;
-                let short_name = String::from_utf8_lossy(name_raw).trim().to_string();
+                let short_name = text(name_raw).trim().to_string();
 
                 let label = if has_label == 1 {
                     let lbl_len = cur.read_i32()?.max(0) as usize;
                     let raw_lbl = cur.read_bytes(lbl_len)?;
                     let pad = (4 - (lbl_len % 4)) % 4;
                     if pad > 0 { cur.skip(pad)?; }
-                    String::from_utf8_lossy(raw_lbl).trim().to_string()
+                    text(raw_lbl).trim().to_string()
                 } else {
                     String::new()
                 };
@@ -156,7 +289,7 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
                 if vtype > 0 {
                     // Text variables store each missing value as 8 padded characters
                     for _ in 0..abs_miss {
-                        let code = String::from_utf8_lossy(cur.read_bytes(8)?).trim().to_string();
+                        let code = text(cur.read_bytes(8)?).trim().to_string();
                         if !code.is_empty() {
                             missing_codes.push(code);
                         }
@@ -191,6 +324,7 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
                         long_name: short_name,
                         var_type: vtype,
                         width_slots: 1,
+                        format: ((print_fmt >> 16) & 0xFF) as u8,
                         decimals: if vtype == 0 { dec } else { 0 },
                         label,
                         value_labels: BTreeMap::new(),
@@ -209,7 +343,7 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
                         .try_into()
                         .map_err(|_| "Invalid value label key length".to_string())?;
                     let len = cur.read_bytes(1)?[0] as usize;
-                    let txt = String::from_utf8_lossy(cur.read_bytes(len)?).trim().to_string();
+                    let txt = text(cur.read_bytes(len)?).trim().to_string();
                     let rem = (1 + len) % 8;
                     if rem != 0 {
                         cur.skip(8 - rem)?;
@@ -234,7 +368,7 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
                                             format!("{v}")
                                         }
                                     } else {
-                                        String::from_utf8_lossy(vb).trim().to_string()
+                                        text(vb).trim().to_string()
                                     };
                                     vars[vi].value_labels.insert(key, txt.clone());
                                 }
@@ -288,9 +422,9 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
                     }
                     13 => {
                         // Long variable names: "SHORT=LongName\tSHORT2=LongName2"
-                        let text = String::from_utf8_lossy(payload);
+                        let names = text(payload);
                         let mut map = HashMap::new();
-                        for pair in text.split('\t') {
+                        for pair in names.split('\t') {
                             if let Some((s, l)) = pair.split_once('=') {
                                 map.insert(s.trim().to_uppercase(), l.trim().to_string());
                             }
@@ -300,6 +434,47 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
                                 if !ln.is_empty() {
                                     v.long_name = ln.clone();
                                 }
+                            }
+                        }
+                    }
+                    14 => {
+                        // Declared widths of text longer than 255 bytes: "SHORT=00300\0\t"
+                        for pair in text(payload).split('\t') {
+                            if let Some((s, w)) = pair.split_once('=') {
+                                if let Ok(w) = w.trim_matches(['\0', ' ']).parse::<usize>() {
+                                    long_widths.push((s.trim().to_uppercase(), w.min(MAX_TEXT)));
+                                }
+                            }
+                        }
+                    }
+                    // Value labels and missing values of text wider than 8 bytes
+                    21 | 22 => {
+                        let mut c = Cursor { buf: payload, pos: 0, big_endian: cur.big_endian };
+                        while c.remaining() >= 4 {
+                            let Ok(len) = c.read_i32() else { break };
+                            let Ok(name) = c.read_bytes(len.max(0) as usize) else { break };
+                            let name = text(name).trim().to_string();
+                            let take = |c: &mut Cursor| -> Option<String> {
+                                let len = c.read_i32().ok()?.max(0) as usize;
+                                Some(text(c.read_bytes(len).ok()?).trim().to_string())
+                            };
+                            if subtype == 21 {
+                                let (Ok(_width), Ok(n)) = (c.read_i32(), c.read_i32()) else { break };
+                                let mut pairs = Vec::new();
+                                for _ in 0..n.max(0) {
+                                    let (Some(value), Some(label)) = (take(&mut c), take(&mut c)) else { break };
+                                    pairs.push((value, label));
+                                }
+                                long_labels.push((name, pairs));
+                            } else {
+                                let Ok(n) = c.read_bytes(1).map(|b| b[0] as usize) else { break };
+                                let Ok(len) = c.read_i32() else { break };
+                                let mut codes = Vec::new();
+                                for _ in 0..n {
+                                    let Ok(b) = c.read_bytes(len.max(0) as usize) else { break };
+                                    codes.push(text(b).trim().to_string());
+                                }
+                                long_missing.push((name, codes));
                             }
                         }
                     }
@@ -319,6 +494,28 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
 
     if vars.is_empty() {
         return Err("No variables found in .sav file.".into());
+    }
+    // Join the pieces of long text back into one variable
+    for (short, width) in long_widths {
+        let Some(i) = vars.iter().position(|v| v.var_type > 0 && v.short_name.to_uppercase() == short) else {
+            continue;
+        };
+        let end = i + piece_count(width);
+        if width > PIECE && end <= vars.len() && vars[i..end].iter().all(|v| v.var_type > 0) {
+            vars[i].width_slots = vars[i..end].iter().map(|v| v.width_slots).sum();
+            vars[i].var_type = width as i32;
+            vars.drain(i + 1..end);
+        }
+    }
+    for (name, pairs) in long_labels {
+        if let Some(v) = vars.iter_mut().find(|v| v.long_name == name || v.short_name == name) {
+            v.value_labels.extend(pairs);
+        }
+    }
+    for (name, codes) in long_missing {
+        if let Some(v) = vars.iter_mut().find(|v| v.long_name == name || v.short_name == name) {
+            v.missing_codes.extend(codes);
+        }
     }
 
     // Prepare columnar storage
@@ -356,9 +553,7 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
                     }
                 } else {
                     let raw = cur.read_bytes(v.width_slots * 8)?;
-                    let s = String::from_utf8_lossy(&raw[..raw.len().min(v.var_type as usize)])
-                        .trim_end()
-                        .to_string();
+                    let s = text(&v.text_bytes(raw)).trim_end().to_string();
                     if let ColumnData::Text(ref mut vec) = columns[vi] {
                         vec.push(if s.is_empty() { None } else { Some(s) });
                     }
@@ -501,9 +696,7 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
                         buf.extend_from_slice(&row_slots[pos].1);
                         pos += 1;
                     }
-                    let s = String::from_utf8_lossy(&buf[..buf.len().min(v.var_type as usize)])
-                        .trim_end()
-                        .to_string();
+                    let s = text(&v.text_bytes(&buf)).trim_end().to_string();
                     if let ColumnData::Text(ref mut vec) = columns[vi] {
                         vec.push(if s.is_empty() { None } else { Some(s) });
                     }
@@ -513,6 +706,25 @@ pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
         }
     } else {
         return Err(format!("Unsupported .sav compression mode: {compression} (only 0, 1, and 2 supported)."));
+    }
+
+    // Dates become readable text, unless a value is out of the calendar's range
+    for (v, col) in vars.iter_mut().zip(columns.iter_mut()) {
+        let ColumnData::Numeric(vals) = &*col else { continue };
+        if !is_date_format(v.format) {
+            continue;
+        }
+        let texts: Vec<Option<String>> = vals.iter().map(|o| o.and_then(|s| date_text(v.format, s))).collect();
+        if texts.iter().zip(vals).any(|(t, s)| t.is_none() && s.is_some()) {
+            continue;
+        }
+        let as_date = |code: &String| code.parse::<f64>().ok().and_then(|s| date_text(v.format, s)).unwrap_or(code.clone());
+        v.missing_codes = v.missing_codes.iter().map(as_date).collect();
+        v.value_labels = v.value_labels.iter().map(|(k, l)| (as_date(k), l.clone())).collect();
+        v.measure = Measure::Nominal;
+        v.decimals = 0;
+        v.var_type = 1;
+        *col = ColumnData::Text(texts);
     }
 
     let variables: Vec<VariableMeta> = vars
@@ -559,6 +771,65 @@ fn pad_ascii(s: &str, len: usize) -> Vec<u8> {
     b
 }
 
+/// Missing values a .sav variable can hold: three single codes, or one range plus one single code;
+/// for text, codes of up to 8 bytes. Returns them (with `true` for a range) and the codes left out.
+#[allow(clippy::type_complexity)]
+fn storable_missing(meta: &VariableMeta) -> ((Vec<[u8; 8]>, bool), Vec<String>) {
+    let mut slots: Vec<[u8; 8]> = Vec::new();
+    let mut left_out = Vec::new();
+    let mut is_range = false;
+    if meta.var_type == VarType::Numeric {
+        if let Some((lo, hi)) = meta.missing_codes.iter().find_map(|c| parse_missing_range(c)) {
+            slots.push((if lo.is_finite() { lo } else { LOWEST_F64 }).to_le_bytes());
+            slots.push((if hi.is_finite() { hi } else { f64::MAX }).to_le_bytes());
+            is_range = true;
+        }
+        let mut range_used = false;
+        for code in &meta.missing_codes {
+            if parse_missing_range(code).is_some() && !std::mem::replace(&mut range_used, true) {
+                continue;
+            }
+            match Dataset::parse_number(code) {
+                Some(v) if slots.len() < 3 => slots.push(v.to_le_bytes()),
+                _ => left_out.push(code.clone()),
+            }
+        }
+    } else {
+        for code in &meta.missing_codes {
+            if code.len() <= 8 && slots.len() < 3 {
+                let mut slot = [b' '; 8];
+                slot[..code.len()].copy_from_slice(code.as_bytes());
+                slots.push(slot);
+            } else {
+                left_out.push(code.clone());
+            }
+        }
+    }
+    ((slots, is_range), left_out)
+}
+
+/// What a .sav file has no room for, in words for the user.
+pub fn sav_losses(ds: &Dataset) -> Vec<String> {
+    let mut notes = Vec::new();
+    for (meta, col) in ds.variables.iter().zip(&ds.columns) {
+        let left_out = storable_missing(meta).1;
+        if !left_out.is_empty() {
+            notes.push(format!(
+                "'{}': a .sav file has no room for all its missing codes, so {} became ordinary values",
+                meta.name,
+                left_out.join(", ")
+            ));
+        }
+        if let ColumnData::Text(v) = col {
+            let cut = v.iter().flatten().filter(|s| s.len() > MAX_TEXT).count();
+            if cut > 0 {
+                notes.push(format!("'{}': {cut} very long text(s) were shortened", meta.name));
+            }
+        }
+    }
+    notes
+}
+
 /// Pure-Rust writer for standards-compliant SPSS System Files (.sav) returning raw bytes.
 /// Preserves long variable names (subtype 13), variable labels, missing value codes,
 /// value labels (1 ⇄ A), decimals, measurement levels (subtype 11), and numeric/text data.
@@ -571,7 +842,8 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
     struct WriteMeta {
         short_name: String,
         str_width: usize, // 0 for numeric, >=8 for text
-        slots: usize,
+        /// Short name, width and 8-byte slots of every stored piece; text over 255 bytes has several.
+        pieces: Vec<(String, usize, usize)>,
         slot_1based: i32,
     }
     let mut wmetas: Vec<WriteMeta> = Vec::with_capacity(ds.variables.len());
@@ -612,24 +884,33 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
             suffix += 1;
         }
         let short_name = candidate;
-        let (str_width, slots) = match &ds.columns[i] {
-            ColumnData::Numeric(_) => (0, 1),
+        let str_width = match &ds.columns[i] {
+            ColumnData::Numeric(_) => 0,
             ColumnData::Text(vec) => {
-                let max_len = vec
-                    .iter()
-                    .filter_map(|o| o.as_ref())
-                    .map(|s| s.len())
-                    .max()
-                    .unwrap_or(8)
-                    .clamp(8, 255);
-                let sl = max_len.div_ceil(8);
-                (sl * 8, sl)
+                let longest = vec.iter().flatten().map(|s| s.len()).max().unwrap_or(8).clamp(8, MAX_TEXT);
+                if longest > PIECE { longest } else { (longest.div_ceil(8) * 8).min(PIECE) }
             }
         };
+        let n_pieces = piece_count(str_width);
+        let mut pieces = Vec::with_capacity(n_pieces);
+        for p in 0..n_pieces {
+            let width = if p + 1 < n_pieces { PIECE } else { str_width - p * PIECE_WIDTH };
+            let name = if p == 0 {
+                short_name.clone()
+            } else {
+                // Any unused name will do: readers find the pieces by their order
+                (i * 200 + p..)
+                    .map(|n| format!("P{n:X}"))
+                    .find(|n| used_short.insert(n.clone()))
+                    .unwrap_or_default()
+            };
+            pieces.push((name, width, width.div_ceil(8).max(1)));
+        }
+        let slots: usize = pieces.iter().map(|p| p.2).sum();
         wmetas.push(WriteMeta {
             short_name,
             str_width,
-            slots,
+            pieces,
             slot_1based: next_slot,
         });
         next_slot += slots as i32;
@@ -657,60 +938,46 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
         let is_num = wm.str_width == 0;
         let lbl_bytes = truncate_utf8_bytes(&meta.label, 255);
         let has_lbl = if lbl_bytes.is_empty() { 0 } else { 1 };
-        // The format holds three single codes, or one range plus one single code
-        let mut missing_slots: Vec<[u8; 8]> = Vec::new();
-        let mut n_missing = 0i32;
-        if is_num {
-            let range = meta.missing_codes.iter().find_map(|c| parse_missing_range(c));
-            if let Some((lo, hi)) = range {
-                missing_slots.push((if lo.is_finite() { lo } else { LOWEST_F64 }).to_le_bytes());
-                missing_slots.push((if hi.is_finite() { hi } else { f64::MAX }).to_le_bytes());
-            }
-            let singles = meta.missing_codes.iter().filter_map(|c| Dataset::parse_number(c));
-            missing_slots.extend(singles.take(if range.is_some() { 1 } else { 3 }).map(f64::to_le_bytes));
-            n_missing = missing_slots.len() as i32 * if range.is_some() { -1 } else { 1 };
-        } else if wm.str_width == 8 {
-            for code in meta.missing_codes.iter().filter(|c| c.len() <= 8).take(3) {
-                let mut slot = [b' '; 8];
-                slot[..code.len()].copy_from_slice(code.as_bytes());
-                missing_slots.push(slot);
-            }
-            n_missing = missing_slots.len() as i32;
-        }
-        let fmt: i32 = if is_num {
-            (5 << 16) | (10 << 8) | (meta.decimals as i32 & 0xFF)
-        } else {
-            (1 << 16) | ((wm.str_width as i32) << 8)
-        };
+        let (missing_slots, is_range) = if wm.str_width <= 8 { storable_missing(meta).0 } else { (Vec::new(), false) };
+        let n_missing = missing_slots.len() as i32 * if is_range { -1 } else { 1 };
 
-        push_i32(&mut out, 2);
-        push_i32(&mut out, wm.str_width as i32);
-        push_i32(&mut out, has_lbl);
-        push_i32(&mut out, n_missing);
-        push_i32(&mut out, fmt);
-        push_i32(&mut out, fmt);
-        out.extend_from_slice(&pad_ascii(&wm.short_name, 8));
+        for (p, (piece_name, width, slots)) in wm.pieces.iter().enumerate() {
+            let has_lbl = if p == 0 { has_lbl } else { 0 };
+            let fmt: i32 = if is_num {
+                (5 << 16) | (10 << 8) | (meta.decimals as i32 & 0xFF)
+            } else {
+                (1 << 16) | ((*width as i32) << 8)
+            };
 
-        if has_lbl == 1 {
-            push_i32(&mut out, lbl_bytes.len() as i32);
-            out.extend_from_slice(lbl_bytes);
-            let pad = (4 - (lbl_bytes.len() % 4)) % 4;
-            out.extend(std::iter::repeat_n(b' ', pad));
-        }
-
-        for slot in missing_slots {
-            out.extend_from_slice(&slot);
-        }
-
-        // String continuation slots
-        for _ in 1..wm.slots {
             push_i32(&mut out, 2);
-            push_i32(&mut out, -1);
-            push_i32(&mut out, 0);
-            push_i32(&mut out, 0);
-            push_i32(&mut out, 0);
-            push_i32(&mut out, 0);
-            out.extend_from_slice(b"        ");
+            push_i32(&mut out, *width as i32);
+            push_i32(&mut out, has_lbl);
+            push_i32(&mut out, n_missing);
+            push_i32(&mut out, fmt);
+            push_i32(&mut out, fmt);
+            out.extend_from_slice(&pad_ascii(piece_name, 8));
+
+            if has_lbl == 1 {
+                push_i32(&mut out, lbl_bytes.len() as i32);
+                out.extend_from_slice(lbl_bytes);
+                let pad = (4 - (lbl_bytes.len() % 4)) % 4;
+                out.extend(std::iter::repeat_n(b' ', pad));
+            }
+
+            for slot in &missing_slots {
+                out.extend_from_slice(slot);
+            }
+
+            // String continuation slots
+            for _ in 1..*slots {
+                push_i32(&mut out, 2);
+                push_i32(&mut out, -1);
+                push_i32(&mut out, 0);
+                push_i32(&mut out, 0);
+                push_i32(&mut out, 0);
+                push_i32(&mut out, 0);
+                out.extend_from_slice(b"        ");
+            }
         }
     }
 
@@ -722,7 +989,7 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
         let wm = &wmetas[i];
         let is_num = wm.str_width == 0;
         if !is_num && wm.str_width > 8 {
-            continue; // SPSS type-3 value labels apply to numeric or <=8-byte strings
+            continue; // wider text goes to extension record 21 below
         }
         let mut valid_pairs: Vec<([u8; 8], String)> = Vec::new();
         for (k, v) in &meta.value_labels {
@@ -780,16 +1047,18 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
     push_i32(&mut out, 7);
     push_i32(&mut out, 11);
     push_i32(&mut out, 4);
-    push_i32(&mut out, (ds.variables.len() * 3) as i32);
-    for meta in &ds.variables {
+    push_i32(&mut out, (wmetas.iter().map(|w| w.pieces.len()).sum::<usize>() * 3) as i32);
+    for (meta, wm) in ds.variables.iter().zip(&wmetas) {
         let m_code = match meta.measure {
             Measure::Nominal => 1,
             Measure::Ordinal => 2,
             Measure::Scale => 3,
         };
-        push_i32(&mut out, m_code);
-        push_i32(&mut out, 10); // column display width
-        push_i32(&mut out, if meta.var_type == VarType::Numeric { 1 } else { 0 });
+        for _ in &wm.pieces {
+            push_i32(&mut out, m_code);
+            push_i32(&mut out, 10); // column display width
+            push_i32(&mut out, if meta.var_type == VarType::Numeric { 1 } else { 0 });
+        }
     }
 
     // 7. Long Variable Names (type 7, subtype 13)
@@ -806,6 +1075,52 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
     push_i32(&mut out, 1);
     push_i32(&mut out, lb.len() as i32);
     out.extend_from_slice(lb);
+
+    // Extension records carry a block of bytes
+    let extension = |out: &mut Vec<u8>, subtype: i32, data: &[u8]| {
+        if !data.is_empty() {
+            for v in [7, subtype, 1, data.len() as i32] {
+                push_i32(out, v);
+            }
+            out.extend_from_slice(data);
+        }
+    };
+    let push_text = |buf: &mut Vec<u8>, t: &[u8]| {
+        push_i32(buf, t.len() as i32);
+        buf.extend_from_slice(t);
+    };
+
+    // Widths of text over 255 bytes (subtype 14); labels and missing values of text wider than 8 (21, 22)
+    let mut widths = Vec::new();
+    let mut labels = Vec::new();
+    let mut missing = Vec::new();
+    for (meta, wm) in ds.variables.iter().zip(&wmetas) {
+        if wm.str_width > PIECE {
+            widths.extend_from_slice(format!("{}={:05}\0\t", wm.short_name, wm.str_width).as_bytes());
+        }
+        if wm.str_width <= 8 {
+            continue;
+        }
+        if !meta.value_labels.is_empty() {
+            push_text(&mut labels, meta.name.as_bytes());
+            push_i32(&mut labels, wm.str_width as i32);
+            push_i32(&mut labels, meta.value_labels.len() as i32);
+            for (k, v) in &meta.value_labels {
+                push_text(&mut labels, &pad_ascii(k, wm.str_width));
+                push_text(&mut labels, truncate_utf8_bytes(v, 120));
+            }
+        }
+        let codes = storable_missing(meta).0 .0;
+        if !codes.is_empty() {
+            push_text(&mut missing, meta.name.as_bytes());
+            missing.push(codes.len() as u8);
+            push_i32(&mut missing, 8);
+            codes.iter().for_each(|c| missing.extend_from_slice(c));
+        }
+    }
+    extension(&mut out, 14, &widths);
+    extension(&mut out, 21, &labels);
+    extension(&mut out, 22, &missing);
 
     // 8. Character Encoding (type 7, subtype 20 = UTF-8)
     let enc = b"UTF-8";
@@ -830,7 +1145,13 @@ pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {
                 }
                 ColumnData::Text(v) => {
                     let s = v.get(r).and_then(|o| o.as_deref()).unwrap_or("");
-                    out.extend_from_slice(&pad_ascii(s, wm.str_width));
+                    let bytes = truncate_utf8_bytes(s, wm.str_width);
+                    for (p, (_, _, slots)) in wm.pieces.iter().enumerate() {
+                        let part = bytes.get(p * PIECE..).unwrap_or(&[]);
+                        let part = &part[..part.len().min(PIECE)];
+                        out.extend_from_slice(part);
+                        out.extend(std::iter::repeat_n(b' ', slots * 8 - part.len()));
+                    }
                 }
             }
         }

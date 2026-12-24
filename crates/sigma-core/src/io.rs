@@ -44,8 +44,61 @@ fn rename_repeated_headers(headers: &mut [String]) -> Vec<String> {
     renamed
 }
 
-fn renamed_note(renamed: &[String]) -> Option<String> {
-    (!renamed.is_empty()).then(|| format!("Repeated column names were renamed: {}", renamed.join(", ")))
+/// Turns the first row of a file into column names. Returns the names, whether that row is data
+/// after all (a file without names), and what the user should know about it.
+fn column_names(first_row: &[String], n_cols: usize) -> (Vec<String>, bool, Vec<String>) {
+    let auto_name = |i: usize| format!("VAR{:02}", i + 1);
+    let filled: Vec<&String> = first_row.iter().filter(|h| !h.is_empty()).collect();
+    let numbers: Vec<f64> = filled.iter().filter_map(|h| Dataset::parse_number(h)).collect();
+    let mut notes = Vec::new();
+    if !filled.is_empty() && numbers.len() == filled.len() {
+        // Numbers counting up by one (2024, 2025, 2026) are names; other numbers are data
+        let counting = numbers.len() > 1 && numbers.windows(2).all(|w| w[1] - w[0] == 1.0);
+        if !counting {
+            notes.push(format!(
+                "The first row holds only numbers, so it was kept as data and the columns were named {}...",
+                auto_name(0)
+            ));
+            return ((0..n_cols).map(auto_name).collect(), true, notes);
+        }
+    }
+    if !numbers.is_empty() {
+        let shown: Vec<&str> = filled.iter().take(4).map(|h| h.as_str()).collect();
+        notes.push(format!(
+            "The first row was used as column names ({}). If it is data, add a row of names above it in the file",
+            shown.join(", ")
+        ));
+    }
+    let mut headers: Vec<String> = (0..n_cols)
+        .map(|i| first_row.get(i).filter(|h| !h.is_empty()).cloned().unwrap_or_else(|| auto_name(i)))
+        .collect();
+    let renamed = rename_repeated_headers(&mut headers);
+    if !renamed.is_empty() {
+        notes.push(format!("Repeated column names were renamed: {}", renamed.join(", ")));
+    }
+    (headers, false, notes)
+}
+
+/// Values such as "NA" in a text column are marked as missing codes, so they stay visible in the
+/// data but do not become a group of their own.
+fn mark_missing_words(ds: &mut Dataset) -> Option<String> {
+    const WORDS: [&str; 9] = ["NA", "N/A", "n/a", "#N/A", "NaN", "nan", "NULL", "null", "."];
+    let mut marked = Vec::new();
+    for (meta, col) in ds.variables.iter_mut().zip(&ds.columns) {
+        if let ColumnData::Text(v) = col {
+            let found: Vec<&str> =
+                WORDS.into_iter().filter(|w| v.iter().any(|c| c.as_deref() == Some(*w))).collect();
+            if !found.is_empty() {
+                marked.push(format!("{} in {}", found.join(", "), meta.name));
+                meta.missing_codes.extend(found.into_iter().map(String::from));
+            }
+        }
+    }
+    (!marked.is_empty()).then(|| format!("Marked as missing: {}", marked.join("; ")))
+}
+
+fn joined_notes(notes: Vec<String>) -> Option<String> {
+    (!notes.is_empty()).then(|| notes.join(". "))
 }
 
 /// Never present in real data, so a single-column file is not split at all.
@@ -156,36 +209,44 @@ fn read_csv_str_noted(raw: &str) -> Result<(Dataset, Option<String>), String> {
     let mut rdr = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .flexible(true)
+        .has_headers(false)
         .from_reader(cleaned.as_bytes());
-
-    let mut headers: Vec<String> = rdr
-        .headers()
-        .map_err(|e| format!("CSV header error: {e}"))?
-        .iter()
-        .enumerate()
-        .map(|(i, h)| {
-            let t = h.trim();
-            if t.is_empty() {
-                format!("VAR{:02}", i + 1)
-            } else {
-                t.to_string()
-            }
-        })
-        .collect();
-
-    let renamed = rename_repeated_headers(&mut headers);
-
     let mut str_rows: Vec<Vec<String>> = Vec::new();
     for rec in rdr.records() {
         let r = rec.map_err(|e| format!("CSV row error: {e}"))?;
-        let mut row = Vec::with_capacity(headers.len());
-        for i in 0..headers.len() {
-            row.push(r.get(i).unwrap_or("").trim().to_string());
-        }
-        str_rows.push(row);
+        str_rows.push(r.iter().map(|f| f.trim().to_string()).collect());
+    }
+    if str_rows.is_empty() {
+        str_rows.push(Vec::new());
     }
 
-    Ok((build_dataset_from_strings(headers, str_rows), renamed_note(&renamed)))
+    // Rows that are wider than the row of names keep their extra values in columns of their own
+    let filled = |row: &Vec<String>| row.iter().rposition(|f| !f.is_empty()).map_or(0, |i| i + 1);
+    let named = str_rows[0].len();
+    let n_cols = str_rows.iter().map(filled).max().unwrap_or(0).max(named);
+    let (headers, first_is_data, mut notes) = column_names(&str_rows[0], n_cols);
+    if n_cols > named {
+        let row = str_rows.iter().position(|r| filled(r) > named).unwrap_or(0) + 1;
+        let delimiter_hint = if delimiter == b',' {
+            ". If those are decimal commas, save the file with ; between the columns"
+        } else {
+            ""
+        };
+        notes.push(format!(
+            "Row {row} has more values than there are column names; the extra ones are in {}{delimiter_hint}",
+            headers[named..].join(", ")
+        ));
+    }
+    if !first_is_data {
+        str_rows.remove(0);
+    }
+    for row in &mut str_rows {
+        row.resize(n_cols, String::new());
+    }
+
+    let mut ds = build_dataset_from_strings(headers, str_rows);
+    notes.extend(mark_missing_words(&mut ds));
+    Ok((ds, joined_notes(notes)))
 }
 
 pub fn read_csv_file(path: &Path) -> Result<Dataset, String> {
@@ -194,12 +255,26 @@ pub fn read_csv_file(path: &Path) -> Result<Dataset, String> {
 }
 
 pub fn write_csv_string(ds: &Dataset) -> Result<String, String> {
-    let mut wtr = csv::Writer::from_writer(Vec::new());
+    write_csv_with(ds, false)
+}
+
+/// `decimal_comma` writes `3,5;4,25` as spreadsheets expect where a comma is the decimal sign.
+fn write_csv_with(ds: &Dataset, decimal_comma: bool) -> Result<String, String> {
+    let mut wtr = csv::WriterBuilder::new()
+        .delimiter(if decimal_comma { b';' } else { b',' })
+        .from_writer(Vec::new());
     let headers: Vec<&str> = ds.variables.iter().map(|v| v.name.as_str()).collect();
     wtr.write_record(&headers)
         .map_err(|e| format!("CSV write error: {e}"))?;
     for r in 0..ds.n_rows {
-        let rec: Vec<String> = ds.columns.iter().map(|c| c.raw_string(r)).collect();
+        let rec: Vec<String> = ds
+            .columns
+            .iter()
+            .map(|c| match c {
+                ColumnData::Numeric(_) if decimal_comma => c.raw_string(r).replace('.', ","),
+                _ => c.raw_string(r),
+            })
+            .collect();
         wtr.write_record(&rec)
             .map_err(|e| format!("CSV row write error: {e}"))?;
     }
@@ -210,8 +285,17 @@ pub fn write_csv_string(ds: &Dataset) -> Result<String, String> {
 }
 
 pub fn write_csv_file(ds: &Dataset, path: &Path) -> Result<(), String> {
-    let csv_str = write_csv_string(ds)?;
-    fs::write(path, csv_str.as_bytes()).map_err(|e| format!("Failed to create CSV: {e}"))
+    write_csv_file_for(ds, path, false)
+}
+
+/// Writes a CSV file that opens correctly in this computer's spreadsheet program: with `;` and
+/// decimal commas where those are customary, and marked as UTF-8 when it has non-English letters.
+pub fn write_csv_file_for(ds: &Dataset, path: &Path, decimal_comma: bool) -> Result<(), String> {
+    let mut text = write_csv_with(ds, decimal_comma)?;
+    if !text.is_ascii() {
+        text.insert(0, '\u{feff}');
+    }
+    fs::write(path, text.as_bytes()).map_err(|e| format!("Failed to create CSV: {e}"))
 }
 
 /// A worksheet the user can open.
@@ -239,7 +323,9 @@ pub fn list_excel_sheets(path: &Path) -> Result<Vec<ExcelSheet>, String> {
         let range = wb.worksheet_range(&name).map_err(|e| format!("Failed to read sheet '{name}': {e}"))?;
         if !range.is_empty() {
             let (rows, cols) = range.get_size();
-            sheets.push(ExcelSheet { name, rows: rows - 1, cols });
+            let first: Vec<String> = range.rows().next().unwrap_or(&[]).iter().map(cell_to_string).collect();
+            let has_names = !column_names(&first, cols).1;
+            sheets.push(ExcelSheet { name, rows: rows - usize::from(has_names), cols });
         }
     }
     Ok(sheets)
@@ -272,38 +358,42 @@ pub fn read_xlsx_file_noted(path: &Path, sheet: Option<&str>) -> Result<(Dataset
 
 #[cfg(feature = "excel")]
 fn dataset_from_range(range: &Range<Data>) -> Result<(Dataset, Option<String>), String> {
-    let mut rows_iter = range.rows();
-    let header_row = rows_iter
-        .next()
-        .ok_or_else(|| "Excel sheet is empty".to_string())?;
-    let mut headers: Vec<String> = header_row
+    let mut rows_iter = range.rows().peekable();
+    let first: Vec<String> = rows_iter
+        .peek()
+        .ok_or_else(|| "Excel sheet is empty".to_string())?
         .iter()
-        .enumerate()
-        .map(|(i, cell)| {
-            let s = cell_to_string(cell);
-            if s.is_empty() {
-                format!("VAR{:02}", i + 1)
-            } else {
-                s
-            }
-        })
+        .map(cell_to_string)
         .collect();
-
-    let renamed = rename_repeated_headers(&mut headers);
+    let (headers, first_is_data, mut notes) = column_names(&first, first.len());
+    if !first_is_data {
+        rows_iter.next();
+    }
 
     let mut str_rows: Vec<Vec<String>> = Vec::new();
+    let mut numbers: Vec<Vec<Option<f64>>> = Vec::new();
     for row in rows_iter {
-        let mut r = Vec::with_capacity(headers.len());
-        for i in 0..headers.len() {
-            r.push(row.get(i).map(cell_to_string).unwrap_or_default());
-        }
+        let r: Vec<String> = row.iter().map(cell_to_string).collect();
         if r.iter().all(|s| s.is_empty()) {
             continue;
         }
         str_rows.push(r);
+        numbers.push(row.iter().map(cell_number).collect());
     }
 
-    Ok((build_dataset_from_strings(headers, str_rows), renamed_note(&renamed)))
+    let mut ds = build_dataset(headers, str_rows, |r, c| numbers[r].get(c).copied().flatten());
+    notes.extend(mark_missing_words(&mut ds));
+    Ok((ds, joined_notes(notes)))
+}
+
+/// A cell that already is a number, whatever the text cells around it look like.
+#[cfg(feature = "excel")]
+fn cell_number(cell: &Data) -> Option<f64> {
+    match cell {
+        Data::Float(f) => Some(*f).filter(|v| v.is_finite()),
+        Data::Int(i) => Some(*i as f64),
+        _ => None,
+    }
 }
 
 #[cfg(feature = "excel")]
@@ -340,7 +430,9 @@ pub fn write_xlsx_file(ds: &Dataset, path: &Path) -> Result<(), String> {
 
 pub fn read_project_file(path: &Path) -> Result<Dataset, String> {
     let raw = fs::read_to_string(path).map_err(|e| format!("Failed to read project: {e}"))?;
-    serde_json::from_str(&raw).map_err(|e| format!("Invalid .sigmastudio file: {e}"))
+    serde_json::from_str::<Dataset>(&raw)
+        .map_err(|e| format!("Invalid .sigmastudio file: {e}"))?
+        .checked()
 }
 
 pub fn write_project_file(ds: &Dataset, path: &Path) -> Result<(), String> {
@@ -457,6 +549,16 @@ fn is_missing_token(s: &str) -> bool {
 }
 
 fn build_dataset_from_strings(headers: Vec<String>, rows: Vec<Vec<String>>) -> Dataset {
+    build_dataset(headers, rows, |_, _| None)
+}
+
+/// `number(row, column)` gives the value of a cell that is stored as a number; the others are read
+/// from their text.
+fn build_dataset(
+    headers: Vec<String>,
+    rows: Vec<Vec<String>>,
+    number: impl Fn(usize, usize) -> Option<f64>,
+) -> Dataset {
     let n_rows = rows.len();
     let n_cols = headers.len();
     let mut variables = Vec::with_capacity(n_cols);
@@ -470,11 +572,12 @@ fn build_dataset_from_strings(headers: Vec<String>, rows: Vec<Vec<String>>) -> D
         );
         let mut non_missing = 0usize;
         let mut numeric_ok = 0usize;
-        for row in &rows {
+        let parse = |r: usize, s: &str| number(r, c).or_else(|| Dataset::parse_number_with_hint(s, comma_hint));
+        for (r, row) in rows.iter().enumerate() {
             let s = row.get(c).map(|x| x.trim()).unwrap_or("");
             if !is_missing_token(s) {
                 non_missing += 1;
-                if Dataset::parse_number_with_hint(s, comma_hint).is_some() {
+                if parse(r, s).is_some() {
                     numeric_ok += 1;
                 }
             }
@@ -485,12 +588,13 @@ fn build_dataset_from_strings(headers: Vec<String>, rows: Vec<Vec<String>>) -> D
         if is_num {
             let vals: Vec<Option<f64>> = rows
                 .iter()
-                .map(|row| {
+                .enumerate()
+                .map(|(r, row)| {
                     let s = row.get(c).map(|x| x.trim()).unwrap_or("");
                     if is_missing_token(s) {
                         None
                     } else {
-                        Dataset::parse_number_with_hint(s, comma_hint)
+                        parse(r, s)
                     }
                 })
                 .collect();

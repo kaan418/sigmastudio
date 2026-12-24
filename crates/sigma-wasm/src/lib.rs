@@ -16,7 +16,7 @@ use sigma_core::report::{
 use sigma_core::sav::{read_sav_bytes, write_sav_bytes};
 use sigma_core::stats::column_quick_peek;
 use sigma_core::syntax::parse_syntax_script;
-use sigma_core::transform::{append_rows, filter_indices, merge_join};
+use sigma_core::transform::{append_rows_noted, filter_indices, merge_join};
 use sigma_core::workspace::{merge_views, ViewTuple};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
@@ -144,11 +144,12 @@ fn load_dataset_noted(file_name: &str, bytes: &[u8]) -> Result<(Dataset, Option<
             let text = std::str::from_utf8(bytes)
                 .map_err(|_| "File is not valid UTF-8 JSON.".to_string())?;
             if let Ok(proj) = serde_json::from_str::<SigmaProject>(text) {
-                return Ok((proj.dataset, None));
+                return Ok((proj.dataset.checked()?, None));
             }
             serde_json::from_str::<Dataset>(text)
+                .map_err(|e| format!("Invalid .sigmastudio file: {e}"))?
+                .checked()
                 .map(|ds| (ds, None))
-                .map_err(|e| format!("Invalid .sigmastudio file: {e}"))
         }
         "xlsx" | "xls" => Err(
             "Excel (.xlsx/.xls) import is available in the native Desktop app (~4 MB). In the browser WASM demo, upload .csv, .tsv, .sav, .sigma, or .sigmarecipe."
@@ -577,7 +578,8 @@ impl WasmWorkspace {
             return Err("Project file exceeds the 50 MB browser demo limit.".into());
         }
         let prev_views = self.capture_views();
-        if let Ok(proj) = serde_json::from_str::<SigmaProject>(raw) {
+        if let Ok(mut proj) = serde_json::from_str::<SigmaProject>(raw) {
+            proj.dataset = proj.dataset.checked()?;
             self.split_col = proj.split_col;
             self.active_filter = proj.active_filter;
             self.transform_history = proj.transform_history.clone();
@@ -591,8 +593,9 @@ impl WasmWorkspace {
                 transform_history: proj.transform_history,
             });
         }
-        let ds: Dataset =
-            serde_json::from_str(raw).map_err(|e| format!("Invalid .sigmastudio file: {e}"))?;
+        let ds = serde_json::from_str::<Dataset>(raw)
+            .map_err(|e| format!("Invalid .sigmastudio file: {e}"))?
+            .checked()?;
         self.clear_views();
         let old = std::mem::replace(&mut self.dataset, ds);
         self.push_undo_replaced(old, prev_views);
@@ -766,8 +769,12 @@ impl WasmWorkspace {
         let mut ds = self.dataset.clone();
         let msg = match mode {
             "append" => {
-                let (added_rows, added_cols) = append_rows(&mut ds, &other)?;
-                format!("Appended {added_rows} rows ({added_cols} new column(s) added)")
+                let (added_rows, added_cols, notes) = append_rows_noted(&mut ds, &other)?;
+                let mut msg = format!("Appended {added_rows} rows ({added_cols} new column(s) added)");
+                if !notes.is_empty() {
+                    msg.push_str(&format!(". Check: {}", notes.join("; ")));
+                }
+                msg
             }
             "left_join" | "inner_join" => {
                 let lk = left_key

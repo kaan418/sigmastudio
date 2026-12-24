@@ -1,4 +1,4 @@
-use crate::dataset::{ColumnData, Dataset, Measure, VarType, VariableMeta};
+use crate::dataset::{alpha_key, ColumnData, Dataset, Measure, VarType, VariableMeta};
 use crate::stats::{mean, median, quantile, sample_var};
 use std::collections::HashMap;
 
@@ -18,12 +18,44 @@ enum Tok {
     RParen,
 }
 
-fn tokenize(expr: &str) -> Result<Vec<Tok>, String> {
+/// Variables are written as they are (`Exam Score * 2`), or in brackets when the name holds signs
+/// that also mean something in a formula (`[Pre-Test] * 2`).
+fn tokenize(expr: &str, names: &[String]) -> Result<Vec<Tok>, String> {
     let chars: Vec<char> = expr.chars().collect();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    // Longest first, so "Exam Score 2" is not read as "Exam Score"
+    let mut spaced: Vec<Vec<char>> = names
+        .iter()
+        .filter(|n| n.contains(' ') && n.chars().all(|c| is_word(c) || c == ' ') && !n.starts_with(|c: char| c.is_ascii_digit()))
+        .map(|n| n.chars().collect())
+        .collect();
+    spaced.sort_by_key(|n| std::cmp::Reverse(n.len()));
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        let close = match c {
+            '[' => ']',
+            '`' | '"' | '\'' => c,
+            _ => '\0',
+        };
+        if close != '\0' {
+            let len = chars[i + 1..]
+                .iter()
+                .position(|&x| x == close)
+                .ok_or_else(|| format!("Missing closing '{close}' in formula."))?;
+            out.push(Tok::Ident(chars[i + 1..i + 1 + len].iter().collect()));
+            i += len + 2;
+            continue;
+        }
+        if let Some(name) = spaced
+            .iter()
+            .find(|n| chars[i..].starts_with(n) && !chars.get(i + n.len()).is_some_and(|&x| is_word(x)))
+        {
+            out.push(Tok::Ident(name.iter().collect()));
+            i += name.len();
+            continue;
+        }
         if c.is_whitespace() {
             i += 1;
             continue;
@@ -206,7 +238,9 @@ impl<'a> Parser<'a> {
                 } else if let Some(&opt) = self.vars.get(&name) {
                     Ok(opt)
                 } else {
-                    Err(format!("Unknown variable in formula: '{name}'"))
+                    let holder = self.vars.keys().filter(|v| v.contains(&name) && *v != &name).min();
+                    let hint = holder.map_or(String::new(), |v| format!(" Did you mean [{v}]?"));
+                    Err(format!("Unknown variable in formula: '{name}'.{hint}"))
                 }
             }
             Some(Tok::LParen) => {
@@ -232,7 +266,8 @@ pub fn compute_variable(
     if clean_name.is_empty() {
         return Err("Target variable name cannot be empty.".into());
     }
-    let toks = tokenize(formula)?;
+    let names: Vec<String> = ds.variables.iter().map(|v| v.name.clone()).collect();
+    let toks = tokenize(formula, &names)?;
     if toks.is_empty() {
         return Err("Formula cannot be empty.".into());
     }
@@ -268,6 +303,7 @@ pub fn compute_variable(
 }
 
 /// Recode values using rules formatted as `old -> new` (or `min..max -> new`) per line.
+/// `ELSE -> new` applies to every other value; a rule without a new value makes the cell empty.
 pub fn recode_column(
     ds: &mut Dataset,
     src_col: &str,
@@ -285,7 +321,9 @@ pub fn recode_column(
         Range(f64, f64, String),
     }
 
+    let number = |s: &str| Dataset::parse_number(s);
     let mut rules = Vec::new();
+    let mut otherwise: Option<String> = None;
     for line in rules_text.lines() {
         let t = line.trim();
         if t.is_empty() { continue; }
@@ -300,14 +338,16 @@ pub fn recode_column(
         let rhs = parts[1].trim().to_string();
         if lhs.contains("..") {
             let rp: Vec<&str> = lhs.splitn(2, "..").collect();
-            let lo = rp[0].trim().parse::<f64>().map_err(|_| format!("Invalid range start: {lhs}"))?;
-            let hi = rp[1].trim().parse::<f64>().map_err(|_| format!("Invalid range end: {lhs}"))?;
+            let lo = number(rp[0]).ok_or_else(|| format!("Invalid range start: {lhs}"))?;
+            let hi = number(rp[1]).ok_or_else(|| format!("Invalid range end: {lhs}"))?;
             rules.push(Rule::Range(lo, hi, rhs));
+        } else if lhs.eq_ignore_ascii_case("else") {
+            otherwise = Some(rhs);
         } else {
             rules.push(Rule::Exact(lhs.to_string(), rhs));
         }
     }
-    if rules.is_empty() {
+    if rules.is_empty() && otherwise.is_none() {
         return Err("Enter at least one recode rule (e.g. '1 -> Low' or '0..30 -> Young').".into());
     }
 
@@ -355,10 +395,14 @@ pub fn recode_column(
             out_strs.push(None);
             continue;
         }
-        let final_val = match mapped {
+        let final_val = match mapped.or_else(|| otherwise.clone()) {
             Some(m) => { changed += 1; m }
             None => raw,
         };
+        if final_val.is_empty() {
+            out_strs.push(None);
+            continue;
+        }
         if Dataset::parse_number(&final_val).is_none() {
             all_numeric = false;
         }
@@ -383,32 +427,47 @@ pub fn recode_column(
     Ok(changed)
 }
 
+/// Display order of a text value, worked out once per cell: numbers by value, then the alphabet.
+struct SortKey<'a> {
+    number: Option<f64>,
+    letters: Vec<u32>,
+    text: &'a str,
+}
+
+impl<'a> SortKey<'a> {
+    fn new(text: &'a str) -> Self {
+        let number = text.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        Self { number, letters: alpha_key(text), text }
+    }
+
+    fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        match (self.number, other.number) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            (x, y) => y.is_some().cmp(&x.is_some()).then_with(|| self.letters.cmp(&other.letters)),
+        }
+        .then_with(|| self.text.cmp(other.text))
+    }
+}
+
 pub fn sort_rows(ds: &mut Dataset, col_name: &str, ascending: bool) -> Result<(), String> {
     let ci = ds.col_index(col_name).ok_or_else(|| format!("Column not found: {col_name}"))?;
     let mut order: Vec<usize> = (0..ds.n_rows).collect();
-    let is_num = ds.variables[ci].var_type == VarType::Numeric;
-
-    order.sort_by(|&a, &b| {
-        let ra = ds.columns[ci].raw_string(a);
-        let rb = ds.columns[ci].raw_string(b);
-        if ra.is_empty() && rb.is_empty() {
-            return std::cmp::Ordering::Equal;
+    // Empty cells stay at the end in both directions; text follows the alphabet, not letter codes
+    let directed = |o: std::cmp::Ordering| if ascending { o } else { o.reverse() };
+    match &ds.columns[ci] {
+        ColumnData::Numeric(v) => order.sort_by(|&a, &b| match (v[a], v[b]) {
+            (Some(x), Some(y)) => directed(x.total_cmp(&y)),
+            (x, y) => x.is_none().cmp(&y.is_none()),
+        }),
+        ColumnData::Text(v) => {
+            let keys: Vec<Option<SortKey>> =
+                v.iter().map(|c| c.as_deref().filter(|s| !s.is_empty()).map(SortKey::new)).collect();
+            order.sort_by(|&a, &b| match (&keys[a], &keys[b]) {
+                (Some(x), Some(y)) => directed(x.compare(y)),
+                (x, y) => x.is_none().cmp(&y.is_none()),
+            });
         }
-        if ra.is_empty() {
-            return std::cmp::Ordering::Greater;
-        }
-        if rb.is_empty() {
-            return std::cmp::Ordering::Less;
-        }
-        let ord = if is_num {
-            let va = ra.replace(',', ".").parse::<f64>().unwrap_or(f64::NAN);
-            let vb = rb.replace(',', ".").parse::<f64>().unwrap_or(f64::NAN);
-            va.total_cmp(&vb)
-        } else {
-            ra.cmp(&rb)
-        };
-        if ascending { ord } else { ord.reverse() }
-    });
+    }
 
     for col in &mut ds.columns {
         match col {
@@ -936,6 +995,76 @@ fn column_to_text_vec(col: &ColumnData, n_rows: usize) -> Vec<Option<String>> {
 /// Append rows from `other` below `ds`, aligning matching columns by name and adding any new columns.
 /// Returns `(added_rows, added_cols)`.
 pub fn append_rows(ds: &mut Dataset, other: &Dataset) -> Result<(usize, usize), String> {
+    append_rows_noted(ds, other).map(|(rows, cols, _)| (rows, cols))
+}
+
+/// Joins the labels and missing codes of an appended column to those of the column it goes into.
+/// Returns what the two files disagree on.
+fn merge_column_meta(mine: &mut VariableMeta, my_col: &ColumnData, theirs: &VariableMeta, added: &mut ColumnData) -> Vec<String> {
+    let mut notes = Vec::new();
+    if mine.label.is_empty() {
+        mine.label = theirs.label.clone();
+    }
+    for (code, label) in &theirs.value_labels {
+        match mine.value_labels.get(code) {
+            Some(m) if m != label => {
+                notes.push(format!("'{}': {code} means '{m}' here but '{label}' in the added file", mine.name));
+            }
+            Some(_) => {}
+            None => {
+                mine.value_labels.insert(code.clone(), label.clone());
+            }
+        }
+    }
+    let present = |col: &ColumnData, meta: &VariableMeta, code: &str| -> usize {
+        let only = VariableMeta { missing_codes: vec![code.to_string()], ..meta.clone() };
+        let len = match col {
+            ColumnData::Numeric(v) => v.len(),
+            ColumnData::Text(v) => v.len(),
+        };
+        (0..len)
+            .map(|r| col.raw_string(r))
+            .filter(|raw| !raw.is_empty() && only.is_missing_code(raw) && !meta.is_missing_code(raw))
+            .count()
+    };
+    let before = mine.clone();
+    for code in &theirs.missing_codes {
+        if before.missing_codes.contains(code) {
+            continue;
+        }
+        if present(my_col, &before, code) == 0 {
+            mine.missing_codes.push(code.clone());
+        } else {
+            // Here the same value is an ordinary one, so the added missing cells become empty
+            let only = VariableMeta { missing_codes: vec![code.clone()], ..before.clone() };
+            let len = match &*added {
+                ColumnData::Numeric(v) => v.len(),
+                ColumnData::Text(v) => v.len(),
+            };
+            for r in 0..len {
+                if only.is_missing_code(&added.raw_string(r)) {
+                    match added {
+                        ColumnData::Numeric(v) => v[r] = None,
+                        ColumnData::Text(v) => v[r] = None,
+                    }
+                }
+            }
+        }
+    }
+    for code in &before.missing_codes {
+        let n = present(added, theirs, code);
+        if n > 0 {
+            notes.push(format!(
+                "'{}': {code} is a missing code here but an ordinary value in the added file ({n} rows)",
+                mine.name
+            ));
+        }
+    }
+    notes
+}
+
+/// Like [`append_rows`], also returning what the two files disagree on.
+pub fn append_rows_noted(ds: &mut Dataset, other: &Dataset) -> Result<(usize, usize, Vec<String>), String> {
     if other.n_rows == 0 || other.columns.is_empty() {
         return Err("External dataset has no rows to append.".into());
     }
@@ -951,12 +1080,15 @@ pub fn append_rows(ds: &mut Dataset, other: &Dataset) -> Result<(usize, usize), 
     let mut next_vars = ds.variables.clone();
     let mut next_cols = ds.columns.clone();
     let mut matched_other = vec![false; other.variables.len()];
+    let mut notes = Vec::new();
 
     // Align existing columns
     for (li, lvar) in next_vars.iter_mut().enumerate() {
         if let Some(ri) = other.col_index(&lvar.name) {
             matched_other[ri] = true;
-            match (&mut next_cols[li], &other.columns[ri]) {
+            let mut added = other.columns[ri].clone();
+            notes.extend(merge_column_meta(lvar, &next_cols[li], &other.variables[ri], &mut added));
+            match (&mut next_cols[li], &added) {
                 (ColumnData::Numeric(lv), ColumnData::Numeric(rv)) => {
                     lv.extend(rv.iter().copied());
                 }
@@ -1005,7 +1137,7 @@ pub fn append_rows(ds: &mut Dataset, other: &Dataset) -> Result<(usize, usize), 
         columns: next_cols,
         n_rows: new_total,
     };
-    Ok((add_rows, added_cols))
+    Ok((add_rows, added_cols, notes))
 }
 
 fn unique_merged_name(existing: &std::collections::HashSet<String>, base: &str) -> String {
@@ -1333,7 +1465,23 @@ fn collapse_whitespace_runs(s: &str) -> String {
     out
 }
 
-fn to_title_case(s: &str) -> String {
+/// Changes case, with the dotted and dotless i of Turkish kept apart (İ-i, I-ı) in Turkish text.
+fn with_case(s: &str, upper: bool, turkish: bool) -> String {
+    let letters = s.chars().map(|c| match (c, upper) {
+        ('i', true) if turkish => 'İ',
+        ('ı', true) => 'I',
+        ('I', false) if turkish => 'ı',
+        ('İ', false) => 'i',
+        _ => c,
+    });
+    if upper { letters.collect::<String>().to_uppercase() } else { letters.collect::<String>().to_lowercase() }
+}
+
+fn is_turkish(text: &str) -> bool {
+    text.contains(['ğ', 'Ğ', 'ş', 'Ş', 'ı', 'İ'])
+}
+
+fn to_title_case(s: &str, turkish: bool) -> String {
     let mut out = String::with_capacity(s.len());
     let mut at_word_start = true;
     for ch in s.chars() {
@@ -1341,14 +1489,10 @@ fn to_title_case(s: &str) -> String {
             out.push(ch);
             at_word_start = true;
         } else if at_word_start {
-            for uc in ch.to_uppercase() {
-                out.push(uc);
-            }
+            out.push_str(&with_case(ch.encode_utf8(&mut [0; 4]), true, turkish));
             at_word_start = false;
         } else {
-            for lc in ch.to_lowercase() {
-                out.push(lc);
-            }
+            out.push_str(&with_case(ch.encode_utf8(&mut [0; 4]), false, turkish));
         }
     }
     out
@@ -1389,7 +1533,10 @@ pub fn clean_text_columns(
     let mut modified_cells = 0usize;
     for ci in col_indices {
         let missing_codes = ds.variables[ci].missing_codes.clone();
+        let meta = &ds.variables[ci];
+        let turkish_meta = is_turkish(&meta.name) || is_turkish(&meta.label) || meta.value_labels.values().any(|l| is_turkish(l));
         if let ColumnData::Text(vec) = &mut ds.columns[ci] {
+            let turkish = turkish_meta || vec.iter().flatten().any(|t| is_turkish(t));
             for cell in vec.iter_mut() {
                 let Some(orig) = cell.as_ref() else {
                     continue;
@@ -1408,9 +1555,9 @@ pub fn clean_text_columns(
                     }
                 }
                 next = match case_mode {
-                    "lower" => next.to_lowercase(),
-                    "upper" => next.to_uppercase(),
-                    "title" => to_title_case(&next),
+                    "lower" => with_case(&next, false, turkish),
+                    "upper" => with_case(&next, true, turkish),
+                    "title" => to_title_case(&next, turkish),
                     _ => next,
                 };
                 if next != *orig {
