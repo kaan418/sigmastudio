@@ -164,3 +164,20 @@ fn stray_quote_does_not_hide_the_tab_delimiter() {
     let d = ds("note\tscore\nsee,\"foo\t10\nbar\t20\n");
     assert_eq!(d.numeric_values("score").unwrap(), vec![10.0, 20.0]);
 }
+
+#[test]
+fn discrete_inverse_probability_can_be_zero() {
+    // qpois(.05, 1), qpois(.01, 4), qbinom(.5, 20, .03), qbinom(.5, 1, .5), qbinom(.5, 15, .5), qbinom(.05, 10, .5), qpois(.95, 4)
+    for (dist, p, params, want) in [
+        ("poisson", 0.05, json!({"lam": 1}), 0),
+        ("poisson", 0.01, json!({"lam": 4}), 0),
+        ("binom", 0.5, json!({"n": 20, "p": 0.03}), 0),
+        ("binom", 0.5, json!({"n": 1, "p": 0.5}), 0),
+        ("binom", 0.5, json!({"n": 15, "p": 0.5}), 7),
+        ("binom", 0.05, json!({"n": 10, "p": 0.5}), 2),
+        ("poisson", 0.95, json!({"lam": 4}), 8),
+    ] {
+        let r = sigma_core::stats::probability_calc(dist, "inv", p, &params).expect("inverse");
+        assert_eq!(r.tables[0].rows[0][1], json!(want), "{dist} {params} p = {p}");
+    }
+}

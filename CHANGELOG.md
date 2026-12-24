@@ -28,6 +28,7 @@ Accuracy and everyday-use release. Statistical corrections were checked against 
 - **Kendall's τ-b:** *p*-value uses the tie-corrected variance.
 - **Kolmogorov–Smirnov:** *p*-value uses the Lilliefors correction for estimated mean and SD.
 - **Two-Way ANOVA:** Type III sums of squares (was Type II); empty factor combinations return a clear error.
+- **Probability calculator:** inverse Binomial and Poisson values no longer close the app when the answer is 0 (e.g. Poisson λ = 1, *p* = 0.05).
 - **Wilcoxon Signed-Rank:** Equal differences in decimal data are ranked as ties.
 - **Varimax:** Kaiser normalization. **K-Means:** multiple reproducible starts, best solution kept.
 - **Median CI (Graphical Summary):** exact order-statistic interval with at least the stated coverage.

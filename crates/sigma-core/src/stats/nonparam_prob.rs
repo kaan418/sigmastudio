@@ -502,6 +502,21 @@ pub fn mcnemar_test(ds: &Dataset, col1: &str, col2: &str, alpha: f64) -> Result<
         guards: Vec::new(), sample_note: None })
 }
 
+/// Smallest k with P(X ≤ k) ≥ p. statrs' own search panics when that k is 0; the tiny
+/// tolerance keeps exact ties (the median of B(15, 0.5)) on the lower k, as R does.
+fn discrete_quantile(p: f64, cdf: impl Fn(u64) -> f64) -> u64 {
+    let target = p * (1.0 - 1e-12);
+    let (mut lo, mut hi) = (0u64, 1u64);
+    while hi < u64::MAX && cdf(hi) < target {
+        hi = hi.saturating_mul(2);
+    }
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if cdf(mid) < target { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
 pub fn probability_calc(
     dist_name: &str,
     mode: &str,
@@ -621,7 +636,7 @@ pub fn probability_calc(
                 rows.push(vec![serde_json::json!(format!("P(X > {k}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(k)))]);
                 rows.push(vec![serde_json::json!(format!("P(X = {k}) — PMF")), serde_json::json!(round4(d.pmf(k)))]);
             } else {
-                let q = d.inverse_cdf(value);
+                let q = discrete_quantile(value, |k| d.cdf(k));
                 x_mark = q as f64;
                 rows.push(vec![serde_json::json!(format!("Critical k (P(X ≤ k) ≥ {value})")), serde_json::json!(q)]);
             }
@@ -641,7 +656,7 @@ pub fn probability_calc(
                 rows.push(vec![serde_json::json!(format!("P(X > {k}) — Right Tail")), serde_json::json!(round4(1.0 - d.cdf(k)))]);
                 rows.push(vec![serde_json::json!(format!("P(X = {k}) — PMF")), serde_json::json!(round4(d.pmf(k)))]);
             } else {
-                let q = d.inverse_cdf(value);
+                let q = discrete_quantile(value, |k| d.cdf(k));
                 x_mark = q as f64;
                 rows.push(vec![serde_json::json!(format!("Critical k (P(X ≤ k) ≥ {value})")), serde_json::json!(q)]);
             }
