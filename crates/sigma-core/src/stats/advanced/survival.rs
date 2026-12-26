@@ -356,7 +356,7 @@ pub fn kaplan_meier_survival(
         (dec, Some(apa_s), None)
     };
 
-    let spss_ev_code = if target_ev.parse::<f64>().is_ok() {
+    let cmd_ev_code = if target_ev.parse::<f64>().is_ok() {
         target_ev.to_string()
     } else {
         format!("'{target_ev}'")
@@ -366,18 +366,18 @@ pub fn kaplan_meier_survival(
         if n_groups >= 2 {
             (
                 format!("library(survival)\nfit <- survfit(Surv(data[[\"{time_col}\"]], data[[\"{event_col}\"]] == \"{target_ev}\") ~ data[[\"{g}\"]], conf.type = \"plain\", conf.int = {r_conf})\nsummary(fit); print(fit, rmean = \"common\"); survdiff(Surv(data[[\"{time_col}\"]], data[[\"{event_col}\"]] == \"{target_ev}\") ~ data[[\"{g}\"]])"),
-                format!("KM {time_col} BY {g} /STATUS={event_col}({spss_ev_code}) /TEST LOGRANK /PLOT SURVIVAL."),
+                format!("KM {time_col} BY {g} /STATUS={event_col}({cmd_ev_code}) /TEST LOGRANK /PLOT SURVIVAL."),
             )
         } else {
             (
                 format!("library(survival)\nfit <- survfit(Surv(data[[\"{time_col}\"]], data[[\"{event_col}\"]] == \"{target_ev}\") ~ 1, conf.type = \"plain\", conf.int = {r_conf})\nsummary(fit)"),
-                format!("KM {time_col} /STATUS={event_col}({spss_ev_code}) /PLOT SURVIVAL."),
+                format!("KM {time_col} /STATUS={event_col}({cmd_ev_code}) /PLOT SURVIVAL."),
             )
         }
     } else {
         (
             format!("library(survival)\nfit <- survfit(Surv(data[[\"{time_col}\"]], data[[\"{event_col}\"]] == \"{target_ev}\") ~ 1, conf.type = \"plain\", conf.int = {r_conf})\nsummary(fit)"),
-            format!("KM {time_col} /STATUS={event_col}({spss_ev_code}) /PLOT SURVIVAL."),
+            format!("KM {time_col} /STATUS={event_col}({cmd_ev_code}) /PLOT SURVIVAL."),
         )
     };
 

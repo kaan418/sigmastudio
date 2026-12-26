@@ -210,7 +210,7 @@ pub fn read_sav_file(path: &Path) -> Result<Dataset, String> {
     read_sav_bytes(&bytes)
 }
 
-/// Pure-Rust reader for SPSS System Files (.sav) from raw bytes.
+/// Pure-Rust reader for system files (.sav) from raw bytes.
 /// Supports uncompressed (compression=0) and bytecode-compressed (compression=1) files,
 /// long variable names (subtype 13), value labels (records 3/4), and display measure (subtype 11).
 pub fn read_sav_bytes(bytes: &[u8]) -> Result<Dataset, String> {
@@ -830,7 +830,7 @@ pub fn sav_losses(ds: &Dataset) -> Vec<String> {
     notes
 }
 
-/// Pure-Rust writer for standards-compliant SPSS System Files (.sav) returning raw bytes.
+/// Pure-Rust writer for standards-compliant system files (.sav) returning raw bytes.
 /// Preserves long variable names (subtype 13), variable labels, missing value codes,
 /// value labels (1 ⇄ A), decimals, measurement levels (subtype 11), and numeric/text data.
 pub fn write_sav_bytes(ds: &Dataset) -> Result<Vec<u8>, String> {

@@ -46,7 +46,7 @@
         "Cohen's d": 0.1906
       },
       {
-        "Varyans Varsayımı": "Eşit Olmayan Varyans (Welch · Minitab)",
+        "Varyans Varsayımı": "Eşit Olmayan Varyans (Welch)",
         "Levene F": "",
         "Levene p": "",
         "t": 0.8525,

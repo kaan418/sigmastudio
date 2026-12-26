@@ -252,7 +252,7 @@ export function OutputViewerPane({
                     </button>
                   </div>
                   <div className="table-scroll" tabIndex={0} aria-label={t.caption}>
-                  <table className="spss-table">
+                  <table className="stat-table">
                     <thead>
                       <tr>{t.headers.map((h, hi) => <th key={hi}>{h}</th>)}</tr>
                     </thead>

@@ -493,7 +493,7 @@ pub fn cox_proportional_hazards(
 
     let reject = lr_p < alpha;
     let x_joined = clean_x.join(" + ");
-    let spss_covs = clean_x.join(" ");
+    let cmd_covs = clean_x.join(" ");
     let tables = vec![
         StatTable {
             caption: "Cox Proportional Hazards — Model Summary".into(),
@@ -583,7 +583,7 @@ pub fn cox_proportional_hazards(
             crate::stats::round4(1.0 - alpha)
         ),
         spss_syntax: format!(
-            "COXREG {time_col}\n  /STATUS={event_col}({target_ev})\n  /METHOD=ENTER {spss_covs}\n  /PRINT=CI({ci_pct})."
+            "COXREG {time_col}\n  /STATUS={event_col}({target_ev})\n  /METHOD=ENTER {cmd_covs}\n  /PRINT=CI({ci_pct})."
         ),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

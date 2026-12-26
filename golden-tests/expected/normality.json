@@ -22,14 +22,14 @@
     "show_qq": true,
     "tests": [
       {
-        "Test": "Shapiro-Wilk (SPSS)",
+        "Test": "Shapiro-Wilk",
         "İstatistik": 0.988,
         "df": 80,
         "p-Değeri": 0.6649,
         "Sonuç": "Normal"
       },
       {
-        "Test": "Anderson-Darling (Minitab)",
+        "Test": "Anderson-Darling",
         "İstatistik": 0.3176,
         "df": 80,
         "p-Değeri": 0.15,

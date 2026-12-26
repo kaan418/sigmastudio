@@ -48,7 +48,7 @@ test.describe("SigmaStudio Web WASM Smoke Suite", () => {
     await expect(page.locator(".out-card").first()).toContainText("Hedges' g");
     await expect(page.locator(".out-card canvas").first()).toBeVisible();
 
-    // 5. One-Way ANOVA -> SPSS Options (Levene Both, Brown-Forsythe) + Holm, BH FDR, LSD, Duncan, Dunnett
+    // 5. One-Way ANOVA -> Options (Levene Both, Brown-Forsythe) + Holm, BH FDR, LSD, Duncan, Dunnett
     await page.locator(".toolbar button", { hasText: "ANOVA" }).click();
     await page.locator(".modal-body label", { hasText: /\bHolm\b/ }).click();
     await page.locator(".modal-body label", { hasText: /BH \(FDR\)/ }).click();

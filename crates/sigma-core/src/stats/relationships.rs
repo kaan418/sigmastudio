@@ -54,7 +54,7 @@ fn tie_sums(v: &[f64]) -> (f64, f64, f64) {
 }
 
 /// Kendall's τ-b with the tie-corrected normal approximation for S
-/// (SPSS NONPAR CORR; R `cor.test(method = "kendall", exact = FALSE)`).
+/// (R `cor.test(method = "kendall", exact = FALSE)`).
 fn kendall_tau_b(x: &[f64], y: &[f64]) -> (f64, f64) {
     let n = x.len();
     if n < 3 {
@@ -1342,7 +1342,7 @@ pub fn hierarchical_regression(
     let mut final_f_str = "0.0000".to_string();
     let mut apa_steps = Vec::new();
     let mut r_models = Vec::new();
-    let mut spss_methods = Vec::new();
+    let mut cmd_methods = Vec::new();
 
     for (bi, blk) in blocks.iter().enumerate() {
         cum_cols.extend(blk.iter().cloned());
@@ -1433,7 +1433,7 @@ pub fn hierarchical_regression(
         }
 
         r_models.push(format!("m{} <- lm(`{y_col}` ~ {}, data = df_cc)", bi + 1, expanded.r_terms.join(" + ")));
-        spss_methods.push(format!("/METHOD=ENTER {}", blk.join(" ")));
+        cmd_methods.push(format!("/METHOD=ENTER {}", blk.join(" ")));
 
         prev_r2 = r2;
         prev_ss_res = fit.ss_res;
@@ -1599,7 +1599,7 @@ pub fn hierarchical_regression(
         tables,
         charts,
         r_code,
-        spss_syntax: format!("REGRESSION /STATISTICS COEFF OUTS R ANOVA CHANGE /DEPENDENT {y_col}\n  {}.", spss_methods.join("\n  ")),
+        spss_syntax: format!("REGRESSION /STATISTICS COEFF OUTS R ANOVA CHANGE /DEPENDENT {y_col}\n  {}.", cmd_methods.join("\n  ")),
         save_columns: None,
         guards: reg_guards,
         sample_note: None,
@@ -1923,7 +1923,7 @@ pub fn gof_chisquare(
     let n: f64 = entries.iter().map(|(_, c)| *c as f64).sum();
 
     let mut custom: Option<String> = None;
-    let mut spss_weights: Option<String> = None;
+    let mut cmd_weights: Option<String> = None;
     let probs: Vec<f64> = if let Some(s) = expected_probs.map(|x| x.trim()).filter(|x| !x.is_empty()) {
         let parsed = parse_expected_weights(s)?;
         if parsed.len() != k {
@@ -1934,7 +1934,7 @@ pub fn gof_chisquare(
         }
         let joined: Vec<String> = parsed.iter().map(|w| w.to_string()).collect();
         custom = Some(joined.join(", "));
-        spss_weights = Some(joined.join(" "));
+        cmd_weights = Some(joined.join(" "));
         let sum: f64 = parsed.iter().sum();
         parsed.into_iter().map(|p| p / sum).collect()
     } else {
@@ -1979,7 +1979,7 @@ pub fn gof_chisquare(
             Some(w) => format!("# Expected proportions in category order: {order}\nchisq.test(table(factor(data[[\"{col}\"]], levels = c({r_levels}))), p = c({w}), rescale.p = TRUE)"),
             None => format!("chisq.test(table(data[[\"{col}\"]]))"),
         },
-        spss_syntax: match spss_weights {
+        spss_syntax: match cmd_weights {
             Some(w) => format!("NPAR TESTS /CHISQUARE={col} /EXPECTED={w}."),
             None => format!("NPAR TESTS /CHISQUARE={col}."),
         },

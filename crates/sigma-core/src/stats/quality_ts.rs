@@ -409,24 +409,24 @@ pub fn power_analysis_with_opts(
         "two_proportions" => format!("pwr::pwr.2p.test({r_eff}sig.level = {alpha}, {r_arg}, alternative = \"{r_alt}\")"),
         _ => String::new(),
     };
-    let spss_pwr = if solve_for == "power" {
+    let cmd_pwr = if solve_for == "power" {
         format!("N={result_n}")
     } else {
         format!("POWER={power_target}")
     };
-    let spss_dir = if is_one_sided && test_type != "one_way_anova" && test_type != "chi_square" {
+    let cmd_dir = if is_one_sided && test_type != "one_way_anova" && test_type != "chi_square" {
         " TEST=DIRECTIONAL"
     } else {
         ""
     };
     let spss_syntax = match test_type {
-        "one_sample_t" => format!("POWER MEANS ONESAMPLE /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr} ESD={result_eff:.3}{spss_dir}."),
-        "paired_t" => format!("POWER MEANS RELATED /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr} ESD={result_eff:.3}{spss_dir}."),
-        "one_way_anova" => format!("POWER ONEWAY ANOVA /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr}."),
-        "correlation" => format!("POWER PEARSON ONESAMPLE /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr} CORRELATION={result_eff:.3}{spss_dir}."),
-        "two_proportions" => format!("POWER PROPORTIONS INDEPENDENT /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr}{spss_dir}."),
+        "one_sample_t" => format!("POWER MEANS ONESAMPLE /PARAMETERS SIGNIFICANCE={alpha} {cmd_pwr} ESD={result_eff:.3}{cmd_dir}."),
+        "paired_t" => format!("POWER MEANS RELATED /PARAMETERS SIGNIFICANCE={alpha} {cmd_pwr} ESD={result_eff:.3}{cmd_dir}."),
+        "one_way_anova" => format!("POWER ONEWAY ANOVA /PARAMETERS SIGNIFICANCE={alpha} {cmd_pwr}."),
+        "correlation" => format!("POWER PEARSON ONESAMPLE /PARAMETERS SIGNIFICANCE={alpha} {cmd_pwr} CORRELATION={result_eff:.3}{cmd_dir}."),
+        "two_proportions" => format!("POWER PROPORTIONS INDEPENDENT /PARAMETERS SIGNIFICANCE={alpha} {cmd_pwr}{cmd_dir}."),
         "chi_square" => format!("* Chi-Square noncentral power (df = {chi_df}, w = {result_eff:.3}, alpha = {alpha}, Total N = {total_n}, power = {result_power:.3})."),
-        _ => format!("POWER MEANS INDEPENDENT /PARAMETERS SIGNIFICANCE={alpha} {spss_pwr} ESD={result_eff:.3}{spss_dir}."),
+        _ => format!("POWER MEANS INDEPENDENT /PARAMETERS SIGNIFICANCE={alpha} {cmd_pwr} ESD={result_eff:.3}{cmd_dir}."),
     };
 
     let extra_param = match test_type {
@@ -512,7 +512,7 @@ pub fn imr_control_chart(ds: &Dataset, col: &str) -> Result<AnalysisResult, Stri
     let x_bar = mean(&vals);
     let mr_bar = mean(&mr_vals);
 
-    // Minitab standard constants for subgroup size n = 2: d2 = 1.128, D4 = 3.267, D3 = 0
+    // Standard constants for subgroup size n = 2: d2 = 1.128, D4 = 3.267, D3 = 0
     let sigma_est = mr_bar / 1.128;
     let ucl_i = x_bar + 3.0 * sigma_est;
     let lcl_i = x_bar - 3.0 * sigma_est;
@@ -743,7 +743,7 @@ pub fn time_series_analysis(
         guards: Vec::new(), sample_note: None })
 }
 
-/// ASTM E2587 / Minitab SPC control chart constants for subgroup sizes n = 2..=10.
+/// ASTM E2587 SPC control chart constants for subgroup sizes n = 2..=10.
 /// Returns (A2, D3, D4, d2). For n = 2, d2 = 2 / sqrt(pi) = FRAC_2_SQRT_PI.
 fn spc_constants(n: usize) -> Option<(f64, f64, f64, f64)> {
     match n {
@@ -760,7 +760,7 @@ fn spc_constants(n: usize) -> Option<(f64, f64, f64, f64)> {
     }
 }
 
-/// Minitab-style Process Capability Analysis (Normal): Cp, Cpk, CPL, CPU, Pp, Ppk, PPL, PPU, Cpm,
+/// Process Capability Analysis (Normal): Cp, Cpk, CPL, CPU, Pp, Ppk, PPL, PPU, Cpm,
 /// Within/Overall SD, Observed & Expected PPM, true AIAG Z.bench, and Capability Histogram.
 pub fn process_capability(
     ds: &Dataset,
@@ -794,7 +794,7 @@ pub fn process_capability(
         return Err("Process has zero variance (constant column); capability indices are undefined.".into());
     }
 
-    // Within-subgroup SD estimate (Minitab Rbar / d2 for n=2..=10, or Individuals MRbar / d2 for n<=1)
+    // Within-subgroup SD estimate (Rbar / d2 for n=2..=10, or Individuals MRbar / d2 for n<=1)
     let (sd_within, within_method) = if subgroup_size >= 2 {
         let (_, _, _, d2) = spc_constants(subgroup_size)
             .ok_or_else(|| "Subgroup size must be between 1 (Individuals) and 10.".to_string())?;
@@ -900,7 +900,7 @@ pub fn process_capability(
 
     let cpk_val = cpk.unwrap_or(0.0);
     let ppk_val = ppk.unwrap_or(0.0);
-    // True AIAG / Minitab Z.bench = -Phi^-1(P_total) (avoids upper-tail cancellation beyond 7σ)
+    // True AIAG Z.bench = -Phi^-1(P_total) (avoids upper-tail cancellation beyond 7σ)
     let std_norm = Normal::standard();
     let z_bench_within = -std_norm.inverse_cdf(p_w_total);
     let z_bench_overall = -std_norm.inverse_cdf(p_o_total);
@@ -978,11 +978,11 @@ pub fn process_capability(
             "q <- qcc::qcc(na.omit(data[[\"{col}\"]]), type = \"xbar.one\", plot = FALSE)\nqcc::process.capability(q, spec.limits = c({lsl_r}, {usl_r}){r_target})"
         )
     };
-    let mut minitab_parts = vec![format!("* Command equivalent: CAPA '{col}' {}", subgroup_size.max(1))];
-    if let Some(lo) = lsl { minitab_parts.push(format!("LSPEC {lo}")); }
-    if let Some(hi) = usl { minitab_parts.push(format!("USPEC {hi}")); }
-    if let Some(t) = target { minitab_parts.push(format!("TARGET {t}")); }
-    let spss_syntax = format!("{}.", minitab_parts.join("; "));
+    let mut cmd_parts = vec![format!("* Command equivalent: CAPA '{col}' {}", subgroup_size.max(1))];
+    if let Some(lo) = lsl { cmd_parts.push(format!("LSPEC {lo}")); }
+    if let Some(hi) = usl { cmd_parts.push(format!("USPEC {hi}")); }
+    if let Some(t) = target { cmd_parts.push(format!("TARGET {t}")); }
+    let spss_syntax = format!("{}.", cmd_parts.join("; "));
 
     Ok(AnalysisResult {
         title: format!("Process Capability Analysis — {col}"),
@@ -1061,7 +1061,7 @@ pub fn process_capability(
         guards: Vec::new(), sample_note: None })
 }
 
-/// Minitab-style Xbar-R Subgroup Control Chart (ASTM E2587 constants A2, D3, D4, d2 for n = 2..=10).
+/// Xbar-R Subgroup Control Chart (ASTM E2587 constants A2, D3, D4, d2 for n = 2..=10).
 pub fn xbar_r_control_chart(
     ds: &Dataset,
     col: &str,
@@ -1244,7 +1244,7 @@ fn detect_run9(vals: &[f64], cl: f64) -> Vec<usize> {
     signals
 }
 
-/// Minitab/AIAG p-Chart (Proportion Defective) supporting constant or variable subgroup sizes.
+/// AIAG p-Chart (Proportion Defective) supporting constant or variable subgroup sizes.
 pub fn p_chart(
     ds: &Dataset,
     defectives_col: &str,
@@ -1316,7 +1316,7 @@ pub fn p_chart(
             const_size.unwrap_or(100.0)
         ),
     };
-    let minitab_size = match size_col.filter(|s| !s.trim().is_empty()) {
+    let cmd_size = match size_col.filter(|s| !s.trim().is_empty()) {
         Some(sc) => format!("'{sc}'"),
         None => format!("{}", const_size.unwrap_or(100.0)),
     };
@@ -1380,12 +1380,12 @@ pub fn p_chart(
             }),
         }],
         r_code,
-        spss_syntax: format!("* Command equivalent: PCHART '{defectives_col}' {minitab_size}."),
+        spss_syntax: format!("* Command equivalent: PCHART '{defectives_col}' {cmd_size}."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
 }
 
-/// Minitab/AIAG u-Chart (Defects per Unit) supporting constant or variable inspection unit sizes.
+/// AIAG u-Chart (Defects per Unit) supporting constant or variable inspection unit sizes.
 pub fn u_chart(
     ds: &Dataset,
     defects_col: &str,
@@ -1457,7 +1457,7 @@ pub fn u_chart(
             const_size.unwrap_or(1.0)
         ),
     };
-    let minitab_size = match size_col.filter(|s| !s.trim().is_empty()) {
+    let cmd_size = match size_col.filter(|s| !s.trim().is_empty()) {
         Some(sc) => format!("'{sc}'"),
         None => format!("{}", const_size.unwrap_or(1.0)),
     };
@@ -1520,12 +1520,12 @@ pub fn u_chart(
             }),
         }],
         r_code,
-        spss_syntax: format!("* Command equivalent: UCHART '{defects_col}' {minitab_size}."),
+        spss_syntax: format!("* Command equivalent: UCHART '{defects_col}' {cmd_size}."),
         save_columns: None,
         guards: Vec::new(), sample_note: None })
 }
 
-/// AIAG MSA 4th Edition / Minitab Crossed Gage R&R Study (Two-Way Random-Effects ANOVA Method).
+/// AIAG MSA 4th Edition Crossed Gage R&R Study (Two-Way Random-Effects ANOVA Method).
 /// Automatically pools Part × Operator interaction into Repeatability when p > 0.25 (AIAG standard).
 pub fn gage_rr_crossed(
     ds: &Dataset,
@@ -1700,7 +1700,7 @@ pub fn gage_rr_crossed(
 
     let (f_int, p_int) = f_ratio_p(ms_int, ms_equip, df_int, df_equip);
 
-    // AIAG MSA 4th Ed. / Minitab pooling threshold (alpha_pool = 0.25)
+    // AIAG MSA 4th Ed. pooling threshold (alpha_pool = 0.25)
     let pooled = p_int > 0.25;
     let (var_repeat, var_op, var_int, var_part, f_part, p_part, f_op, p_op, df_err_used, ms_err_used) =
         if pooled {

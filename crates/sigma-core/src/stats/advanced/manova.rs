@@ -234,7 +234,7 @@ pub fn manova_one_way(
     let wilks_p = f_sf(wilks_f, wilks_df1, wilks_df2)?;
     let wilks_eta = (1.0 - wilks_val.max(0.0).powf(1.0 / s)).clamp(0.0, 1.0);
 
-    // 3. Hotelling-Lawley Trace (SAS/SPSS/statsmodels Pillai-Samson F)
+    // 3. Hotelling-Lawley Trace (statsmodels Pillai-Samson F)
     let (hot_df1, hot_df2, hot_f) = if n_param > 1.0 {
         let b = (p + 2.0 * n_param) * (q + 2.0 * n_param)
             / (2.0 * (2.0 * n_param + 1.0) * (n_param - 1.0));
@@ -444,7 +444,7 @@ pub fn manova_one_way(
         .map(|d| format!("data[[\"{d}\"]]"))
         .collect::<Vec<_>>()
         .join(", ");
-    let spss_dvs = clean_dvs.join(" ");
+    let cmd_dvs = clean_dvs.join(" ");
 
     Ok(AnalysisResult {
         title: format!("One-Way MANOVA — {dv_joined} by {grp_col}"),
@@ -484,7 +484,7 @@ pub fn manova_one_way(
             "fit <- manova(cbind({r_dvs}) ~ factor(data[[\"{grp_col}\"]]))\nsummary(fit, test = \"Pillai\")\nsummary(fit, test = \"Wilks\")\nsummary.aov(fit)"
         ),
         spss_syntax: format!(
-            "GLM {spss_dvs} BY {grp_col}\n  /PRINT=DESCRIPTIVE ETASQ\n  /CRITERIA=ALPHA({alpha:.2})\n  /DESIGN={grp_col}."
+            "GLM {cmd_dvs} BY {grp_col}\n  /PRINT=DESCRIPTIVE ETASQ\n  /CRITERIA=ALPHA({alpha:.2})\n  /DESIGN={grp_col}."
         ),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

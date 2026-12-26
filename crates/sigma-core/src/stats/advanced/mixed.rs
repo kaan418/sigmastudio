@@ -488,12 +488,12 @@ pub fn mixed_linear_model(
     } else {
         clean_x.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" + ")
     };
-    let spss_with = if clean_x.is_empty() {
+    let cmd_with = if clean_x.is_empty() {
         String::new()
     } else {
         format!(" WITH {}", clean_x.join(" "))
     };
-    let spss_fixed = if clean_x.is_empty() {
+    let cmd_fixed = if clean_x.is_empty() {
         String::new()
     } else {
         format!(" {}", clean_x.join(" "))
@@ -540,7 +540,7 @@ pub fn mixed_linear_model(
             if reml { "TRUE" } else { "FALSE" }
         ),
         spss_syntax: format!(
-            "MIXED {y_col}{spss_with}\n  /FIXED={spss_fixed} | SSTYPE(3)\n  /METHOD={method_str}\n  /PRINT=SOLUTION TESTCOV\n  /RANDOM=INTERCEPT | SUBJECT({grp_col})."
+            "MIXED {y_col}{cmd_with}\n  /FIXED={cmd_fixed} | SSTYPE(3)\n  /METHOD={method_str}\n  /PRINT=SOLUTION TESTCOV\n  /RANDOM=INTERCEPT | SUBJECT({grp_col})."
         ),
         save_columns: None,
         guards: Vec::new(), sample_note: None })

@@ -64,7 +64,7 @@ fn grid_mutation_enforces_oom_bounds() {
 }
 
 #[test]
-fn one_way_anova_spss_levene_options_brown_forsythe_and_five_posthocs() {
+fn one_way_anova_levene_options_brown_forsythe_and_five_posthocs() {
     let mut ds = Dataset::new_blank(15, 2);
     ds.variables[0].name = "Score".into();
     ds.variables[1].name = "Group".into();

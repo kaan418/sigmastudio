@@ -316,7 +316,7 @@ fn varimax_rotate(raw_loadings: &DMatrix<f64>) -> DMatrix<f64> {
     if k < 2 {
         return raw_loadings.clone();
     }
-    // Kaiser normalization (SPSS and R varimax() default): rotate rows scaled to unit communality.
+    // Kaiser normalization (R varimax() default): rotate rows scaled to unit communality.
     let comm: Vec<f64> = (0..p)
         .map(|i| (0..k).map(|j| raw_loadings[(i, j)].powi(2)).sum::<f64>().sqrt().max(1e-12))
         .collect();

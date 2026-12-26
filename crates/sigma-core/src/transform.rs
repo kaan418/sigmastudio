@@ -2,7 +2,7 @@ use crate::dataset::{alpha_key, ColumnData, Dataset, Measure, VarType, VariableM
 use crate::stats::{mean, median, quantile, sample_var};
 use std::collections::HashMap;
 
-/// Safe recursive-descent expression parser for SPSS-style Compute Variable.
+/// Safe recursive-descent expression parser for Compute Variable.
 /// Supports: + - * / ^ ( ), numbers, variable names, and functions:
 /// abs(x), sqrt(x), ln(x), log(x), log10(x), exp(x), round(x).
 #[derive(Debug, Clone, PartialEq)]

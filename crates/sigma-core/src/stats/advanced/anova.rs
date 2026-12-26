@@ -74,7 +74,7 @@ pub fn two_way_anova(
     let ss_tot: f64 = ys.iter().map(|y| (y - grand).powi(2)).sum();
 
     // Sum-to-zero (effect) coding, so dropping a term from the full model yields its Type III SS
-    // (SPSS UNIANOVA default; R drop1() with contr.sum). Balanced cells give Type I = II = III.
+    // (R drop1() with contr.sum). Balanced cells give Type I = II = III.
     let effect = |level: usize, column: usize, n_levels: usize| -> f64 {
         if level == column {
             1.0
@@ -492,7 +492,7 @@ pub fn repeated_measures_anova_with_opts(
         "fdr" | "bh" => "fdr",
         _ => "bonferroni",
     };
-    let (adj_caption, adj_col_hdr, spss_adj) = match adj_method {
+    let (adj_caption, adj_col_hdr, cmd_adj) = match adj_method {
         "holm" => ("Holm–Bonferroni Adjusted Paired t-Tests", "Holm p", "BONFERRONI"),
         "fdr" => ("Benjamini–Hochberg (FDR) Adjusted Paired t-Tests", "FDR p", "LSD"),
         _ => ("Bonferroni Adjusted Paired t-Tests", "Bonferroni p", "BONFERRONI"),
@@ -602,7 +602,7 @@ pub fn repeated_measures_anova_with_opts(
             "Y <- as.matrix(na.omit(data[, c({r_cols})]))\nanova(lm(Y ~ 1), X = ~1, test = \"Spherical\")  # F, Greenhouse-Geisser and Huynh-Feldt p\npairwise.t.test(c(Y), factor(rep(colnames(Y), each = nrow(Y)), levels = colnames(Y)), paired = TRUE, p.adjust.method = \"{}\")",
             match adj_method { "holm" => "holm", "fdr" => "BH", "none" => "none", _ => "bonferroni" }
         ),
-        spss_syntax: format!("GLM {} /WSFACTOR=Condition {k} Polynomial /EMMEANS=TABLES(Condition) COMPARE ADJ({spss_adj}).", cols.join(" ")),
+        spss_syntax: format!("GLM {} /WSFACTOR=Condition {k} Polynomial /EMMEANS=TABLES(Condition) COMPARE ADJ({cmd_adj}).", cols.join(" ")),
         save_columns: None,
         guards: {
             let cond_cols: Vec<(String, Vec<f64>)> = cols
