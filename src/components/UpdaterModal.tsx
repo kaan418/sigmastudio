@@ -143,7 +143,7 @@ export function UpdaterModal({ open, currentVersion, hasUnsavedWork, onSaveFirst
               <div className="modal-hint" style={{ margin: 0 }}>
                 <strong>Browser WASM Demo Active</strong>
                 <div style={{ marginTop: 4, fontSize: 12, color: "var(--text-muted)" }}>
-                  You are running the 100% client-side Rust WebAssembly engine directly in your browser. For offline native performance, Excel (<code>.xlsx/.xls</code>) import/export, and signed auto-updates, install the ~4 MB Desktop app.
+                  You are running the 100% client-side Rust WebAssembly engine directly in your browser. For offline native performance, Excel (<code>.xlsx/.xls</code>) import/export, and signed auto-updates, install the ~6 MB Desktop app.
                 </div>
               </div>
               <div className="modal-foot">

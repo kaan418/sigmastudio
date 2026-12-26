@@ -3,7 +3,7 @@
 All notable changes to **SigmaStudio** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.6] - Unreleased
+## [0.3.6] - 2026-12-26
 
 Accuracy and everyday-use release. Statistical corrections were checked against R 4.6.1 and have regression tests.
 
@@ -14,6 +14,9 @@ Accuracy and everyday-use release. Statistical corrections were checked against 
 - **Excel worksheets:** a workbook with several sheets asks which one to open (it used to open the first one silently).
 - **Missing-value ranges:** `97 THRU 99`, `LO THRU 0` and `90 THRU HI` work next to single codes in Variable View.
 - **Output Tree** can be hidden, and result tables scroll inside their card in narrow windows.
+- **Charts** show how many rows were used and how many were left out for missing values; boxplots show outliers.
+- **Grouping check:** One-Way ANOVA and Kruskal–Wallis point to *Data → Stack Columns* when the grouping variable looks like a column of scores.
+- **Logistic regression** warns about perfect separation.
 
 ### Changed
 - **Clear:** whole rows and variables (selected by their number or name) are removed and their slots become unused again; clearing cells only empties them. Unused rows and variables left at the end by a stray value are released too.
@@ -22,6 +25,11 @@ Accuracy and everyday-use release. Statistical corrections were checked against 
 - **Assumption badges:** the generic "Non-normal data?" and "Skewed groups?" suggestions are gone; the warning appears only when a check fails.
 - **Linear Mixed Model:** AIC/BIC use, and are labelled with, the estimation method in use (REML or ML).
 - Third-party product names were removed from the app and documentation; `.sav` files are supported as before.
+- **Dialogs** start with sensible variables from your own data, name a box that was left blank, and run once per click.
+- **Unsaved work:** New Blank, sample data and updates ask before replacing or closing it.
+- **Long analyses** run beside the window, which stays responsive; a failed calculation gives a message instead of closing the app.
+- **New results** scroll into view even when an older one was being read.
+- **Chart axes** follow the data instead of always starting at 0.
 
 ### Fixed
 - **Goodness-of-Fit:** Expected proportions are matched to categories in ascending / A–Z order instead of order of appearance; decimal commas (`0,2; 0,3; 0,5`) are accepted.
@@ -46,6 +54,17 @@ Accuracy and everyday-use release. Statistical corrections were checked against 
 - **Variable View** keeps what is typed right after a rename, and the Decimals field keeps the focus.
 - **Unsaved work:** exporting data no longer marks analyses as saved, and *Clear all outputs* asks first.
 - **Import:** Windows-1254 and UTF-16 text files, tab-separated files (`.tsv`, `.tab`, `.txt`), quoted delimiters, and `1.234.567` / `1.250` thousands grouping in decimal-comma columns.
+- **Single-value groups** are kept in One-Way ANOVA and Kruskal–Wallis, as in R.
+- **Large samples:** chi-square critical values and Tukey / Games–Howell *p*-values are exact for large degrees of freedom.
+- **Constant data** reads as undefined instead of a made-up number.
+- **Control charts, capability and trend** keep the place of empty cells.
+- **Files without a header row** keep their first row as data; extra fields in CSV rows are kept; `NA` in a text column counts as missing.
+- **Excel:** numbers next to text cells keep their value, copied cells and exported CSV files open correctly with a decimal comma, and text files named `.xlsx` / `.xls` open as text.
+- **`.sav`:** older Turkish files, dates, long text and labels of long codes; a note appears when something does not fit the format.
+- **Damaged projects** open with their usable analyses or are refused with a message.
+- **Data tools:** Unstack keeps pairs together, transforms keep full precision, Recode `ELSE` and empty targets work, Append keeps labels and missing codes, Compute accepts names with spaces.
+- **Residual Q–Q plots** use the same plotting positions as the Q–Q chart.
+- **Keyboard:** Enter returns to the sheet after a click on a toolbar button, and AltGr characters start typing in a cell.
 
 ## [0.3.5] - 2026-12-14
 

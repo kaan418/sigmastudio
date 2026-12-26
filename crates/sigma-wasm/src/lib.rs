@@ -152,7 +152,7 @@ fn load_dataset_noted(file_name: &str, bytes: &[u8]) -> Result<(Dataset, Option<
                 .map(|ds| (ds, None))
         }
         "xlsx" | "xls" => Err(
-            "Excel (.xlsx/.xls) import is available in the native Desktop app (~4 MB). In the browser WASM demo, upload .csv, .tsv, .sav, .sigma, or .sigmarecipe."
+            "Excel (.xlsx/.xls) import is available in the native Desktop app (~6 MB). In the browser WASM demo, upload .csv, .tsv, .sav, .sigma, or .sigmarecipe."
                 .to_string(),
         ),
         _ => Err("Supported browser formats: .sigma, .sav, .csv, .tsv, .tab, .txt, .sigmastudio".into()),
@@ -631,7 +631,7 @@ impl WasmWorkspace {
                 .map(String::into_bytes)
                 .map_err(|e| format!("Serialize error: {e}")),
             "xlsx" | "xls" => Err(
-                "Excel (.xlsx) export is available in the native Desktop app (~4 MB). Use CSV or .sav in the browser demo."
+                "Excel (.xlsx) export is available in the native Desktop app (~6 MB). Use CSV or .sav in the browser demo."
                     .into(),
             ),
             _ => Err("Supported browser export formats: .sav, .csv, .sigmastudio".into()),

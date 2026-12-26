@@ -16,12 +16,12 @@
 
 </div>
 
-> **Try it in your browser (No Install):** Launch the [**Live SigmaStudio WebAssembly Demo**](https://kaan418.github.io/sigmastudio/) — runs the exact `sigma-core` pure-Rust engine 100% client-side in your browser (`~3.7 MB` raw / `~560 KB` Brotli `.wasm`), with zero server uploads and drag-and-drop support for `.sav`, `.csv`, `.sigma`, and `.sigmarecipe`.
+> **Try it in your browser (No Install):** Launch the [**Live SigmaStudio WebAssembly Demo**](https://kaan418.github.io/sigmastudio/) — runs the exact `sigma-core` pure-Rust engine 100% client-side in your browser (`~4.6 MB` raw / `~760 KB` Brotli `.wasm`), with zero server uploads and drag-and-drop support for `.sav`, `.csv`, `.sigma`, and `.sigmarecipe`.
 
 ---
 
 <div align="center">
-  <img src="docs/demo.gif" alt="SigmaStudio v0.3 Walkthrough — Quick Peek, Assumption Guard, Plot Studio, Reproducible Recipes, Dark Mode SPC I-MR, Split View Regression" width="900" />
+  <img src="docs/demo.gif" alt="SigmaStudio v0.3.6 Walkthrough — Quick Peek, Assumption Guard, Plot Studio, Reproducible Recipes, Dark Mode SPC I-MR, Split View Regression" width="900" />
 </div>
 
 ### Screenshots
@@ -67,7 +67,7 @@ Traditional statistical desktop suites are either expensive, proprietary, or shi
 |---|---|---|---|
 | **License** | **MIT (Free & OSS)** | AGPL-3.0 / GPL-2.0 (Free) | AGPL-3.0 (Free) |
 | **Core Engine** | **100% Pure Rust (`f64`)** | C++ / Bundled R | Bundled R |
-| **Download / Disk Footprint** | **~5.6–8.5 MB installer** | ~1.2–1.5 GB installer (4 GB disk) | ~300–450 MB installer |
+| **Download / Disk Footprint** | **~5.6–8.5 MB installer** (AppImage ~83 MB) | ~1.2–1.5 GB installer (4 GB disk) | ~300–450 MB installer |
 | **Client-Side Browser Mode** | **Yes (100% local WASM)** | No | Cloud (server-side) |
 | **Domain Focus** | **Academic + Quality/SPC** | Academic + QC module | Academic (R modules) |
 | **`.sav` Read & Write** | **Read & Write (Pure Rust)** | Read only | Read & Write |
@@ -99,13 +99,13 @@ SigmaStudio is validated automatically on every build against five independent b
 2. **36 Frozen SciPy & Statsmodels Reference Fixtures** (`crates/sigma-core/tests/golden.rs`).
 3. **12 Edge-Case, Zero-Panic & ReadStat `.sav` Interop Tests** (`crates/sigma-core/tests/edge_cases.rs`), with **0 `.unwrap()`** and **0 `.expect()`** in production Rust code.
 4. **v0.2.0 Quality, Repeated-Measures, Survival & Likert Verification Suite** (`crates/sigma-core/tests/v02_features.rs` — 18 tests) cross-checked against SciPy, AIAG, ASTM E2587, and exact Mantel–Cox reference values.
-5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth** (`crates/sigma-core/tests/v03_*.rs` — 40 tests, `v031_polish.rs` — 3 tests, `v033_stats.rs` — 5 tests, `v034_stats.rs` — 11 tests, `v035_stats.rs` — 6 tests, `v036_accuracy.rs` — 14 tests, `v036_import.rs` — 13 tests, `v036_interface.rs` — 7 tests, plus `crates/sigma-wasm` — 6 host tests and `src-tauri` — 1 test = **165/165** workspace tests) cross-checked against R (`pwr`, `sandwich::vcovHC(type="HC3")`, `psych::omega`, `p.adjust`, `fisher.test`), Statsmodels, and SciPy.
+5. **v0.3.x Wrangling, Assumption Guards, Plot Studio, Recipes, Advanced Models, DoE, Weibull, Syntax & Statistical Depth** (`crates/sigma-core/tests/v03_*.rs` — 40 tests, `v031_polish.rs` — 3 tests, `v033_stats.rs` — 5 tests, `v034_stats.rs` — 11 tests, `v035_stats.rs` — 6 tests, `v036_*.rs` — 73 tests, plus 3 unit tests, `crates/sigma-wasm` — 6 host tests and `src-tauri` — 2 tests = **208/208** workspace tests together with the suites above) cross-checked against R (`pwr`, `sandwich::vcovHC(type="HC3")`, `psych::omega`, `p.adjust`, `fisher.test`), Statsmodels, and SciPy.
 
 ---
 
 ## Installation & Verification
 
-Download the latest installer for **Windows** (`.msi` / `.exe`), **macOS** (`.dmg` Apple Silicon & Intel), or **Linux** (`.AppImage` / `.deb`) from the [GitHub Releases](https://github.com/kaan418/sigmastudio/releases) page.
+Download the latest installer for **Windows** (`.msi` / `.exe`), **macOS** (`.dmg` Apple Silicon & Intel), or **Linux** (`.AppImage` / `.deb` / `.rpm`) from the [GitHub Releases](https://github.com/kaan418/sigmastudio/releases) page.
 
 ### Unsigned Binary Notice & SHA-256 Verification
 SigmaStudio is an independent open-source project without a paid code-signing certificate yet, so OS security prompts may appear on first launch:
@@ -124,7 +124,7 @@ SigmaStudio is an independent open-source project without a paid code-signing ce
 
 ### Commands
 ```bash
-# 1. Run all workspace Rust tests (165/165: NIST StRD, SciPy/R Golden, v0.2/v0.3 & WASM bindings)
+# 1. Run all workspace Rust tests (208/208: NIST StRD, SciPy/R Golden, v0.2/v0.3 & WASM bindings)
 cargo test --workspace --locked
 
 # 2. Install frontend dependencies and start desktop dev mode
@@ -138,7 +138,7 @@ npm run build:web
 
 ---
 
-## Roadmap
+## Release History
 
 - **v0.2.0:**
   - Process Capability Analysis ($C_p, C_{pk}, P_p, P_{pk}, C_{pm}$, AIAG $Z_{\text{bench}}$, PPM), Xbar-R Subgroup Control Charts (ASTM E2587), Attribute Control Charts ($p$-chart, $u$-chart), and Crossed Gage R&R ANOVA (AIAG MSA / `ndc`)
@@ -170,15 +170,17 @@ npm run build:web
   - Hierarchical Linear Regression (block-by-block $\Delta R^2$, $\Delta F$, $p(\Delta F)$) & OLS Diagnostics (Residuals Q-Q, Leverage $h_{ii}$, Cook's Distance $D_i$ chart & influential cases, optional HC3 Robust SE)
   - McDonald's Omega ($\omega$ & $\omega_{\text{std}}$) alongside Cronbach's $\alpha$, plus Holm–Bonferroni & Benjamini–Hochberg (FDR) multiple-testing adjustments across ANOVA, RM-ANOVA, Kruskal–Wallis Dunn, and Correlation
   - Automatic Missing-Value Sample Transparency (`Sample: N = ...`), CI security audit (`cargo-audit`, `npm audit --package-lock-only`), `SECURITY.md`, and `CODE_OF_CONDUCT.md`
-- **v0.3.6 (Current):**
-  - Accuracy release: Type III two-way ANOVA, tie-corrected Kendall $p$, Lilliefors-corrected K–S, Kaiser-normalized Varimax, multi-start K-Means, category-ordered Goodness-of-Fit proportions
-  - Generated R code reproduces the on-screen results; very small $p$-values read `< .001`
-  - CSV/TSV import detects tabs and Windows-1254 / UTF-16 files
-  - Several windows at once (Open never replaces loaded data), copy & paste in open cells and Variable View, Clear that releases whole rows/variables, Turkish alphabetical category order
 - **v0.3.5:**
   - Spreadsheet-style Data View & Variable View (`0×0` active blank startup with 40-row/col passive buffer, auto-expansion, right-click `Cut`/`Copy`/`Paste`/`Clear`/`Insert Cases`/`Insert Variable` context menus)
   - Standard `Based on Mean` Levene default, `One-Way ANOVA: Options` (Levene selector, Descriptives, Homogeneity, Welch, Brown–Forsythe $F^*$, Means Plot, Missing Values), and 5 new Post-Hocs (**LSD**, **Scheffé**, **Tamhane's T2**, **Dunnett**, **Duncan**)
   - Exact 2×2 **Fisher's Exact Test** with 1-click Assumption Guard fallback from sparse 2×2 Chi-Square, plus Filter/Split modal `.modal-foot` clear buttons
+- **v0.3.6 (Current):**
+  - Accuracy release checked against R 4.6.1: Type III two-way ANOVA, tie-corrected Kendall $p$, Lilliefors-corrected K–S, Kaiser-normalized Varimax, multi-start K-Means, category-ordered Goodness-of-Fit proportions, single-value groups kept in ANOVA & Kruskal–Wallis
+  - Generated R code reproduces the on-screen results; very small $p$-values read `< .001`; constant data reads as undefined instead of a made-up number
+  - Import: tabs, Windows-1254 / UTF-16 files, files without a header row, Excel worksheets & dates, `.sav` missing-value ranges and dates
+  - Several windows at once (Open never replaces loaded data), questions before unsaved work is lost, long analyses that keep the window responsive
+  - Copy & paste in open cells and Variable View, numbers that arrive in Excel as numbers, Clear that releases whole rows/variables, Turkish alphabetical order
+  - Boxplot outliers, readable axis ranges, and the number of rows left out for missing values on every chart
 
 ---
 
