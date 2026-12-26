@@ -56,7 +56,7 @@ interface DataGridPaneProps {
   onPeekColumn: (colName: string) => void;
   onCutRange: (r1: number, c1: number, r2: number, c2: number) => void;
   onCopyRange: (r1: number, c1: number, r2: number, c2: number) => void;
-  onPasteAt: (r: number, c: number) => void;
+  onPasteMenu: () => void;
   onPasteText: (r: number, c: number, text: string) => void;
   onClearRange: (r1: number, c1: number, r2: number, c2: number) => void;
   onInsertRowAt: (r: number) => void;
@@ -87,7 +87,7 @@ export function DataGridPane({
   onPeekColumn,
   onCutRange,
   onCopyRange,
-  onPasteAt,
+  onPasteMenu,
   onPasteText,
   onClearRange,
   onInsertRowAt,
@@ -365,7 +365,7 @@ export function DataGridPane({
             className="context-menu-item"
             onClick={() => {
               setCtxMenu(null);
-              onPasteAt(selBounds.r1, selBounds.c1);
+              onPasteMenu();
             }}
           >
             <span>Paste</span>

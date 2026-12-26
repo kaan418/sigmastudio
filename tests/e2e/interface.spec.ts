@@ -36,6 +36,73 @@ test("copies and pastes between cells, also while a cell is open for editing", a
   await expect(cell(page, 6, 0)).toHaveText("POL-1007");
 });
 
+test("paste fills every selected cell", async ({ page }) => {
+  const column = async (c: number, from: number, to: number) => {
+    const out: string[] = [];
+    for (let r = from; r <= to; r++) out.push((await cell(page, r, c).textContent()) ?? "");
+    return out;
+  };
+  const select = async (r1: number, c1: number, r2: number, c2: number) => {
+    await cell(page, r1, c1).click();
+    await cell(page, r2, c2).click({ modifiers: ["Shift"] });
+  };
+  const age = await column(3, 0, 12);
+
+  // One value into ten cells; the cell below stays
+  await cell(page, 0, 3).click();
+  await page.keyboard.press("Control+c");
+  await select(1, 3, 10, 3);
+  await page.keyboard.press("Control+v");
+  await expect(cell(page, 10, 3)).toHaveText(age[0]);
+  expect(await column(3, 0, 12)).toEqual([...Array(11).fill(age[0]), age[11], age[12]]);
+  await page.keyboard.press("Control+z");
+  await expect(cell(page, 10, 3)).toHaveText(age[10]);
+  expect(await column(3, 0, 12)).toEqual(age);
+
+  // The right-click menu does the same, over several columns
+  await cell(page, 0, 3).click();
+  await page.keyboard.press("Control+c");
+  await select(2, 7, 4, 8);
+  await cell(page, 3, 7).click({ button: "right" });
+  await page.locator(".context-menu-item", { hasText: "Paste" }).click();
+  await expect(cell(page, 4, 8)).toHaveText(age[0]);
+  await expect(cell(page, 2, 7)).toHaveText(age[0]);
+  await page.keyboard.press("Control+z");
+
+  // Two values repeat over six cells, and go in once when the selection does not fit them
+  await page.evaluate(() => navigator.clipboard.writeText("1\r\n2\r\n"));
+  await select(0, 3, 5, 3);
+  await page.keyboard.press("Control+v");
+  await expect(cell(page, 5, 3)).toHaveText("2.00");
+  expect(await column(3, 0, 6)).toEqual(["1.00", "2.00", "1.00", "2.00", "1.00", "2.00", age[6]]);
+  await page.keyboard.press("Control+z");
+  await expect(cell(page, 5, 3)).toHaveText(age[5]);
+  await select(0, 3, 4, 3);
+  await page.keyboard.press("Control+v");
+  await expect(cell(page, 1, 3)).toHaveText("2.00");
+  expect(await column(3, 2, 6)).toEqual(age.slice(2, 7));
+  await page.keyboard.press("Control+z");
+  await expect(cell(page, 1, 3)).toHaveText(age[1]);
+
+  // A short list goes in once when a whole column is selected
+  await page.locator(".grid-hcell", { hasText: /^Age/ }).first().click();
+  await page.keyboard.press("Control+v");
+  await expect(cell(page, 1, 3)).toHaveText("2.00");
+  expect(await column(3, 2, 6)).toEqual(age.slice(2, 7));
+  await page.keyboard.press("Control+z");
+  await expect(cell(page, 1, 3)).toHaveText(age[1]);
+
+  // Unused cells below the data are filled too
+  await page.locator("button.menu-trigger", { hasText: "File" }).click();
+  await page.locator(".drop-btn", { hasText: "New Blank" }).click();
+  await page.locator(".modal-foot button.primary, .modal-foot button.danger").first().click();
+  await page.evaluate(() => navigator.clipboard.writeText("1"));
+  await select(0, 0, 11, 0);
+  await page.keyboard.press("Control+v");
+  await expect(page.getByText("12 Rows × 1 Vars")).toBeVisible();
+  expect(await column(0, 0, 11)).toEqual(Array(12).fill("1.00"));
+});
+
 test("Clear removes whole rows and variables but only empties cells", async ({ page }) => {
   await rowNum(page, 1).click();
   await page.keyboard.press("Delete");

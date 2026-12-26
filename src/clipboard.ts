@@ -58,3 +58,33 @@ export async function putOnClipboard(text: string, html: string | null): Promise
   }
   await navigator.clipboard.writeText(text);
 }
+
+/** The last block copied inside the app: its size is exact even when it ends with empty cells. */
+let ownCopy: string | null = null;
+const plain = (text: string) => text.replace(/\r\n/g, "\n");
+export const rememberCopy = (text: string) => {
+  ownCopy = plain(text);
+};
+
+/**
+ * Repeats a copied block over the selected cells, as spreadsheets do: one value fills them all, a larger
+ * block repeats when the selection is a multiple of it. With whole rows or columns selected only a
+ * single value (or a single row/column) repeats, so a short list never fills a column by surprise.
+ */
+export function fillSelection(text: string, rows: number, cols: number, whole: boolean): string {
+  const body = plain(text);
+  const lines = ownCopy === body ? body.split("\n") : body.replace(/\n$/, "").split("\n");
+  const block = lines.map((l) => l.split("\t"));
+  const width = Math.max(...block.map((l) => l.length));
+  const times = (selected: number, size: number) =>
+    selected % size === 0 && (!whole || size === 1) ? selected / size : 1;
+  const down = times(rows, block.length);
+  const across = times(cols, width);
+  if (down === 1 && across === 1) return text;
+  if (down * block.length * across * width > 1_000_000) throw new Error("Selection exceeds 1,000,000 cells paste limit.");
+  const wide = block.map((l) => {
+    const full = [...l, ...Array<string>(width - l.length).fill("")];
+    return Array.from({ length: across }, () => full.join("\t")).join("\t");
+  });
+  return Array.from({ length: down }, () => wide.join("\n")).join("\n");
+}

@@ -15,7 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import { api, isWebDemo, openBrowserFileObject, subscribeWasmLoad, type WasmLoadState } from "./api";
-import { putOnClipboard, resultTable, sheetTable } from "./clipboard";
+import { fillSelection, putOnClipboard, rememberCopy, resultTable, sheetTable } from "./clipboard";
 import { usableOutputs } from "./outputs";
 import { isTauriRuntime } from "./runtime";
 import { AnalysisDialogModal, CommandPalette } from "./components/AnalysisDialogs";
@@ -523,6 +523,7 @@ export default function App() {
       const tsv = await api.copyRangeTsv(r1, c1, r2, c2, showLabels);
       const cols = Array.from({ length: Math.abs(c2 - c1) + 1 }, (_, i) => meta?.variables[Math.min(c1, c2) + i]);
       await putOnClipboard(tsv, sheetTable(tsv, cols.map((v) => v?.var_type === "Numeric")));
+      rememberCopy(tsv);
     },
     [showLabels, meta]
   );
@@ -746,6 +747,26 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, confirmReq, sheetChoice, addVarModal, editing, selection, copyCells, getRowAt, meta, activeRows, activeCols, displayRows, displayCols, refreshData, clearSelected, notify, safeRun, rowVirtualizer]);
 
+  const pasteBlock = useCallback(
+    async (r: number, c: number, text: string, filled?: string) => {
+      const pasted = await api.pasteTsv(r, c, text);
+      await refreshData();
+      setIsDirty(true);
+      notify(filled ?? pasteMessage(meta, pasted, r, c));
+    },
+    [meta, refreshData, notify]
+  );
+
+  const pasteIntoSelection = useCallback(
+    (text: string) =>
+      safeRun(async () => {
+        const b = selectionBounds(selection);
+        const block = fillSelection(text, b.rows, b.cols, (selection.kind ?? "cells") !== "cells");
+        await pasteBlock(b.r1, b.c1, block, block === text ? undefined : "Filled the selected cells");
+      }),
+    [selection, pasteBlock, safeRun]
+  );
+
   // Multi-cell Ctrl+V paste in Data View / Split View
   useEffect(() => {
     const onPaste = async (e: ClipboardEvent) => {
@@ -756,17 +777,11 @@ export default function App() {
       const text = e.clipboardData?.getData("text/plain");
       if (!text) return;
       e.preventDefault();
-      const b = selectionBounds(selection);
-      await safeRun(async () => {
-        const pasted = await api.pasteTsv(b.r1, b.c1, text);
-        await refreshData();
-        setIsDirty(true);
-        notify(pasteMessage(meta, pasted, b.r1, b.c1));
-      });
+      await pasteIntoSelection(text);
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, confirmReq, sheetChoice, addVarModal, editing, selection, refreshData, notify, safeRun]);
+  }, [view, openMenu, dialog, paletteOpen, wizardOpen, plotStudioTarget, recipeOpen, syntaxOpen, aboutOpen, updaterOpen, closeConfirmOpen, confirmReq, sheetChoice, addVarModal, editing, pasteIntoSelection]);
 
   const allVars = meta?.variables ?? [];
   const openDialog = (kind: DialogKind) => {
@@ -1010,19 +1025,14 @@ export default function App() {
       notify("Copied selection to clipboard");
     });
 
-  const handlePasteAt = (r: number, c: number) =>
+  const handlePasteMenu = () =>
     safeRun(async () => {
       const text = await navigator.clipboard.readText();
-      if (text) await handlePasteText(r, c, text);
+      if (text) await pasteIntoSelection(text);
     });
 
   const handlePasteText = (r: number, c: number, text: string) =>
-    safeRun(async () => {
-      const pasted = await api.pasteTsv(r, c, text);
-      await refreshData();
-      setIsDirty(true);
-      notify(pasteMessage(meta, pasted, r, c));
-    });
+    safeRun(() => pasteBlock(r, c, text));
 
   const handleClearRange = (r1: number, c1: number, r2: number, c2: number) => {
     return safeRun(() => clearSelected(r1, c1, r2, c2));
@@ -1071,7 +1081,7 @@ export default function App() {
       onPeekColumn={handlePeekColumn}
       onCutRange={handleCutRange}
       onCopyRange={handleCopyRange}
-      onPasteAt={handlePasteAt}
+      onPasteMenu={handlePasteMenu}
       onPasteText={handlePasteText}
       onClearRange={handleClearRange}
       onInsertRowAt={handleInsertRowAt}

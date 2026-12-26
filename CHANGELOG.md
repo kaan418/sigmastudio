@@ -64,6 +64,7 @@ Accuracy and everyday-use release. Statistical corrections were checked against 
 - **Damaged projects** open with their usable analyses or are refused with a message.
 - **Data tools:** Unstack keeps pairs together, transforms keep full precision, Recode `ELSE` and empty targets work, Append keeps labels and missing codes, Compute accepts names with spaces.
 - **Residual Q–Q plots** use the same plotting positions as the Q–Q chart.
+- **Paste** fills every selected cell: one copied value goes into all of them, and a larger block repeats when it fits.
 - **Keyboard:** Enter returns to the sheet after a click on a toolbar button, and AltGr characters start typing in a cell.
 
 ## [0.3.5] - 2026-12-14
